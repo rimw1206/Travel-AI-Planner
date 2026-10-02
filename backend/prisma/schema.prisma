@@ -1,6 +1,7 @@
 // Prisma schema — khớp mục 4.2 và mục 7 trong docs/architecture.md
 generator client {
   provider = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
 }
 
 datasource db {
@@ -48,12 +49,22 @@ model User {
 model Place {
   id             String        @id @default(cuid())
   name           String
+  slug           String?       @unique
   category       PlaceCategory
   city           String
   address        String?
   latitude       Float?
   longitude      Float?
   description    String?
+
+  images         Json?         // [{url, caption}]
+  tags           String[]
+  features       Json?         // {wifi, parking, ...}
+  openingHours   Json?         // {open, close, daysOpen}
+  priceRange     Json?         // {min, max, currency}
+  details        Json?         // extra fields (hotelType, roomTypes, cuisineType, etc)
+  avgDuration    Int?          // in minutes
+  entryFee       Int?
 
   priceLevel     Int?          // 1-4, lọc thô ban đầu / fallback
   avgPriceVnd    Int?          // giá thực tế: vé/bữa ăn theo lượt, giá phòng/đêm (HOTEL)
