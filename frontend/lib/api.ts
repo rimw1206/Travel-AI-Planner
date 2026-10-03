@@ -1,4 +1,5 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api";
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api";
 
 export interface CreateItineraryResponse {
   request: {
@@ -18,8 +19,11 @@ export interface CreateItineraryResponse {
   explanation: string;
 }
 
-export async function createItinerary(message: string): Promise<CreateItineraryResponse> {
-  const res = await fetch(`${API_BASE_URL}/itineraries`, {
+export async function createItinerary(
+  message: string,
+): Promise<CreateItineraryResponse> {
+  // Đổi từ "/itineraries" thành "/planner/generate"
+  const res = await fetch(`${API_BASE_URL}/planner/generate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message }),

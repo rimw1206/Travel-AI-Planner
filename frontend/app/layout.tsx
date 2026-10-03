@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import "../app/globals.css"; // Đảm bảo import CSS của Next.js/Tailwind
 
 export const metadata = {
   title: "Travel AI Planner",
@@ -8,7 +9,9 @@ export const metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="vi">
-      <body>{children}</body>
+      <body className="antialiased text-gray-900 bg-gray-50 m-0 p-0">
+        {children}
+      </body>
     </html>
   );
 }
