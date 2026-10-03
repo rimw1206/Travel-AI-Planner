@@ -1,12 +1,19 @@
-import { Router } from 'express';
-import * as plannerController from '../controllers/plannerController';
+import { Router } from "express";
+import * as plannerController from "../controllers/plannerController";
 
 export const plannerRoutes = Router();
 
-plannerRoutes.post('/recommend', plannerController.recommend);
-plannerRoutes.get('/presets', plannerController.getPresets);
-plannerRoutes.post('/generate', plannerController.generate);
-plannerRoutes.post('/chat', plannerController.chat);
-plannerRoutes.post('/optimize/:tripId', plannerController.optimize);
-plannerRoutes.post('/ai-recommend', plannerController.aiRecommend);
-plannerRoutes.post('/compare-weights', plannerController.compareWeights);
+// Pipeline chính: user gửi câu chat tự nhiên → lịch trình hoàn chỉnh
+plannerRoutes.post("/generate", plannerController.generate);
+
+// Chat có context Database
+plannerRoutes.post("/chat", plannerController.chat);
+
+// Recommendation Engine (không cần LLM)
+plannerRoutes.post("/recommend", plannerController.recommend);
+
+// Preset weights
+plannerRoutes.get("/presets", plannerController.getPresets);
+
+// So sánh nhiều bộ weight
+plannerRoutes.post("/compare-weights", plannerController.compareWeights);
