@@ -92,7 +92,7 @@ async function main() {
       // Stats
       const s = result.itinerary.stats;
       console.log(
-        `\n   📈 Stats: LLM:${s.llmFilled} | Backend:${s.backendFilled} | Skip:${s.skippedSlots}`
+        `\n   📈 Stats: LLM:${s.llmFilled} | Backend:${s.backendFilled} | Skip:${s.skippedSlots} | PlannerSelectionRate:${s.plannerSelectionRate}%`
       );
       console.log(
         `      Errors: Critic:${s.criticCaught} | Hard:${s.hardCaught} (Halluc:${s.hallucinations})`

@@ -85,6 +85,7 @@ interface LLMResponse {
     theme: string;
     assignments: LLMSlotAssignment[];
   }>;
+  usedPlaceIds?: string[];
 }
 
 interface FinalActivity {
@@ -147,12 +148,18 @@ export interface PlannerResult {
     unmetRequirements: string[];
     validationErrors: string[];
     stats: {
+      plannerTotal: number;
+      plannerValid: number;
+      plannerHallucinated: number;
+      plannerDuplicate: number;
+      plannerSemanticHard: number;
+      criticCaught: number;
       llmFilled: number;
       backendFilled: number;
       skippedSlots: number;
       hallucinations: number;
-      criticCaught: number;
       hardCaught: number;
+      plannerSelectionRate: number;
     };
   };
   criticIssues: CriticIssue[];
@@ -331,6 +338,49 @@ function buildCandidateBlock(label: string, places: Place[], allPrefs: string[])
   return `  ${label} (${places.length} candidates):\n${lines.join("\n")}`;
 }
 
+function getSlotSpecificPrefs(intent: ExtractedIntent, slot: SlotType): string[] {
+  if (slot === "breakfast") return intent.mealPreferences.breakfast;
+  if (slot === "lunch") return intent.mealPreferences.lunch;
+  if (slot === "dinner") return intent.mealPreferences.dinner;
+  return [];
+}
+
+function candidateMatchesAnyPreference(place: Place, preferences: string[]): boolean {
+  const normalized = preferences.map((p) => p.toLowerCase());
+  return normalized.some((pref) => textOf(place).toLowerCase().includes(pref));
+}
+
+function sanitizeDraftPlan(
+  draft: LLMResponse,
+  pool: PlacePool,
+  intent: ExtractedIntent
+): LLMResponse {
+  const allPool = [...pool.hotels, ...pool.mainDining, ...pool.cafeAndSnacks, ...pool.attractions];
+  const lookup = new Map<string, Place>();
+  for (const p of allPool) lookup.set(p.id, p);
+
+  const usedIds = new Set<string>();
+  const sanitizedDays = (draft.days || []).map((day) => {
+    const validAssignments: LLMSlotAssignment[] = [];
+    for (const assignment of day.assignments || []) {
+      const slot = assignment.slot as SlotType;
+      const place = lookup.get(assignment.placeId);
+      if (!place) continue;
+      if (usedIds.has(place.id)) continue;
+      if (!checkSemanticSafe(place, slot)) continue;
+      const slotPrefs = getSlotSpecificPrefs(intent, slot);
+      if (slotPrefs.length > 0 && !candidateMatchesAnyPreference(place, slotPrefs)) {
+        continue;
+      }
+      usedIds.add(place.id);
+      validAssignments.push(assignment);
+    }
+    return { ...day, assignments: validAssignments };
+  });
+
+  return { ...draft, days: sanitizedDays };
+}
+
 async function runPlanner(
   intent: ExtractedIntent,
   pool: PlacePool,
@@ -394,24 +444,30 @@ ${slotDesc}
 ═══ QUY TẮC TUYỆT ĐỐI ═══
 1. CLOSED WORLD: Chỉ được dùng placeId có trong CANDIDATE POOL ở trên.
    - KHÔNG ĐƯỢC tạo placeId mới.
-   - KHÔNG ĐƯỢC suy ra placeId từ tên địa điểm.
-   - KHÔNG ĐƯỢC dùng kiến thức bên ngoài về ${intent.city}.
-   - Nếu vi phạm, hệ thống sẽ BỊ LỖI.
+   - KHÔNG ĐƯỢC suy ra ID từ tên địa điểm.
+   - KHÔNG ĐƯỢC dùng kiến thức bên ngoài.
 
-2. KHÔNG TRÙNG LẶP: Mỗi placeId chỉ xuất hiện ĐÚNG 1 LẦN.
-   - Trước khi chọn, kiểm tra placeId đã dùng ở slot nào trước đó chưa.
-   - Nếu đã dùng → PHẢI chọn candidate khác hoặc bỏ trống slot.
+2. MỖI NGÀY CHỈ TỰ QUẢN LÝ CHO SLOT CỦA NGÀY ĐÓ: Hãy chọn theo order: breakfast → morning_activity → lunch → afternoon_activity → afternoon_snack → dinner → evening_activity.
+   - Thêm nhiều state hơn không phải lúc nào cũng tốt cho model 7B.
+   - Vì vậy, chỉ cần đảm bảo mỗi placeId chưa được dùng trong cùng chuyến đi.
 
-3. ĐÚNG SOURCE: breakfast/snack ← CAFE_SNACK. lunch/dinner ← MAIN_DINING. activity ← ATTRACTIONS.
+3. DUPLICATE PREVENTION: Mỗi placeId chỉ xuất hiện 1 lần trong toàn bộ itinerary.
+   - Nếu placeId đã có trong một slot nào trước đó thì không chọn lại.
+   - Nếu không có candidate phù hợp còn lại, bỏ trống slot đó.
 
-4. BỎ TRỐNG NẾU THIẾU: Nếu không có candidate phù hợp → không output slot đó. KHÔNG bịa.
+4. ĐÚNG SOURCE: breakfast/snack ← CAFE_SNACK. lunch/dinner ← MAIN_DINING. activity ← ATTRACTIONS.
 
-5. MEAL PREFERENCES LÀ SLOT-SPECIFIC:
-   - Nếu yêu cầu "Dinner PHẢI là lẩu/nướng" → chỉ áp dụng cho dinner.
-   - KHÔNG ĐƯỢC dùng candidate lẩu/nướng cho lunch chỉ vì nó là candidate ⭐.
-   - Ưu tiên candidate ⭐ cho ĐÚNG slot được yêu cầu.
+5. BỎ TRỐNG NẾU THIẾU: Nếu không có candidate phù hợp → bỏ qua slot. KHÔNG bịa.
 
-6. note: Mô tả đúng địa điểm được chọn, tối đa 10 từ.
+6. MEAL PREFERENCES LÀ SLOT-SPECIFIC:
+   - Dinner yêu cầu "lẩu/nướng" chỉ áp dụng cho dinner.
+   - Lunch không phải inherit dinner requirement.
+   - Candidate phù hợp với lunch/dinner chỉ nếu nó nằm đúng source và tương ứng với mục tiêu bữa ăn đó.
+   - Nếu slot không có requirement cụ thể thì mới xét general interests.
+
+7. TỐI THIỂU: Chọn ít nhất mỗi slot nếu có candidate phù hợp; không dùng "không chọn gì" như cách an toàn khi một slot vẫn có thể điền được.
+
+8. Mô tả note phải đúng địa điểm được chọn, tối đa 10 từ.
 
 ═══ OUTPUT FORMAT (JSON, KHÔNG markdown) ═══
 {
@@ -421,10 +477,11 @@ ${slotDesc}
       "dayIndex": 1,
       "theme": "Chủ đề 3 từ",
       "assignments": [
-        {"slot": "breakfast", "placeId": "COPY_EXACT_ID_FROM_POOL", "note": "10 từ"}
+        {"slot": "breakfast", "placeId": "PLACE_ID_FROM_POOL", "note": "10 từ"}
       ]
     }
-  ]
+  ],
+  "usedPlaceIds": []
 }`;
 
   try {
@@ -588,6 +645,8 @@ function validateAndRepair(
   intent: ExtractedIntent,
   criticIssues: CriticIssue[]
 ) {
+  const sanitizedDraft = sanitizeDraftPlan(draft, pool, intent);
+  draft = sanitizedDraft;
   const allPool = [
     ...pool.hotels,
     ...pool.mainDining,
@@ -605,6 +664,13 @@ function validateAndRepair(
   let hallucinations = 0;
   let criticCaught = 0;
   let hardCaught = 0;
+  let plannerTotal = 0;
+  let plannerValid = 0;
+  let plannerDuplicate = 0;
+  let plannerHallucinated = 0;
+  let plannerSemanticHard = 0;
+  const plannerSelectionRate = () =>
+    plannerTotal > 0 ? Number(((plannerValid / plannerTotal) * 100).toFixed(1)) : 0;
 
   const finalDays: FinalDay[] = [];
   const unmetRequirements = new Set<string>();
@@ -629,6 +695,7 @@ function validateAndRepair(
 
       // === Phase 1: Validate LLM Selection ===
       if (assignment?.placeId) {
+        plannerTotal++;
         if (criticFlag) {
           errors.push(
             `Critic [${criticFlag.type}] loại Ngày ${template.dayIndex}/${slotDef.slot}: ${criticFlag.reason}`
@@ -645,12 +712,14 @@ function validateAndRepair(
             );
             hallucinations++;
             hardCaught++;
+            plannerHallucinated++;
             place = undefined;
           } else if (usedIds.has(place.id)) {
             // Duplicate
             errors.push(
               `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Trùng lặp ID`
             );
+            plannerDuplicate++;
             hardCaught++;
             place = undefined;
           } else if (!checkSemanticSafe(place, slotDef.slot)) {
@@ -658,13 +727,28 @@ function validateAndRepair(
             errors.push(
               `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Sai ngữ nghĩa cứng (${place.name})`
             );
+            plannerSemanticHard++;
             hardCaught++;
             place = undefined;
           } else {
-            // PASS!
-            usedIds.add(place.id);
-            note = assignment.note || "";
-            llmFilled++;
+            const slotSpecificPrefs = getSlotSpecificPrefs(intent, slotDef.slot);
+            const hasSpecificRequirement = slotSpecificPrefs.length > 0;
+            const requirementMatches = hasSpecificRequirement
+              ? candidateMatchesAnyPreference(place, slotSpecificPrefs)
+              : true;
+            if (!requirementMatches) {
+              errors.push(
+                `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Không khớp yêu cầu slot (${place.name})`
+              );
+              hardCaught++;
+              place = undefined;
+            } else {
+              // PASS!
+              usedIds.add(place.id);
+              note = assignment.note || "";
+              llmFilled++;
+              plannerValid++;
+            }
           }
         }
       }
@@ -770,7 +854,20 @@ function validateAndRepair(
     days: finalDays,
     errors,
     unmetRequirements: Array.from(unmetRequirements),
-    stats: { llmFilled, backendFilled, skippedSlots, hallucinations, criticCaught, hardCaught },
+    stats: {
+      plannerTotal,
+      plannerValid,
+      plannerHallucinated,
+      plannerDuplicate,
+      plannerSemanticHard,
+      llmFilled,
+      backendFilled,
+      skippedSlots,
+      hallucinations,
+      criticCaught,
+      hardCaught,
+      plannerSelectionRate: plannerSelectionRate(),
+    },
   };
 }
 
@@ -806,6 +903,8 @@ export async function generateTripPlan(req: TripRequest): Promise<PlannerResult>
   console.log("✍️  [LLM #2] Planner...");
   const templates = buildDayTemplates(intent.days);
   const draftPlan = await runPlanner(intent, pool, templates);
+  console.log("RAW PLANNER OUTPUT:");
+  console.log(JSON.stringify(draftPlan, null, 2));
 
   // Step 4: Critic
   console.log("🧐 [LLM #3] Critic...");
@@ -846,7 +945,7 @@ export async function generateTripPlan(req: TripRequest): Promise<PlannerResult>
 
   const totalActivities = days.reduce((s, d) => s + d.activities.length, 0);
   console.log(
-    `✅ Done: ${totalActivities} activities | LLM:${stats.llmFilled} Backend:${stats.backendFilled} Skip:${stats.skippedSlots} | Critic:${stats.criticCaught} Hard:${stats.hardCaught} Halluc:${stats.hallucinations}`
+    `✅ Done: ${totalActivities} activities | Planner: selected=${stats.plannerTotal} valid=${stats.plannerValid} duplicate=${stats.plannerDuplicate} halluc=${stats.plannerHallucinated} semanticHard=${stats.plannerSemanticHard} | LLM:${stats.llmFilled} Backend:${stats.backendFilled} Skip:${stats.skippedSlots} | Critic:${stats.criticCaught} Hard:${stats.hardCaught} Halluc:${stats.hallucinations}`
   );
 
   return {
