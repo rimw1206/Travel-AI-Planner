@@ -1,7 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import ItineraryTimeline from "../components/ItineraryTimeline"; // Đảm bảo đường dẫn này đúng
+import ItineraryTimeline from "../components/ItineraryTimeline";
+import AIChatSidebar from "../components/AIChatSidebar";
+import MapView from "../components/MapView";
+import BudgetSummary from "../components/BudgetSummary";
 
 export default function HomePage() {
   const [message, setMessage] = useState(
@@ -9,6 +12,7 @@ export default function HomePage() {
   );
   const [result, setResult] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<"timeline" | "map">("timeline");
 
   // Hàm mô phỏng gọi API Backend
   async function handleSubmit() {
@@ -207,37 +211,60 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-              <div className="bg-gray-50 px-5 py-3 border-b border-gray-200">
-                <h3 className="font-semibold text-gray-800">
-                  Tóm tắt ngân sách
-                </h3>
-              </div>
-              <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <p className="text-sm text-gray-500 mb-1">
-                    Ngân sách dự kiến
-                  </p>
-                  <p className="text-xl font-bold text-gray-900">
-                    {formatVND(result.budgetSummary.totalBudgetVnd)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-sm text-gray-500 mb-1">Chi phí ước tính</p>
-                  <p
-                    className={`text-xl font-bold ${result.budgetSummary.isOverBudget ? "text-red-600" : "text-green-600"}`}
-                  >
-                    {formatVND(result.budgetSummary.estimatedTotalCostVnd)}
-                  </p>
-                </div>
-              </div>
-            </div>
+            {/* Bảng tóm tắt ngân sách mới tích hợp */}
+            {result.budgetSummary && (
+              <BudgetSummary data={result.budgetSummary} />
+            )}
 
-            <div>
-              <h3 className="text-xl font-bold text-gray-900 mb-4">
-                Chi tiết hành trình
-              </h3>
-              <ItineraryTimeline days={result.days} />
+            {/* Lưới chia đôi màn hình: Timeline (trái) và AI Chat (phải) */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start mt-8"></div>
+
+            {/* Lưới chia đôi màn hình: Timeline (trái) và AI Chat (phải) */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
+              {/* Cột trái (Chiếm 2 phần): Timeline hoặc Map */}
+              <div className="lg:col-span-2">
+                {/* Khu vực Tabs chuyển đổi */}
+                <div className="flex items-center justify-between mb-6">
+                  <h3 className="text-xl font-bold text-gray-900">
+                    Chi tiết hành trình
+                  </h3>
+
+                  <div className="flex bg-gray-100 p-1 rounded-lg">
+                    <button
+                      onClick={() => setActiveTab("timeline")}
+                      className={`px-4 py-2 rounded-md text-sm font-medium transition-all ${
+                        activeTab === "timeline"
+                          ? "bg-white text-blue-600 shadow-sm"
+                          : "text-gray-500 hover:text-gray-700"
+                      }`}
+                    >
+                      📑 Dòng thời gian
+                    </button>
+                    <button
+                      onClick={() => setActiveTab("map")}
+                      className={`px-4 py-2 rounded-md text-sm font-medium transition-all ${
+                        activeTab === "map"
+                          ? "bg-white text-blue-600 shadow-sm"
+                          : "text-gray-500 hover:text-gray-700"
+                      }`}
+                    >
+                      🗺️ Bản đồ
+                    </button>
+                  </div>
+                </div>
+
+                {/* Render nội dung tùy theo Tab đang chọn */}
+                {activeTab === "timeline" ? (
+                  <ItineraryTimeline days={result.days} />
+                ) : (
+                  <MapView />
+                )}
+              </div>
+
+              {/* Cột phải (Chiếm 1 phần): Trợ lý AI */}
+              <div className="lg:col-span-1">
+                <AIChatSidebar />
+              </div>
             </div>
           </div>
         )}
