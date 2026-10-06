@@ -2,6 +2,8 @@ node_modules/
 dist/
 build/
 .next/
+.freebuff/
+*.tsbuildinfo
 .env
 .env.local
 *.log

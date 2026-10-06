@@ -1,17 +1,25 @@
 import type { ReactNode } from "react";
-import "../app/globals.css"; // Đảm bảo import CSS của Next.js/Tailwind
+import "./globals.css";
 
 export const metadata = {
-  title: "Travel AI Planner",
-  description: "Lập kế hoạch du lịch cá nhân hóa bằng AI",
+  title: {
+    default: "Travel AI Planner — Lập kế hoạch du lịch bằng AI",
+    template: "%s · Travel AI Planner",
+  },
+  description:
+    "Nền tảng du lịch thông minh: lập kế hoạch, chỉnh sửa và quản lý hành trình cá nhân hóa qua ngôn ngữ tự nhiên, với phần lõi thuật toán tự dựng.",
+};
+
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#4f46e5",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="vi">
-      <body className="antialiased text-gray-900 bg-gray-50 m-0 p-0">
-        {children}
-      </body>
+      <body className="min-h-screen antialiased">{children}</body>
     </html>
   );
 }

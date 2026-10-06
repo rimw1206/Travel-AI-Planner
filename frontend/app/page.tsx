@@ -1,274 +1,570 @@
 "use client";
 
-import { useState } from "react";
-import ItineraryTimeline from "../components/ItineraryTimeline";
-import AIChatSidebar from "../components/AIChatSidebar";
-import MapView from "../components/MapView";
+import { useMemo, useState } from "react";
+import SiteHeader from "../components/SiteHeader";
+import PipelinePanel from "../components/PipelinePanel";
+import ItineraryTimeline, {
+  countActivities,
+} from "../components/ItineraryTimeline";
 import BudgetSummary from "../components/BudgetSummary";
+import MapView from "../components/MapView";
+import AIChatSidebar from "../components/AIChatSidebar";
+import {
+  IconSparkles,
+  IconArrowRight,
+  IconCalendar,
+  IconUsers,
+  IconWallet,
+  IconPin,
+  IconShield,
+  IconTag,
+} from "../components/Icons";
+import { EXAMPLE_PROMPTS, MOCK_PLANNER_RESULT } from "../lib/mock";
+import { formatVND } from "../lib/format";
+import type { PlannerResult, StatItem } from "../lib/types";
 
+type Tab = "timeline" | "map";
+type Phase = "idle" | "loading" | "done";
+
+/**
+ * Trang chủ: nhập yêu cầu → chạy pipeline (mock) → hiển thị kết quả.
+ *
+ * Kết quả mock dùng chung shape với `POST /api/planner/generate`
+ * (PlannerResult), nên khi kết nối backend chỉ cần thay `handleSubmit`.
+ */
 export default function HomePage() {
-  const [message, setMessage] = useState(
-    "Lên lịch trình 3 ngày 2 đêm ở Đà Nẵng cho 2 người, ngân sách 5 triệu",
-  );
-  const [result, setResult] = useState<any | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<"timeline" | "map">("timeline");
+  const [message, setMessage] = useState(EXAMPLE_PROMPTS[0]);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [result, setResult] = useState<PlannerResult | null>(null);
+  const [tab, setTab] = useState<Tab>("timeline");
 
-  // Hàm mô phỏng gọi API Backend
-  async function handleSubmit() {
-    if (!message.trim()) return;
-    setLoading(true);
+  function handleSubmit() {
+    if (!message.trim() || phase === "loading") return;
+    setPhase("loading");
 
-    // Giả lập thời gian AI đang xử lý (2.5 giây)
+    // Giả lập độ trễ của pipeline (intent → pool → plan → critic → repair).
     setTimeout(() => {
-      // DỮ LIỆU GIẢ (Mock Data) chuẩn cấu trúc
-      const mockData = {
-        explanation:
-          "Dựa trên yêu cầu đi Đà Nẵng 3 ngày 2 đêm với ngân sách 5 triệu cho 2 người, hệ thống đề xuất lịch trình ưu tiên ẩm thực địa phương và các điểm tham quan miễn phí hoặc giá rẻ để tối ưu chi phí.",
-        budgetSummary: {
-          totalBudgetVnd: 5000000,
-          estimatedTotalCostVnd: 4200000,
-          isOverBudget: false,
-          overBudgetByVnd: 0,
-        },
-        days: [
-          {
-            dayIndex: 1,
-            estimatedCostVnd: 1200000,
-            items: [
-              {
-                placeName: "Sân bay Đà Nẵng - Về khách sạn",
-                type: "TRANSPORT",
-                time: "09:00",
-                description:
-                  "Bắt taxi từ sân bay về khách sạn ven biển Mỹ Khê cất hành lý.",
-                estimatedCostVnd: 150000,
-              },
-              {
-                placeName: "Mì Quảng Bà Mua",
-                type: "FOOD",
-                time: "11:30",
-                description: "Ăn trưa đặc sản Mì Quảng ếch/tôm thịt.",
-                estimatedCostVnd: 100000,
-              },
-              {
-                placeName: "Bán đảo Sơn Trà & Chùa Linh Ứng",
-                type: "ATTRACTION",
-                time: "15:00",
-                description:
-                  "Thuê xe máy tham quan Chùa Linh Ứng, ngắm toàn cảnh thành phố.",
-                estimatedCostVnd: 150000,
-              },
-              {
-                placeName: "Hải sản Năm Đảnh",
-                type: "FOOD",
-                time: "18:30",
-                description: "Ăn tối hải sản bình dân, ngon và rẻ.",
-                estimatedCostVnd: 800000,
-              },
-            ],
-          },
-          {
-            dayIndex: 2,
-            estimatedCostVnd: 1800000,
-            items: [
-              {
-                placeName: "Bún chả cá Bà Phiến",
-                type: "FOOD",
-                time: "07:30",
-                description: "Ăn sáng nhẹ nhàng.",
-                estimatedCostVnd: 80000,
-              },
-              {
-                placeName: "Phố cổ Hội An",
-                type: "ATTRACTION",
-                time: "14:00",
-                description: "Di chuyển vào Hội An, dạo phố cổ, uống nước Mót.",
-                estimatedCostVnd: 500000,
-              },
-              {
-                placeName: "Cơm gà Bà Buội (Hội An)",
-                type: "FOOD",
-                time: "19:00",
-                description: "Thưởng thức cơm gà đặc sản Hội An.",
-                estimatedCostVnd: 220000,
-              },
-              {
-                placeName: "Chợ đêm Hội An & Đi thuyền thả hoa đăng",
-                type: "ATTRACTION",
-                time: "20:30",
-                description: "Trải nghiệm đi thuyền trên sông Hoài.",
-                estimatedCostVnd: 1000000,
-              },
-            ],
-          },
-          {
-            dayIndex: 3,
-            estimatedCostVnd: 1200000,
-            items: [
-              {
-                placeName: "Bãi biển Mỹ Khê",
-                type: "ATTRACTION",
-                time: "06:00",
-                description: "Tắm biển sớm, ngắm bình minh.",
-                estimatedCostVnd: 0,
-              },
-              {
-                placeName: "Chợ Cồn",
-                type: "ATTRACTION",
-                time: "09:30",
-                description:
-                  "Mua sắm đặc sản làm quà (chả bò, mực rim) và ăn vặt.",
-                estimatedCostVnd: 1000000,
-              },
-              {
-                placeName: "Bánh tráng cuốn thịt heo Quán Trần",
-                type: "FOOD",
-                time: "12:00",
-                description: "Ăn trưa trước khi ra sân bay.",
-                estimatedCostVnd: 200000,
-              },
-            ],
-          },
-        ],
-      };
-
-      setResult(mockData);
-      setLoading(false);
-    }, 2500); // 2500ms = 2.5s
+      setResult(MOCK_PLANNER_RESULT);
+      setPhase("done");
+      if (typeof window !== "undefined") {
+        setTimeout(
+          () =>
+            document
+              .getElementById("result")
+              ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+          60,
+        );
+      }
+    }, 2200);
   }
 
-  const formatVND = (amount: number) => {
-    return new Intl.NumberFormat("vi-VN", {
-      style: "currency",
-      currency: "VND",
-    }).format(amount);
-  };
+  function reset() {
+    setPhase("idle");
+    setResult(null);
+  }
+
+  const stats = useMemo<StatItem[]>(() => buildStats(result), [result]);
 
   return (
-    <main className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6">
-      <div className="max-w-4xl mx-auto bg-white rounded-2xl shadow-sm border border-gray-100 p-6 sm:p-8">
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">
-            ✈️ Travel AI Planner
-          </h1>
-          <p className="text-gray-500">
-            Nền tảng lập kế hoạch du lịch thông minh
-          </p>
-        </div>
+    <div className="min-h-screen bg-slate-50">
+      <SiteHeader active="/" variant="glass" />
 
-        <div className="space-y-4">
-          <textarea
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            rows={3}
-            placeholder="Bạn muốn đi đâu, mấy ngày, ngân sách bao nhiêu?..."
-            className="w-full p-4 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all resize-none text-gray-700"
-          />
-          <button
-            onClick={handleSubmit}
-            disabled={loading}
-            className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3.5 px-4 rounded-xl transition-colors disabled:bg-blue-300 disabled:cursor-not-allowed flex justify-center items-center"
-          >
-            {loading ? (
-              <span className="flex items-center gap-2">
-                <svg
-                  className="animate-spin h-5 w-5 text-white"
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  viewBox="0 0 24 24"
+      {/* ============ Hero ============ */}
+      <section className="relative overflow-hidden border-b border-slate-200 bg-white">
+        {/* Nền trang trí */}
+        <div
+          className="pointer-events-none absolute inset-0 opacity-[0.35]"
+          aria-hidden="true"
+          style={{
+            backgroundImage:
+              "radial-gradient(circle at 15% 20%, #c7d2fe 0, transparent 45%), radial-gradient(circle at 85% 15%, #fde68a 0, transparent 40%)",
+          }}
+        />
+
+        <div className="relative mx-auto max-w-4xl px-4 py-14 sm:px-6 sm:py-20">
+          <div className="text-center">
+            <span className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
+              <IconSparkles size={13} />
+              Gemini + thuật toán tự dựng
+            </span>
+
+            <h1 className="mt-5 text-3xl font-bold leading-tight tracking-tight text-slate-900 sm:text-5xl">
+              Lên kế hoạch du lịch
+              <span className="text-brand-600"> trong vài giây</span>
+            </h1>
+
+            <p className="mx-auto mt-4 max-w-2xl text-[15px] leading-relaxed text-slate-600 sm:text-base">
+              Nhập ngôn ngữ tự nhiên — hệ thống rút ý định, xếp hạng địa điểm,
+              xếp lịch theo ngày và kiểm tra ngân sách bằng pipeline cố định.
+              Không agent, không đoán mò.
+            </p>
+          </div>
+
+          {/* Ô nhập yêu cầu */}
+          <div className="mx-auto mt-8 max-w-3xl">
+            <div className="card p-3 shadow-lift sm:p-4">
+              <label htmlFor="prompt" className="sr-only">
+                Yêu cầu lập lịch trình
+              </label>
+              <textarea
+                id="prompt"
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    handleSubmit();
+                  }
+                }}
+                rows={3}
+                placeholder="Bạn muốn đi đâu, mấy ngày, ngân sách bao nhiêu?"
+                className="w-full resize-none border-0 bg-transparent px-1 py-2 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                <span className="text-xs text-slate-400">
+                  Nhấn{" "}
+                  <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px]">
+                    Ctrl
+                  </kbd>{" "}
+                  +{" "}
+                  <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px]">
+                    Enter
+                  </kbd>{" "}
+                  để tạo
+                </span>
+
+                <button
+                  onClick={phase === "done" ? reset : handleSubmit}
+                  disabled={phase === "loading" || !message.trim()}
+                  className="btn btn-primary !px-5 !py-2.5"
                 >
-                  <circle
-                    className="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  ></circle>
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                  ></path>
-                </svg>
-                Đang xử lý dữ liệu...
-              </span>
-            ) : (
-              "Tạo lịch trình mẫu (Không cần Backend)"
-            )}
-          </button>
-        </div>
-
-        {result && (
-          <div className="mt-10 space-y-8 animate-fade-in">
-            <div className="bg-blue-50 p-5 rounded-xl border border-blue-100">
-              <h2 className="text-lg font-semibold text-blue-900 mb-2">
-                💡 Gợi ý từ hệ thống
-              </h2>
-              <p className="text-blue-800 leading-relaxed text-sm">
-                {result.explanation}
-              </p>
+                  {phase === "loading" ? (
+                    <>
+                      <Spinner />
+                      Đang chạy pipeline…
+                    </>
+                  ) : phase === "done" ? (
+                    <>
+                      <IconSparkles size={16} />
+                      Tạo lại
+                    </>
+                  ) : (
+                    <>
+                      Tạo lịch trình
+                      <IconArrowRight size={16} />
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
-            {/* Bảng tóm tắt ngân sách mới tích hợp */}
-            {result.budgetSummary && (
-              <BudgetSummary data={result.budgetSummary} />
-            )}
+            {/* Gợi ý nhanh */}
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              {EXAMPLE_PROMPTS.slice(1).map((p) => (
+                <button
+                  key={p}
+                  onClick={() => setMessage(p)}
+                  className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
 
-            {/* Lưới chia đôi màn hình: Timeline (trái) và AI Chat (phải) */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start mt-8"></div>
+      {/* ============ Trạng thái loading ============ */}
+      {phase === "loading" && <LoadingPanel />}
 
-            {/* Lưới chia đôi màn hình: Timeline (trái) và AI Chat (phải) */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
-              {/* Cột trái (Chiếm 2 phần): Timeline hoặc Map */}
-              <div className="lg:col-span-2">
-                {/* Khu vực Tabs chuyển đổi */}
-                <div className="flex items-center justify-between mb-6">
-                  <h3 className="text-xl font-bold text-gray-900">
-                    Chi tiết hành trình
-                  </h3>
+      {/* ============ Kết quả ============ */}
+      {phase === "done" && result && (
+        <section id="result" className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+          <ResultHeader result={result} />
 
-                  <div className="flex bg-gray-100 p-1 rounded-lg">
+          {/* Grid: nội dung 2/3 + chat 1/3 */}
+          <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <div className="lg:col-span-2">
+              <BudgetSummary
+                data={result.budgetSummary}
+                people={result.intent.people}
+                days={result.intent.days}
+              />
+
+              {/* Tab switch */}
+              <div className="mt-6 flex items-center justify-between gap-3">
+                <h2 className="text-lg font-bold tracking-tight text-slate-900">
+                  Chi tiết hành trình
+                </h2>
+
+                <div
+                  role="tablist"
+                  aria-label="Chế độ xem"
+                  className="flex rounded-lg border border-slate-200 bg-slate-100 p-1"
+                >
+                  {(
+                    [
+                      ["timeline", "Timeline"],
+                      ["map", "Bản đồ"],
+                    ] as Array<[Tab, string]>
+                  ).map(([key, label]) => (
                     <button
-                      onClick={() => setActiveTab("timeline")}
-                      className={`px-4 py-2 rounded-md text-sm font-medium transition-all ${
-                        activeTab === "timeline"
-                          ? "bg-white text-blue-600 shadow-sm"
-                          : "text-gray-500 hover:text-gray-700"
+                      key={key}
+                      role="tab"
+                      aria-selected={tab === key}
+                      onClick={() => setTab(key)}
+                      className={`rounded-md px-3.5 py-1.5 text-[13px] font-semibold transition-all ${
+                        tab === key
+                          ? "bg-white text-brand-700 shadow-sm"
+                          : "text-slate-500 hover:text-slate-700"
                       }`}
                     >
-                      📑 Dòng thời gian
+                      {label}
                     </button>
-                    <button
-                      onClick={() => setActiveTab("map")}
-                      className={`px-4 py-2 rounded-md text-sm font-medium transition-all ${
-                        activeTab === "map"
-                          ? "bg-white text-blue-600 shadow-sm"
-                          : "text-gray-500 hover:text-gray-700"
-                      }`}
-                    >
-                      🗺️ Bản đồ
-                    </button>
-                  </div>
+                  ))}
                 </div>
+              </div>
 
-                {/* Render nội dung tùy theo Tab đang chọn */}
-                {activeTab === "timeline" ? (
+              <div className="mt-4">
+                {tab === "timeline" ? (
                   <ItineraryTimeline days={result.days} />
                 ) : (
-                  <MapView />
+                  <MapView days={result.days} />
                 )}
               </div>
 
-              {/* Cột phải (Chiếm 1 phần): Trợ lý AI */}
-              <div className="lg:col-span-1">
-                <AIChatSidebar />
-              </div>
+              <EnginePanel
+                stats={stats}
+                unmet={result.unmetRequirements}
+                errors={result.validationErrors}
+              />
+            </div>
+
+            <div className="lg:col-span-1">
+              <AIChatSidebar />
             </div>
           </div>
-        )}
-      </div>
-    </main>
+        </section>
+      )}
+
+      {/* ============ Pipeline ============ */}
+      {phase !== "done" && <PipelinePanel />}
+
+      {/* ============ Footer ============ */}
+      <Footer />
+    </div>
   );
+}
+
+/* ------------------------------------------------------------
+   Các khối phụ
+   ------------------------------------------------------------ */
+
+function Spinner() {
+  return (
+    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+      <circle
+        className="opacity-25"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="4"
+      />
+      <path
+        className="opacity-75"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+      />
+    </svg>
+  );
+}
+
+function LoadingPanel() {
+  const steps = [
+    "Rút trích ý định (LLM #1)",
+    "Xếp hạng địa điểm · Recommendation Engine",
+    "Xếp lịch & Critic · Planning Engine",
+    "Xác minh giá & kiểm tra ngân sách",
+    "Diễn giải kết quả (LLM #2)",
+  ];
+
+  return (
+    <section className="mx-auto max-w-3xl px-4 py-14 sm:px-6">
+      <div className="card animate-fade-up p-6 sm:p-8">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-white">
+            <IconSparkles size={19} />
+          </span>
+          <div>
+            <h2 className="text-[15px] font-semibold text-slate-900">
+              Đang chạy pipeline cố định
+            </h2>
+            <p className="text-xs text-slate-500">
+              5 bước tuần tự · không dùng agent
+            </p>
+          </div>
+        </div>
+
+        <ol className="mt-6 space-y-3">
+          {steps.map((s, i) => (
+            <li key={s} className="flex items-center gap-3">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold text-brand-700">
+                {i + 1}
+              </span>
+              <span className="text-sm text-slate-600">{s}</span>
+              <span
+                className="ml-auto h-1.5 w-1.5 animate-pulse-soft rounded-full bg-brand-500"
+                style={{ animationDelay: `${i * 0.15}s` }}
+              />
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
+  );
+}
+
+function ResultHeader({ result }: { result: PlannerResult }) {
+  const acts = countActivities(result.days);
+
+  const chips: Array<{ icon: JSX.Element; label: string; value: string }> = [
+    {
+      icon: <IconPin size={13} />,
+      label: "Điểm đến",
+      value: result.intent.city,
+    },
+    {
+      icon: <IconCalendar size={13} />,
+      label: "Thời lượng",
+      value: `${result.intent.days} ngày ${result.intent.days - 1} đêm`,
+    },
+    {
+      icon: <IconUsers size={13} />,
+      label: "Số người",
+      value: `${result.intent.people} người`,
+    },
+    {
+      icon: <IconWallet size={13} />,
+      label: "Tổng ước tính",
+      value: formatVND(result.budgetSummary.estimatedTotalCostVnd),
+    },
+    {
+      icon: <IconTag size={13} />,
+      label: "Hoạt động",
+      value: `${acts} điểm`,
+    },
+  ];
+
+  return (
+    <header className="animate-fade-up">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="eyebrow flex items-center gap-1.5 text-brand-600">
+            <IconSparkles size={12} /> Kết quả đã tạo
+          </p>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+            {result.title}
+          </h1>
+        </div>
+
+        <span className="shrink-0 rounded-full border border-accent-200 bg-accent-50 px-3 py-1 text-xs font-semibold text-accent-700">
+          Dữ liệu mẫu
+        </span>
+      </div>
+
+      {/* Chip thông số */}
+      <div className="mt-4 flex flex-wrap gap-2">
+        {chips.map((c) => (
+          <span
+            key={c.label}
+            className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[13px] text-slate-600"
+          >
+            <span className="text-slate-400">{c.icon}</span>
+            <span className="text-slate-400">{c.label}:</span>
+            <span className="font-semibold text-slate-900">{c.value}</span>
+          </span>
+        ))}
+      </div>
+
+      {/* Giải thích từ LLM #2 */}
+      <div className="mt-4 rounded-xl border border-brand-100 bg-brand-50/70 p-4">
+        <p className="eyebrow text-brand-600">Diễn giải từ hệ thống</p>
+        <p className="mt-1.5 text-sm leading-relaxed text-slate-700">
+          {result.explanation}
+        </p>
+      </div>
+    </header>
+  );
+}
+
+function EnginePanel({
+  stats,
+  unmet,
+  errors,
+}: {
+  stats: StatItem[];
+  unmet?: string[];
+  errors?: string[];
+}) {
+  const hasIssues = (unmet?.length ?? 0) + (errors?.length ?? 0) > 0;
+
+  return (
+    <section className="card mt-6 overflow-hidden" aria-labelledby="engine-h">
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-5 py-4">
+        <h2
+          id="engine-h"
+          className="flex items-center gap-2 text-[15px] font-semibold text-slate-900"
+        >
+          <span className="text-brand-600">
+            <IconShield size={17} />
+          </span>
+          Số liệu pipeline
+        </h2>
+        <span className="eyebrow text-slate-400">Đo lường từng bước</span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-3 lg:grid-cols-4">
+        {stats.map((s) => (
+          <div key={s.label} className="bg-white p-4">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+              {s.label}
+            </p>
+            <p
+              className={`mt-1 text-xl font-bold tabular-nums tracking-tight ${
+                s.tone === "good"
+                  ? "text-emerald-600"
+                  : s.tone === "warn"
+                    ? "text-amber-600"
+                    : "text-slate-900"
+              }`}
+            >
+              {s.value}
+            </p>
+            {s.hint && (
+              <p className="mt-0.5 text-[11px] text-slate-400">{s.hint}</p>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {hasIssues && (
+        <div className="border-t border-slate-100 p-5">
+          <div className="flex items-start gap-2.5">
+            <span className="mt-0.5 shrink-0 text-amber-500">
+              <IconShield size={16} />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-900">
+                Cảnh báo từ bộ kiểm tra
+              </p>
+              <ul className="mt-2 space-y-1.5">
+                {(errors ?? []).map((e) => (
+                  <li
+                    key={e}
+                    className="text-[13px] leading-relaxed text-rose-600"
+                  >
+                    • {e}
+                  </li>
+                ))}
+                {(unmet ?? []).map((u) => (
+                  <li
+                    key={u}
+                    className="text-[13px] leading-relaxed text-amber-700"
+                  >
+                    • {u}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Footer() {
+  return (
+    <footer className="border-t border-slate-200 bg-white">
+      <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 py-8 sm:flex-row sm:px-6">
+        <div className="text-center sm:text-left">
+          <p className="text-sm font-semibold text-slate-900">
+            Travel AI Planner
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            LLM hiểu &amp; diễn giải · code tự dựng phần lõi thuật toán
+          </p>
+        </div>
+
+        <nav className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-slate-500">
+          <a href="#result" className="transition-colors hover:text-brand-600">
+            Lịch trình
+          </a>
+          <a href="/my-trips" className="transition-colors hover:text-brand-600">
+            Chuyến đi của tôi
+          </a>
+          <a href="/shared" className="transition-colors hover:text-brand-600">
+            Ví dụ chia sẻ
+          </a>
+          <a href="/login" className="transition-colors hover:text-brand-600">
+            Đăng nhập
+          </a>
+        </nav>
+      </div>
+    </footer>
+  );
+}
+
+/** Dựng danh sách stat từ PlannerResult (bỏ qua nếu chưa có stats). */
+function buildStats(result: PlannerResult | null): StatItem[] {
+  if (!result?.stats) return [];
+  const s = result.stats;
+  return [
+    {
+      label: "Ứng viên xét",
+      value: s.plannerTotal,
+      hint: "Top-K từ Recommendation",
+    },
+    {
+      label: "Hợp lệ",
+      value: s.plannerValid,
+      hint: `${Math.round(s.plannerSelectionRate * 100)}% tỷ lệ chọn`,
+      tone: "good",
+    },
+    {
+      label: "Lỗi Critic bắt được",
+      value: s.criticCaught,
+      hint: "LLM #3 rà soát",
+    },
+    {
+      label: "Bịa đặt bị chặn",
+      value: s.hallucinations,
+      hint: "validateAndRepair",
+      tone: s.hallucinations > 0 ? "warn" : "good",
+    },
+    {
+      label: "Lặp lại",
+      value: s.plannerDuplicate,
+      hint: "chống trùng địa điểm",
+    },
+    {
+      label: "LLM tự lấp",
+      value: s.llmFilled,
+      hint: "slot được điền",
+    },
+    {
+      label: "Backend lấp",
+      value: s.backendFilled,
+      hint: "fallback khi LLM bỏ sót",
+      tone: s.backendFilled > 0 ? "warn" : "good",
+    },
+    {
+      label: "Slot bị bỏ trống",
+      value: s.skippedSlots,
+      hint: "không đủ dữ liệu",
+      tone: s.skippedSlots > 0 ? "warn" : "good",
+    },
+  ];
 }

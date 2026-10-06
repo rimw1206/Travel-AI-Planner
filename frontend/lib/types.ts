@@ -1,0 +1,204 @@
+/**
+ * Kiểu dữ liệu dùng chung cho toàn bộ frontend.
+ *
+ * Chuẩn khớp với response thật của backend:
+ *  - `POST /api/planner/generate` → { data: { intent, pool, itinerary }, meta }
+ *    (xem backend/src/controllers/plannerController.ts)
+ *  - `PlannerResult.itinerary.days[].activities[]`
+ *    (xem backend/src/services/plannerService.ts)
+ *  - `GET /api/destinations` → { data: Place[], pagination }
+ *    (xem backend/src/controllers/placeController.ts)
+ *  - Place / Review / Post → backend/prisma/schema.prisma
+ *
+ * Mock phải cùng shape với kiểu bên dưới để khi bật backend chỉ cần
+ * đổi phần fetch, không sửa component.
+ */
+
+/** Khớp enum PlaceCategory trong prisma/schema.prisma */
+export type PlaceCategory = "HOTEL" | "RESTAURANT" | "ATTRACTION" | "ACTIVITY";
+
+/** Khớp enum PriceSource trong prisma/schema.prisma */
+export type PriceSource =
+  | "GOOGLE_PLACES"
+  | "GROUNDED_SEARCH"
+  | "ESTIMATED_LLM"
+  | "MANUAL";
+
+/** Loại hoạt động hiển thị trên timeline — mở rộng thêm TRANSPORT (backend không có). */
+export type ActivityType = PlaceCategory | "TRANSPORT" | "FOOD";
+
+/** Khớp enum EditIntent trong prisma/schema.prisma — dùng cho quick-reply của AI chat. */
+export type EditIntent =
+  | "ADD"
+  | "REMOVE"
+  | "REPLACE"
+  | "REOPTIMIZE_ROUTE"
+  | "ADJUST_BUDGET";
+
+export interface ExtractedIntent {
+  city: string;
+  days: number;
+  people: number;
+  budget: "low" | "medium" | "high";
+  interests: string[];
+  mealPreferences: {
+    breakfast: string[];
+    lunch: string[];
+    dinner: string[];
+    general: string[];
+  };
+  vibe: string;
+}
+
+export interface Activity {
+  id?: string;
+  time: string;
+  title: string;
+  description?: string;
+  type: ActivityType;
+  costVnd?: number;
+  /** true nếu backend tự lấp chỗ trống do LLM bỏ sót (xem validateAndRepair) */
+  filledByFallback?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
+export interface DayPlan {
+  dayIndex: number;
+  theme?: string;
+  estimatedCostVnd: number;
+  items: Activity[];
+}
+
+export interface BudgetSummary {
+  totalBudgetVnd: number;
+  estimatedTotalCostVnd: number;
+  isOverBudget: boolean;
+  overBudgetByVnd: number;
+}
+
+/** Khớp `PlannerResult.itinerary.stats` — số liệu pipeline, hiển thị ở "engine panel". */
+export interface PlannerStats {
+  plannerTotal: number;
+  plannerValid: number;
+  plannerHallucinated: number;
+  plannerDuplicate: number;
+  plannerSemanticHard: number;
+  criticCaught: number;
+  llmFilled: number;
+  backendFilled: number;
+  skippedSlots: number;
+  hallucinations: number;
+  hardCaught: number;
+  plannerSelectionRate: number;
+}
+
+export interface PlannerResult {
+  title: string;
+  explanation: string;
+  intent: ExtractedIntent;
+  pool: {
+    hotels: number;
+    mainDining: number;
+    cafeAndSnacks: number;
+    attractions: number;
+  };
+  days: DayPlan[];
+  budgetSummary: BudgetSummary;
+  stats?: PlannerStats;
+  unmetRequirements?: string[];
+  validationErrors?: string[];
+}
+
+/** Số liệu thống nhất cho các ô stat (engine panel / trang chủ). */
+export interface StatItem {
+  label: string;
+  value: string | number;
+  hint?: string;
+  tone?: "neutral" | "good" | "warn";
+}
+
+/* ============================================================
+   Khám phá & Cộng đồng
+   ============================================================ */
+
+/** Khớp model `Place` (prisma/schema.prisma). */
+export interface Place {
+  id: string;
+  slug?: string | null;
+  name: string;
+  category: PlaceCategory;
+  city: string;
+  address?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  description?: string | null;
+  tags: string[];
+  /** 1-4, lọc thô ban đầu / fallback */
+  priceLevel?: number | null;
+  /** vé/bữa ăn theo lượt, giá phòng/đêm (HOTEL) */
+  avgPriceVnd?: number | null;
+  priceSource?: PriceSource | null;
+  priceUpdatedAt?: string | null;
+  rating?: number | null;
+  /** extra field cho UI — backend chưa tính, mock bổ sung */
+  reviewCount?: number;
+  popularity?: number;
+  createdAt?: string;
+}
+
+/** Khớp model `Review` + trạng thái duyệt (admin). */
+export interface PlaceReview {
+  id: string;
+  placeId: string;
+  userName: string;
+  rating: number;
+  comment?: string | null;
+  createdAt: string;
+  helpful: number;
+  /** Trạng thái moderation — backend chưa có field này, UI admin cần */
+  status: "approved" | "pending" | "rejected";
+}
+
+/** Khớp model `Post` (prisma/schema.prisma). */
+export interface CommunityPost {
+  id: string;
+  title: string;
+  excerpt: string;
+  authorName: string;
+  city: string;
+  days: number;
+  budgetVnd: number;
+  likes: number;
+  comments: number;
+  tags: string[];
+  createdAt: string;
+  featured: boolean;
+}
+
+/** Response chuẩn của GET /api/destinations */
+export interface Paginated<T> {
+  data: T[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    pages: number;
+  };
+}
+
+/* ============================================================
+   Quản trị viên
+   ============================================================ */
+
+/** Dòng thống kê cho dashboard admin. */
+export interface AdminMetric {
+  label: string;
+  value: string;
+  delta?: string;
+  deltaTone?: "up" | "down" | "flat";
+  hint: string;
+}
+
+/** Bản ghi trong bảng admin — union để bảng generic dùng được. */
+export type AdminRow = Record<string, string | number | null | undefined>;

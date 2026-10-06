@@ -1,110 +1,192 @@
-import React from "react";
+import type { BudgetSummary as BudgetSummaryData } from "../lib/types";
+import { formatVND, formatVndCompact } from "../lib/format";
+import { IconWallet, IconAlert, IconCheck, IconUsers } from "./Icons";
 
 export interface BudgetSummaryProps {
-  data: {
-    totalBudgetVnd: number;
-    estimatedTotalCostVnd: number;
-    isOverBudget: boolean;
-    overBudgetByVnd: number;
-  };
+  data: BudgetSummaryData;
+  /** Số người — hiển thị chi phí/nếu có dữ liệu. */
+  people?: number;
+  /** Số ngày, tính phụ phí trên đêm nếu có. */
+  days?: number;
 }
 
-export default function BudgetSummary({ data }: BudgetSummaryProps) {
+/**
+ * Thẻ tóm tắt ngân sách: 3 số liệu chính + tiến độ + cảnh báo vượt ngân sách.
+ * Giữ nguyên interface cũ `{ totalBudgetVnd, estimatedTotalCostVnd, isOverBudget, overBudgetByVnd }`
+ * nên trang chủ / trang chia sẻ không cần đổi cách gọi.
+ */
+export default function BudgetSummary({ data, people, days }: BudgetSummaryProps) {
   if (!data) return null;
 
-  const formatVND = (amount: number) => {
-    return new Intl.NumberFormat("vi-VN", {
-      style: "currency",
-      currency: "VND",
-    }).format(amount);
-  };
+  const { totalBudgetVnd, estimatedTotalCostVnd, isOverBudget, overBudgetByVnd } =
+    data;
 
-  // Tính toán phần trăm ngân sách đã sử dụng để vẽ thanh tiến độ
   const usagePercentage =
-    data.totalBudgetVnd > 0
-      ? (data.estimatedTotalCostVnd / data.totalBudgetVnd) * 100
-      : 0;
+    totalBudgetVnd > 0 ? (estimatedTotalCostVnd / totalBudgetVnd) * 100 : 0;
+  const barWidth = Math.min(Math.max(usagePercentage, 0), 100);
+  const remaining = totalBudgetVnd - estimatedTotalCostVnd;
 
-  // Giới hạn thanh tiến độ tối đa 100% để giao diện không bị vỡ
-  const barWidth = Math.min(usagePercentage, 100);
+  // Ngưỡng màu: xanh ≤ 85%, cam ≤ 100%, đỏ khi vượt
+  const tone = isOverBudget ? "over" : usagePercentage > 85 ? "warn" : "ok";
 
-  // Xác định màu sắc dựa trên mức độ tiêu hao
-  const getBarColor = () => {
-    if (data.isOverBudget) return "bg-red-500";
-    if (usagePercentage > 85) return "bg-orange-500";
-    return "bg-green-500";
-  };
+  const TONE = {
+    ok: {
+      bar: "bg-emerald-500",
+      chip: "bg-emerald-50 text-emerald-700 border-emerald-200",
+      Icon: IconCheck,
+      label: "Trong ngân sách",
+    },
+    warn: {
+      bar: "bg-amber-500",
+      chip: "bg-amber-50 text-amber-700 border-amber-200",
+      Icon: IconAlert,
+      label: "Sắp chạm ngân sách",
+    },
+    over: {
+      bar: "bg-rose-500",
+      chip: "bg-rose-50 text-rose-700 border-rose-200",
+      Icon: IconAlert,
+      label: "Vượt ngân sách",
+    },
+  }[tone];
+
+  const TONE_ICON = TONE.Icon;
 
   return (
-    <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
-      <div className="bg-gray-50 px-5 py-4 border-b border-gray-200 flex items-center justify-between">
-        <h3 className="font-bold text-gray-800 flex items-center gap-2">
-          <span>💰</span> Quản lý Ngân sách
+    <section
+      aria-labelledby="budget-heading"
+      className="card overflow-hidden"
+    >
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-5 py-4">
+        <h3
+          id="budget-heading"
+          className="flex items-center gap-2.5 text-[15px] font-semibold text-slate-900"
+        >
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-brand-600 ring-1 ring-slate-200">
+            <IconWallet size={17} />
+          </span>
+          Tóm tắt ngân sách
         </h3>
-        <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-white border border-gray-200 text-gray-600">
-          {usagePercentage.toFixed(1)}% đã dùng
+
+        <span
+          className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${TONE.chip}`}
+        >
+          <TONE_ICON size={13} />
+          {TONE.label} · {usagePercentage.toFixed(1)}%
         </span>
       </div>
 
       <div className="p-5">
-        {/* Số liệu tổng quan */}
-        <div className="grid grid-cols-2 gap-4 mb-5">
-          <div className="p-3 bg-gray-50 rounded-lg border border-gray-100">
-            <p className="text-xs font-medium text-gray-500 mb-1 uppercase tracking-wider">
-              Ngân sách dự kiến
-            </p>
-            <p className="text-xl font-bold text-gray-900">
-              {formatVND(data.totalBudgetVnd)}
+        {/* 3 số liệu */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <p className="eyebrow text-slate-400">Ngân sách</p>
+            <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
+              {formatVND(totalBudgetVnd)}
             </p>
           </div>
+
           <div
-            className={`p-3 rounded-lg border ${data.isOverBudget ? "bg-red-50 border-red-100" : "bg-green-50 border-green-100"}`}
+            className={`rounded-xl border p-4 ${
+              isOverBudget
+                ? "border-rose-200 bg-rose-50"
+                : "border-slate-200 bg-white"
+            }`}
           >
-            <p className="text-xs font-medium mb-1 uppercase tracking-wider text-gray-500">
-              Chi phí ước tính
+            <p className="eyebrow text-slate-400">Chi phí ước tính</p>
+            <p
+              className={`mt-1.5 text-xl font-bold tracking-tight ${
+                isOverBudget ? "text-rose-700" : "text-slate-900"
+              }`}
+            >
+              {formatVND(estimatedTotalCostVnd)}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <p className="eyebrow text-slate-400">
+              {isOverBudget ? "Vượt quá" : "Còn lại"}
             </p>
             <p
-              className={`text-xl font-bold ${data.isOverBudget ? "text-red-700" : "text-green-700"}`}
+              className={`mt-1.5 text-xl font-bold tracking-tight ${
+                isOverBudget ? "text-rose-700" : "text-emerald-600"
+              }`}
             >
-              {formatVND(data.estimatedTotalCostVnd)}
+              {formatVND(isOverBudget ? overBudgetByVnd : remaining)}
             </p>
           </div>
         </div>
 
-        {/* Thanh tiến độ (Progress Bar) */}
-        <div className="mb-2">
-          <div className="w-full bg-gray-200 rounded-full h-2.5">
+        {/* Thanh tiến độ */}
+        <div className="mt-5">
+          <div
+            className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200"
+            role="progressbar"
+            aria-valuenow={Math.round(usagePercentage)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="Mức sử dụng ngân sách"
+          >
             <div
-              className={`h-2.5 rounded-full transition-all duration-1000 ease-out ${getBarColor()}`}
+              className={`h-full rounded-full transition-all duration-700 ease-out ${TONE.bar}`}
               style={{ width: `${barWidth}%` }}
-            ></div>
+            />
+          </div>
+          <div className="mt-2 flex justify-between text-xs tabular-nums text-slate-500">
+            <span>0 ₫</span>
+            <span className="font-medium text-slate-700">
+              {formatVND(totalBudgetVnd)}
+            </span>
           </div>
         </div>
 
-        {/* Chú thích tiến độ */}
-        <div className="flex justify-between text-xs text-gray-500 mb-4">
-          <span>0 ₫</span>
-          <span>{formatVND(data.totalBudgetVnd)}</span>
-        </div>
+        {/* Phụ phí theo người / ngày */}
+        {(people || days) && estimatedTotalCostVnd > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl bg-slate-50 px-4 py-3 text-xs text-slate-600">
+            <span className="flex items-center gap-1.5">
+              <span className="font-medium text-slate-900">
+                {formatVndCompact(Math.round(estimatedTotalCostVnd / (days || 1)))}
+              </span>
+              /ngày
+            </span>
+            {people ? (
+              <span className="flex items-center gap-1.5">
+                <IconUsers size={13} />
+                <span className="font-medium text-slate-900">
+                  {formatVndCompact(Math.round(estimatedTotalCostVnd / people))}
+                </span>
+                /người
+              </span>
+            ) : null}
+            <span className="text-slate-400">
+              Ước tính tham khảo, chưa gồm chi phí phát sinh
+            </span>
+          </div>
+        )}
 
         {/* Cảnh báo vượt ngân sách */}
-        {data.isOverBudget && (
-          <div className="mt-2 flex items-start gap-3 p-3 bg-red-50 rounded-lg border border-red-100 animate-pulse">
-            <span className="text-red-500 mt-0.5">⚠️</span>
+        {isOverBudget && (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4"
+          >
+            <span className="mt-0.5 text-rose-500">
+              <IconAlert size={18} />
+            </span>
             <div>
-              <p className="text-sm font-semibold text-red-800">
-                Cảnh báo vượt ngân sách!
+              <p className="text-sm font-semibold text-rose-900">
+                Vượt ngân sách {formatVND(overBudgetByVnd)}
               </p>
-              <p className="text-sm text-red-600 mt-0.5">
-                Lịch trình đang vượt quá giới hạn{" "}
-                <strong>{formatVND(data.overBudgetByVnd)}</strong>. Bạn có thể
-                yêu cầu Trợ lý AI tinh chỉnh lại điểm đến hoặc thay đổi quán ăn
-                để tối ưu chi phí.
+              <p className="mt-1 text-sm leading-relaxed text-rose-700">
+                Hãy yêu cầu trợ lý AI bớt hoạt động có giá trị/chi phí thấp nhất
+                hoặc nâng ngân sách — hệ thống giữ nguyên lưu trú, bữa ăn và tối
+                thiểu một hoạt động mỗi ngày.
               </p>
             </div>
           </div>
         )}
       </div>
-    </div>
+    </section>
   );
 }

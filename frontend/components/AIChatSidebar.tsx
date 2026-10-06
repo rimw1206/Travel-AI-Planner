@@ -1,123 +1,197 @@
-import React, { useState, useRef, useEffect } from "react";
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { EditIntent } from "../lib/types";
+import { IconSend, IconSparkles, IconBot, IconUsers, IconAlert } from "./Icons";
 
 interface ChatMessage {
   role: "user" | "ai";
   text: string;
 }
 
+/** Quick-reply bám đúng enum EditIntent trong prisma/schema.prisma. */
+const QUICK_ACTIONS: Array<{ label: string; intent: EditIntent; prompt: string }> =
+  [
+    { label: "Đổi quán trưa ngày 1", intent: "REPLACE", prompt: "Đổi quán ăn trưa ngày 1 sang quán khác" },
+    { label: "Thêm quán cafe", intent: "ADD", prompt: "Thêm một quán cafe check-in vào ngày 2" },
+    { label: "Bớt hoạt động", intent: "REMOVE", prompt: "Bớt một hoạt động có chi phí cao nhất" },
+    { label: "Sắp xếp lại lộ trình", intent: "REOPTIMIZE_ROUTE", prompt: "Sắp xếp lại lộ trình để giảm thời gian di chuyển" },
+    { label: "Giữ ngân sách 5 triệu", intent: "ADJUST_BUDGET", prompt: "Điều chỉnh để không vượt ngân sách 5 triệu" },
+  ];
+
+/**
+ * Khung chat chỉnh sửa lịch trình bằng ngôn ngữ tự nhiên.
+ *
+ * Hiện tại phản hồi là mock (chưa gọi backend). Khi kết nối, thay phần
+ * setTimeout bằng POST `/api/planner/chat` — backend đã có sẵn
+ * `chatWithContext(message, history)` trong plannerService.
+ */
 export default function AIChatSidebar() {
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: "ai",
-      text: "Chào bạn! Lịch trình đã sẵn sàng. Bạn muốn thay đổi hoặc tối ưu thêm phần nào không? (Ví dụ: 'Đổi quán ăn trưa ngày 1', 'Thêm quán cafe check-in').",
+      text: "Lịch trình đã sẵn sàng. Bạn muốn chỉnh phần nào? Có thể đổi quán ăn, thêm điểm tham quan, sắp xếp lại lộ trình hoặc điều chỉnh ngân sách.",
     },
   ]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // Tự động cuộn xuống tin nhắn mới nhất
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isTyping]);
 
-  const handleSendMessage = () => {
-    if (!input.trim()) return;
+  const send = (raw: string) => {
+    const text = raw.trim();
+    if (!text || isTyping) return;
 
-    // 1. Thêm tin nhắn của User
-    const newUserMsg: ChatMessage = { role: "user", text: input };
-    setMessages((prev) => [...prev, newUserMsg]);
+    setMessages((prev) => [...prev, { role: "user", text }]);
     setInput("");
     setIsTyping(true);
 
-    // 2. Giả lập AI suy nghĩ và cập nhật lại giao diện (Đợi Backend thật sau này)
+    // Mock phản hồi — thay bằng POST /api/planner/chat khi bật backend.
     setTimeout(() => {
-      const aiResponse: ChatMessage = {
-        role: "ai",
-        text: "Vâng, tôi đã hiểu. (Đây là phản hồi giả lập, sau này khi có Backend, AI sẽ trả về JSON mới để cập nhật trực tiếp vào Timeline bên cạnh).",
-      };
-      setMessages((prev) => [...prev, aiResponse]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "ai",
+          text: "Đã ghi nhận yêu cầu. Khi kết nối backend, hệ thống sẽ phân loại ý định (ADD / REMOVE / REPLACE / REOPTIMIZE_ROUTE / ADJUST_BUDGET) rồi cập nhật timeline bên cạnh.",
+        },
+      ]);
       setIsTyping(false);
-    }, 1500);
+    }, 1200);
   };
 
   return (
-    <div className="flex flex-col h-[600px] bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden sticky top-6">
+    <div className="card flex h-[560px] flex-col overflow-hidden lg:sticky lg:top-24">
       {/* Header */}
-      <div className="bg-blue-600 px-4 py-3 flex items-center justify-between">
-        <h3 className="text-white font-semibold flex items-center gap-2">
-          <span>✨</span> Trợ lý AI
-        </h3>
-        <span className="text-xs bg-blue-500 text-white px-2 py-1 rounded-full border border-blue-400">
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-3.5">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white">
+            <IconBot size={17} />
+          </span>
+          <div className="leading-tight">
+            <h3 className="text-[14px] font-semibold text-slate-900">
+              Trợ lý chỉnh sửa
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Hiểu ý định · không tự tính toán
+            </p>
+          </div>
+        </div>
+        <span className="flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
           Sẵn sàng
         </span>
       </div>
 
-      {/* Khu vực hiển thị tin nhắn */}
-      <div className="flex-1 p-4 overflow-y-auto bg-gray-50 space-y-4">
-        {messages.map((msg, index) => (
+      {/* Khung tin nhắn */}
+      <div
+        className="scrollbar-slim flex-1 space-y-3 overflow-y-auto bg-slate-50/50 p-4"
+        role="log"
+        aria-live="polite"
+        aria-label="Cuộc trò chuyện với trợ lý"
+      >
+        {messages.map((msg, i) => (
           <div
-            key={index}
-            className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+            key={i}
+            className={`flex gap-2 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
           >
+            {msg.role === "ai" && (
+              <span className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-100 text-brand-700">
+                <IconSparkles size={13} />
+              </span>
+            )}
+
             <div
-              className={`max-w-[85%] p-3 rounded-2xl text-sm ${
+              className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
                 msg.role === "user"
-                  ? "bg-blue-600 text-white rounded-tr-sm"
-                  : "bg-white border border-gray-200 text-gray-800 rounded-tl-sm shadow-sm"
+                  ? "rounded-br-sm bg-brand-600 text-white"
+                  : "rounded-bl-sm border border-slate-200 bg-white text-slate-700"
               }`}
             >
               {msg.text}
             </div>
+
+            {msg.role === "user" && (
+              <span className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-200 text-slate-600">
+                <IconUsers size={13} />
+              </span>
+            )}
           </div>
         ))}
 
-        {/* Hiệu ứng AI đang gõ */}
         {isTyping && (
-          <div className="flex justify-start">
-            <div className="bg-white border border-gray-200 p-3 rounded-2xl rounded-tl-sm shadow-sm flex items-center gap-1">
-              <span className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"></span>
-              <span
-                className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
-                style={{ animationDelay: "0.2s" }}
-              ></span>
-              <span
-                className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
-                style={{ animationDelay: "0.4s" }}
-              ></span>
-            </div>
+          <div className="flex items-center gap-2">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-100 text-brand-700">
+              <IconSparkles size={13} />
+            </span>
+            <span className="flex items-center gap-1 rounded-2xl rounded-bl-sm border border-slate-200 bg-white px-3.5 py-3">
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  className="h-1.5 w-1.5 animate-pulse-soft rounded-full bg-slate-400"
+                  style={{ animationDelay: `${i * 0.18}s` }}
+                />
+              ))}
+            </span>
           </div>
         )}
+
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Khu vực nhập liệu */}
-      <div className="p-3 bg-white border-t border-gray-200">
+      {/* Quick actions */}
+      <div className="border-t border-slate-100 bg-white px-3 pt-3">
+        <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          Gợi ý nhanh
+        </p>
+        <div className="flex flex-wrap gap-1.5 pb-3">
+          {QUICK_ACTIONS.map((a) => (
+            <button
+              key={a.intent + a.label}
+              onClick={() => send(a.prompt)}
+              disabled={isTyping}
+              className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-slate-600 transition-colors hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50"
+            >
+              {a.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Nhập liệu */}
+      <div className="border-t border-slate-200 bg-white p-3">
         <div className="flex items-center gap-2">
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSendMessage()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                send(input);
+              }
+            }}
             placeholder="Nhập yêu cầu chỉnh sửa..."
-            className="flex-1 bg-gray-100 text-sm px-4 py-2.5 rounded-full outline-none focus:ring-2 focus:ring-blue-500 border border-transparent focus:border-blue-500 transition-all text-gray-800"
+            aria-label="Nhập yêu cầu chỉnh sửa"
+            className="field !rounded-full !py-2.5 !pl-4 !pr-3 text-[13px]"
           />
           <button
-            onClick={handleSendMessage}
+            onClick={() => send(input)}
             disabled={!input.trim() || isTyping}
-            className="bg-blue-600 hover:bg-blue-700 text-white p-2.5 rounded-full transition-colors disabled:bg-gray-300 disabled:cursor-not-allowed flex-shrink-0"
+            aria-label="Gửi yêu cầu"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition-colors hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-slate-300"
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              className="w-5 h-5"
-            >
-              <path d="M3.478 2.404a.75.75 0 00-.926.941l2.432 7.905H13.5a.75.75 0 010 1.5H4.984l-2.432 7.905a.75.75 0 00.926.94 60.519 60.519 0 0018.445-8.986.75.75 0 000-1.218A60.517 60.517 0 003.478 2.404z" />
-            </svg>
+            <IconSend size={17} />
           </button>
         </div>
+
+        <p className="mt-2 flex items-center gap-1.5 px-1 text-[10.5px] text-slate-400">
+          <IconAlert size={11} />
+          Phản hồi đang là bản mẫu — kết nối backend để bật tính năng thật.
+        </p>
       </div>
     </div>
   );

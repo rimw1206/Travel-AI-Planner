@@ -1,20 +1,45 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
+import SiteHeader from "../../components/SiteHeader";
+import {
+  IconSearch,
+  IconPlus,
+  IconTrash,
+  IconLink,
+  IconCalendar,
+  IconWallet,
+  IconRoute,
+} from "../../components/Icons";
+import { formatVND, formatDateVN } from "../../lib/format";
 
-// Giả lập dữ liệu các chuyến đi đã lưu
-const initialTrips = [
+type Status = "planned" | "draft";
+
+interface Trip {
+  id: string;
+  title: string;
+  destination: string;
+  days: number;
+  nights: number;
+  budget: number;
+  date: string;
+  status: Status;
+  /** 6 ô màu đại diện cho thẻ (thay ảnh bìa). */
+  palette: [string, string];
+}
+
+const INITIAL_TRIPS: Trip[] = [
   {
     id: "trip-1",
-    title: "Khám phá Đà Nẵng - Hội An",
+    title: "Khám phá Đà Nẵng — Hội An",
     destination: "Đà Nẵng",
     days: 3,
     nights: 2,
-    budget: 5000000,
-    date: "15/10/2026",
-    status: "planned", // planned (đã chốt) hoặc draft (bản nháp)
-    gradient: "from-blue-400 to-blue-600",
+    budget: 5_000_000,
+    date: "2026-10-15",
+    status: "planned",
+    palette: ["#4f46e5", "#818cf8"],
   },
   {
     id: "trip-2",
@@ -22,10 +47,10 @@ const initialTrips = [
     destination: "Đà Lạt",
     days: 4,
     nights: 3,
-    budget: 8500000,
-    date: "20/11/2026",
+    budget: 8_500_000,
+    date: "2026-11-20",
     status: "draft",
-    gradient: "from-green-400 to-emerald-600",
+    palette: ["#059669", "#34d399"],
   },
   {
     id: "trip-3",
@@ -33,191 +58,254 @@ const initialTrips = [
     destination: "TP. Hồ Chí Minh",
     days: 2,
     nights: 1,
-    budget: 2000000,
-    date: "05/12/2026",
+    budget: 2_000_000,
+    date: "2026-12-05",
     status: "planned",
-    gradient: "from-orange-400 to-red-500",
+    palette: ["#ea580c", "#fb923c"],
   },
 ];
 
+/**
+ * Danh sách chuyến đi đã lưu.
+ * Hiện dùng state cục bộ — backend đã có sẵn CRUD ở `/api/trips`
+ * (tripController: list/create/update/delete) nên chỉ cần thay phần fetch.
+ */
 export default function MyTripsPage() {
-  const [trips, setTrips] = useState(initialTrips);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [trips, setTrips] = useState<Trip[]>(INITIAL_TRIPS);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<Status | "all">("all");
 
-  const formatVND = (amount: number) => {
-    return new Intl.NumberFormat("vi-VN", {
-      style: "currency",
-      currency: "VND",
-    }).format(amount);
-  };
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return trips.filter((t) => {
+      const matchQ =
+        !q ||
+        t.title.toLowerCase().includes(q) ||
+        t.destination.toLowerCase().includes(q);
+      const matchS = statusFilter === "all" || t.status === statusFilter;
+      return matchQ && matchS;
+    });
+  }, [trips, query, statusFilter]);
 
-  const handleDelete = (id: string) => {
-    if (confirm("Bạn có chắc chắn muốn xóa lịch trình này?")) {
-      setTrips(trips.filter((trip) => trip.id !== id));
+  function handleDelete(id: string) {
+    if (window.confirm("Bạn có chắc chắn muốn xóa lịch trình này?")) {
+      setTrips((prev) => prev.filter((t) => t.id !== id));
     }
-  };
+  }
 
-  const filteredTrips = trips.filter(
-    (trip) =>
-      trip.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      trip.destination.toLowerCase().includes(searchQuery.toLowerCase()),
-  );
+  const totalBudget = filtered.reduce((s, t) => s + t.budget, 0);
 
   return (
-    <main className="min-h-screen bg-gray-50 pb-12">
-      {/* Navbar đơn giản */}
-      <nav className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto flex justify-between items-center">
-          <Link
-            href="/"
-            className="text-xl font-bold text-gray-900 flex items-center gap-2"
-          >
-            ✈️ Travel AI Planner
-          </Link>
-          <div className="flex items-center gap-4">
-            <span className="text-sm font-medium text-gray-600">
-              Xin chào, Thành viên
-            </span>
-            <div className="w-8 h-8 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center font-bold">
-              U
-            </div>
-          </div>
-        </div>
-      </nav>
+    <div className="min-h-screen bg-slate-50">
+      <SiteHeader active="/my-trips" />
 
-      <div className="max-w-6xl mx-auto px-6 mt-8">
-        {/* Header & Thanh công cụ */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+        {/* Header + công cụ */}
+        <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900">
-              Lịch trình của tôi
+            <p className="eyebrow text-brand-600">Quản lý hành trình</p>
+            <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+              Chuyến đi của tôi
             </h1>
-            <p className="text-gray-500 mt-1">
-              Quản lý và theo dõi các chuyến đi bạn đã lên kế hoạch
+            <p className="mt-1.5 text-sm text-slate-600">
+              {trips.length} lịch trình · tổng ngân sách{" "}
+              <span className="font-semibold text-slate-900">
+                {formatVND(trips.reduce((s, t) => s + t.budget, 0))}
+              </span>
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            {/* Tìm kiếm */}
             <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
+                <IconSearch size={16} />
+              </span>
               <input
-                type="text"
-                placeholder="Tìm chuyến đi..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10 pr-4 py-2.5 bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm w-full md:w-64 transition-all"
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Tìm theo tên hoặc điểm đến…"
+                aria-label="Tìm chuyến đi"
+                className="field !w-full !pl-9 sm:!w-64"
               />
-              <span className="absolute left-3 top-2.5 text-gray-400">🔍</span>
             </div>
-            <Link
-              href="/"
-              className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition-colors flex items-center gap-2"
+
+            {/* Lọc trạng thái */}
+            <div
+              role="group"
+              aria-label="Lọc theo trạng thái"
+              className="flex rounded-lg border border-slate-200 bg-slate-100 p-1"
             >
-              <span>+</span> Tạo mới
+              {(
+                [
+                  ["all", "Tất cả"],
+                  ["planned", "Đã chốt"],
+                  ["draft", "Nháp"],
+                ] as Array<[Status | "all", string]>
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  onClick={() => setStatusFilter(value)}
+                  aria-pressed={statusFilter === value}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
+                    statusFilter === value
+                      ? "bg-white text-brand-700 shadow-sm"
+                      : "text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <Link href="/" className="btn btn-primary">
+              <IconPlus size={16} />
+              Tạo mới
             </Link>
           </div>
         </div>
 
-        {/* Lưới danh sách lịch trình */}
-        {filteredTrips.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredTrips.map((trip) => (
-              <div
-                key={trip.id}
-                className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm hover:shadow-md transition-shadow group"
-              >
-                {/* Ảnh bìa (Dùng gradient thay thế tạm thời) */}
-                <div
-                  className={`h-32 bg-gradient-to-br ${trip.gradient} relative p-4 flex flex-col justify-between`}
-                >
-                  <div className="flex justify-between items-start">
-                    <span
-                      className={`text-xs font-semibold px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-sm ${trip.status === "planned" ? "text-blue-700" : "text-orange-600"}`}
-                    >
-                      {trip.status === "planned" ? "Đã chốt" : "Bản nháp"}
-                    </span>
-                    <button className="text-white hover:bg-white/20 p-1.5 rounded-full transition-colors">
-                      🔗
-                    </button>
-                  </div>
-                  <h3 className="text-white font-bold text-lg drop-shadow-md truncate">
-                    {trip.title}
-                  </h3>
-                </div>
+        {/* Lưới thẻ */}
+        {filtered.length > 0 ? (
+          <>
+            <div className="mt-7 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {filtered.map((trip) => (
+                <TripCard key={trip.id} trip={trip} onDelete={handleDelete} />
+              ))}
+            </div>
 
-                {/* Thông tin chi tiết */}
-                <div className="p-5">
-                  <div className="grid grid-cols-2 gap-y-3 text-sm mb-5">
-                    <div>
-                      <p className="text-gray-500 text-xs uppercase tracking-wider mb-0.5">
-                        Điểm đến
-                      </p>
-                      <p className="font-medium text-gray-900">
-                        {trip.destination}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-gray-500 text-xs uppercase tracking-wider mb-0.5">
-                        Thời gian
-                      </p>
-                      <p className="font-medium text-gray-900">
-                        {trip.days}N {trip.nights}Đ
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-gray-500 text-xs uppercase tracking-wider mb-0.5">
-                        Khởi hành
-                      </p>
-                      <p className="font-medium text-gray-900">{trip.date}</p>
-                    </div>
-                    <div>
-                      <p className="text-gray-500 text-xs uppercase tracking-wider mb-0.5">
-                        Ngân sách
-                      </p>
-                      <p className="font-medium text-blue-600">
-                        {formatVND(trip.budget)}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Nút hành động */}
-                  <div className="flex gap-2 pt-4 border-t border-gray-100">
-                    <Link
-                      href={`/`}
-                      className="flex-1 bg-gray-50 hover:bg-gray-100 text-gray-700 font-medium py-2 rounded-lg text-center text-sm transition-colors border border-gray-200"
-                    >
-                      Xem chi tiết
-                    </Link>
-                    <button
-                      onClick={() => handleDelete(trip.id)}
-                      className="px-3 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-sm transition-colors border border-red-100"
-                      title="Xóa lịch trình"
-                    >
-                      🗑️
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          /* Trạng thái trống (Empty State) */
-          <div className="text-center py-20 bg-white rounded-2xl border border-gray-200 border-dashed">
-            <div className="text-5xl mb-4">🧳</div>
-            <h3 className="text-lg font-bold text-gray-900">
-              Không tìm thấy lịch trình nào
-            </h3>
-            <p className="text-gray-500 mt-2">
-              Bạn chưa có chuyến đi nào hoặc từ khóa tìm kiếm không khớp.
+            <p className="mt-6 text-center text-xs text-slate-400">
+              Hiển thị {filtered.length}/{trips.length} · ngân sách đang lọc{" "}
+              {formatVND(totalBudget)}
             </p>
-            <Link
-              href="/"
-              className="inline-block mt-6 bg-blue-600 hover:bg-blue-700 text-white px-6 py-2.5 rounded-xl font-semibold transition-colors"
-            >
-              Bắt đầu lên kế hoạch ngay
-            </Link>
+          </>
+        ) : (
+          /* Empty state */
+          <div className="card mt-7 flex flex-col items-center gap-3 border-dashed px-6 py-16 text-center">
+            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+              <IconRoute size={26} />
+            </span>
+            <h2 className="text-lg font-semibold text-slate-900">
+              Không tìm thấy lịch trình nào
+            </h2>
+            <p className="max-w-sm text-sm leading-relaxed text-slate-500">
+              {trips.length === 0
+                ? "Bạn chưa có chuyến đi nào. Bắt đầu lên kế hoạch ngay."
+                : "Không có chuyến đi khớp với từ khóa hoặc bộ lọc hiện tại."}
+            </p>
+            <div className="mt-2 flex gap-2">
+              {trips.length > 0 && (
+                <button
+                  onClick={() => {
+                    setQuery("");
+                    setStatusFilter("all");
+                  }}
+                  className="btn btn-secondary"
+                >
+                  Xóa bộ lọc
+                </button>
+              )}
+              <Link href="/" className="btn btn-primary">
+                <IconPlus size={16} />
+                Tạo lịch trình
+              </Link>
+            </div>
           </div>
         )}
+      </main>
+    </div>
+  );
+}
+
+function TripCard({
+  trip,
+  onDelete,
+}: {
+  trip: Trip;
+  onDelete: (id: string) => void;
+}) {
+  const isPlanned = trip.status === "planned";
+
+  return (
+    <article className="card group overflow-hidden transition-shadow hover:shadow-lift">
+      {/* Ảnh bìa gradient (thay placeholder ảnh thật) */}
+      <div
+        className="relative flex h-32 flex-col justify-between p-4"
+        style={{
+          background: `linear-gradient(135deg, ${trip.palette[0]} 0%, ${trip.palette[1]} 100%)`,
+        }}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
+              isPlanned
+                ? "bg-white/95 text-brand-700 ring-white/50"
+                : "bg-white/95 text-amber-700 ring-white/50"
+            }`}
+          >
+            {isPlanned ? "Đã chốt" : "Bản nháp"}
+          </span>
+
+          <button
+            aria-label="Sao chép liên kết"
+            title="Sao chép liên kết"
+            className="rounded-full bg-white/20 p-1.5 text-white transition-colors hover:bg-white/35"
+          >
+            <IconLink size={15} />
+          </button>
+        </div>
+
+        <h2 className="truncate text-lg font-bold text-white drop-shadow-sm">
+          {trip.title}
+        </h2>
       </div>
-    </main>
+
+      {/* Thông tin */}
+      <div className="p-5">
+        <dl className="grid grid-cols-2 gap-y-3 text-sm">
+          <div>
+            <dt className="eyebrow text-slate-400">Điểm đến</dt>
+            <dd className="mt-0.5 font-medium text-slate-900">
+              {trip.destination}
+            </dd>
+          </div>
+          <div>
+            <dt className="eyebrow text-slate-400">Thời lượng</dt>
+            <dd className="mt-0.5 font-medium text-slate-900">
+              {trip.days}N {trip.nights}Đ
+            </dd>
+          </div>
+          <div>
+            <dt className="eyebrow text-slate-400">Khởi hành</dt>
+            <dd className="mt-0.5 flex items-center gap-1.5 font-medium text-slate-900">
+              <IconCalendar size={13} className="text-slate-400" />
+              {formatDateVN(trip.date)}
+            </dd>
+          </div>
+          <div>
+            <dt className="eyebrow text-slate-400">Ngân sách</dt>
+            <dd className="mt-0.5 flex items-center gap-1.5 font-semibold text-brand-600">
+              <IconWallet size={13} />
+              {formatVND(trip.budget)}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="mt-5 flex gap-2 border-t border-slate-100 pt-4">
+          <Link href="/" className="btn btn-secondary flex-1 !py-2 text-[13px]">
+            Xem chi tiết
+          </Link>
+          <button
+            onClick={() => onDelete(trip.id)}
+            aria-label={`Xóa lịch trình ${trip.title}`}
+            title="Xóa lịch trình"
+            className="flex items-center justify-center rounded-lg border border-slate-200 px-3 text-slate-400 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+          >
+            <IconTrash size={16} />
+          </button>
+        </div>
+      </div>
+    </article>
   );
 }
