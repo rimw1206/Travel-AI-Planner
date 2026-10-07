@@ -142,10 +142,12 @@ async function main() {
 
   const seedFiles = fs
     .readdirSync(dbDir)
-    .filter((f) => /^places_seed.*\.csv$/.test(f));
+    .filter((f) => /^(places_seed|places_manual).*\.csv$/.test(f));
 
   for (const file of seedFiles) {
-    const n = await seedFromCsv(path.join(dbDir, file), file, false);
+    // places_manual* = dữ liệu viết tay → giá là MANUAL (cập nhật được khi seed lại)
+    const isManual = file.startsWith("places_manual");
+    const n = await seedFromCsv(path.join(dbDir, file), file, isManual);
     console.log(`✅ ${file}: ${n} records`);
   }
 
