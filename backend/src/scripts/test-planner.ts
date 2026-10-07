@@ -1,19 +1,19 @@
 /**
- * Test script — Pipeline v9 (Final Architecture)
+ * Test script — Pipeline v10 (Multi-Agent Modular)
  * npx tsx src/scripts/test-planner.ts
  */
 
 import dotenv from "dotenv";
 dotenv.config();
 
-import { generateTripPlan } from "../services/plannerService";
+import { generateTripPlan } from "../services/planner";
 import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
 async function main() {
   console.log("╔═══════════════════════════════════════════════╗");
-  console.log("║  TRAVEL AI — PIPELINE v9 TEST                ║");
+  console.log("║  TRAVEL AI — PIPELINE v10 TEST               ║");
   console.log("╚═══════════════════════════════════════════════╝\n");
 
   const scenarios = [
@@ -87,15 +87,30 @@ async function main() {
           );
           if (act.note) console.log(`         → ${act.note}`);
         }
+
+        // Route info
+        const route = (day as any).route;
+        if (route && route.totalDistanceKm > 0) {
+          console.log(
+            `      🚗 Di chuyển: ${route.totalDistanceKm} km | ~${route.estimatedTravelMinutes} phút`
+          );
+          for (const seg of route.segments) {
+            if (seg.distanceKm > 0) {
+              console.log(
+                `         ${seg.from} → ${seg.to}: ${seg.distanceKm} km (~${seg.estimatedMinutes} phút)`
+              );
+            }
+          }
+        }
       }
 
       // Stats
       const s = result.itinerary.stats;
       console.log(
-        `\n   📈 Stats: LLM:${s.llmFilled} | Backend:${s.backendFilled} | Skip:${s.skippedSlots} | PlannerSelectionRate:${s.plannerSelectionRate}%`
+        `\n   📈 Planner: ${s.plannerValid}/${s.plannerTotal} valid (dup:${s.plannerDuplicate} halluc:${s.plannerHallucinated} semantic:${s.plannerSemanticHard})`
       );
       console.log(
-        `      Errors: Critic:${s.criticCaught} | Hard:${s.hardCaught} (Halluc:${s.hallucinations})`
+        `      Pipeline: Backend:${s.backendFilled} | Critic:${s.criticCaught} | Skip:${s.skippedSlots}`
       );
 
       // Unmet
@@ -119,7 +134,7 @@ async function main() {
       );
     } catch (error: any) {
       console.error(`\n❌ ${error.message}`);
-      if (error.stack) console.error(error.stack.split("\n").slice(0, 3).join("\n"));
+      if (error.stack) console.error(error.stack.split("\n").slice(0, 5).join("\n"));
     }
 
     console.log("\n" + "─".repeat(64));
