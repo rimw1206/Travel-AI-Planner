@@ -1,11 +1,39 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../db/prismaClient';
+import { AuthUser } from '../middleware/auth';
+
+/**
+ * Kiểm tra quyền sửa/xóa chuyến đi: chỉ chủ sở hữu hoặc admin.
+ * Trả về lỗi chuẩn (404/403) nếu không được phép.
+ */
+async function assertCanModify(
+  req: Request,
+  res: Response
+): Promise<{ trip: { id: string; userId: string } } | null> {
+  const trip = await prisma.itinerary.findUnique({
+    where: { id: req.params.id },
+    select: { id: true, userId: true },
+  });
+  if (!trip) {
+    res.status(404).json({ error: 'Trip not found' });
+    return null;
+  }
+  const user = req.user as AuthUser;
+  if (user.role !== 'ADMIN' && trip.userId !== user.id) {
+    res.status(403).json({ error: 'Không có quyền chỉnh sửa chuyến đi này' });
+    return null;
+  }
+  return { trip };
+}
 
 export const listTrips = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const page = parseInt(req.query.page as string) || 1;
     const limit = parseInt(req.query.limit as string) || 10;
-    const userId = req.query.userId as string;
+    let userId = req.query.userId as string | undefined;
+
+    // Đã đăng nhập: luôn chỉ thấy chuyến của mình (admin có thể lọc theo userId tùy ý)
+    if (req.user && req.user.role !== 'ADMIN') userId = req.user.id;
 
     const filter: any = {};
     if (userId) filter.userId = userId;
@@ -60,11 +88,8 @@ export const getTrip = async (req: Request, res: Response, next: NextFunction) =
 
 export const createTrip = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    // We need a user to attach to
-    let user = await prisma.user.findFirst();
-    if (!user) {
-      user = await prisma.user.create({ data: { email: 'dummy@example.com', name: 'Dummy User' } });
-    }
+    // userId lấy từ token (requireAuth) — không tin body
+    const user = req.user!;
 
     let { title, city, days, people, totalBudgetVnd, startDate, endDate, numberOfDays } = req.body;
     
@@ -94,6 +119,7 @@ export const createTrip = async (req: Request, res: Response, next: NextFunction
 
 export const updateTrip = async (req: Request, res: Response, next: NextFunction) => {
   try {
+    if (!(await assertCanModify(req, res))) return;
     const { title, city, days, people, totalBudgetVnd } = req.body;
     
     const trip = await prisma.itinerary.update({
@@ -117,17 +143,20 @@ export const updateTrip = async (req: Request, res: Response, next: NextFunction
 };
 
 export const updateTripWeights = async (req: Request, res: Response, next: NextFunction) => {
+  if (!(await assertCanModify(req, res))) return;
   // Not supported well without preferences field in Itinerary, returning 200 dummy
   res.json({ data: { weights: req.body, trip: req.params.id } });
 };
 
 export const updateTripStatus = async (req: Request, res: Response, next: NextFunction) => {
+  if (!(await assertCanModify(req, res))) return;
   // Not supported in schema, returning 200 dummy
   res.json({ data: { id: req.params.id, status: req.body.status } });
 };
 
 export const deleteTrip = async (req: Request, res: Response, next: NextFunction) => {
   try {
+    if (!(await assertCanModify(req, res))) return;
     await prisma.itinerary.delete({
       where: { id: req.params.id },
     });

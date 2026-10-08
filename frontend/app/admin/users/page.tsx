@@ -1,46 +1,116 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import AdminTable, { type Column } from "../../../components/AdminTable";
 import {
   IconUser,
   IconShield,
   IconUsers,
   IconTrend,
+  IconAlert,
 } from "../../../components/Icons";
-import { MOCK_USERS, type AdminUser } from "../../../lib/mockAdmin";
+import { type AdminUser } from "../../../lib/mockAdmin";
 import { formatDateVN } from "../../../lib/format";
+import { apiFetch } from "../../../lib/auth";
 
 /**
  * Quản lý người dùng — /admin/users
  *
- * Model `User` có trong schema, nhưng backend CHƯA có userRoutes
- * (chỉ findFirst/create rải rác trong tripController/plannerController
- * để gắn itinerary). Cần thêm CRUD + auth trước khi dùng thật.
+ * Dữ liệu thật từ `GET /api/admin/users`; đổi vai trò / khóa-mở khóa qua
+ * `PATCH /api/admin/users/:id` (requireAdmin, không thể tự thao tác lên
+ * chính mình). Trang không hỗ trợ xóa tài khoản — dùng khóa để giữ dữ liệu.
  */
 
-export default function AdminUsersPage() {
-  const [rows, setRows] = useState<AdminUser[]>(MOCK_USERS);
-  const [notice, setNotice] = useState<string | null>(null);
+/** Response GET /api/admin/users */
+interface ApiUser {
+  id: string;
+  email: string;
+  name: string | null;
+  role: "USER" | "ADMIN";
+  disabled: boolean;
+  createdAt: string;
+  trips: number;
+  reviews: number;
+  posts: number;
+}
 
-  function flash(msg: string) {
-    setNotice(msg);
-    setTimeout(() => setNotice(null), 3000);
+/** Ánh xạ API → shape bảng UI (giữ lowercase role + status như cũ) */
+function mapUser(u: ApiUser): AdminUser {
+  return {
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    role: u.role === "ADMIN" ? "admin" : "user",
+    status: u.disabled ? "suspended" : "active",
+    itineraryCount: u.trips,
+    reviewCount: u.reviews,
+    createdAt: u.createdAt,
+  } as AdminUser;
+}
+
+export default function AdminUsersPage() {
+  const [rows, setRows] = useState<AdminUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setLoading(true);
+    apiFetch<{ data: ApiUser[] }>("/admin/users", { signal: ctrl.signal })
+      .then((res) => setRows((res.data ?? []).map(mapUser)))
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setLoadError(
+          err instanceof Error ? err.message : "Không tải được danh sách người dùng",
+        );
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+    return () => ctrl.abort();
+  }, []);
+
+  function flash(text: string, type: "success" | "error" = "success") {
+    setNotice({ type, text });
+    setTimeout(() => setNotice(null), 4000);
+  }
+
+  async function patchUser(u: AdminUser, body: { role?: "USER" | "ADMIN"; disabled?: boolean }) {
+    try {
+      const res = await apiFetch<{ data: ApiUser }>(`/admin/users/${u.id}`, {
+        method: "PATCH",
+        json: body,
+      });
+      const updated = mapUser(res.data);
+      setRows((prev) => prev.map((x) => (x.id === u.id ? updated : x)));
+      if (body.disabled !== undefined) {
+        flash(
+          `${body.disabled ? "Đã khóa" : "Đã mở khóa"} tài khoản "${u.name ?? u.email}".`,
+        );
+      } else {
+        flash(`Đã đổi vai trò của "${u.name ?? u.email}" thành ${body.role === "ADMIN" ? "quản trị" : "thành viên"}.`);
+      }
+    } catch (err) {
+      flash(
+        err instanceof Error ? err.message : "Cập nhật thất bại",
+        "error",
+      );
+      // Tải lại để hoàn tác thay đổi optimistic nếu có
+      setRows((prev) => prev.map((x) => (x.id === u.id ? { ...u } : x)));
+    }
   }
 
   function toggleStatus(u: AdminUser) {
-    const next = u.status === "active" ? "suspended" : "active";
-    setRows((prev) =>
-      prev.map((x) => (x.id === u.id ? { ...x, status: next } : x)),
-    );
-    flash(
-      `${next === "active" ? "Kích hoạt" : "Tạm khóa"} "${u.name}" (mock).`,
-    );
+    // Đang hoạt động → bấm để KHÓA (disabled=true); đang khóa → mở
+    void patchUser(u, { disabled: u.status === "active" });
   }
 
   function changeRole(u: AdminUser, role: AdminUser["role"]) {
-    setRows((prev) => prev.map((x) => (x.id === u.id ? { ...x, role } : x)));
-    flash(`Đã đổi "${u.name}" thành ${role === "admin" ? "quản trị" : "thành viên"}.`);
+    void patchUser(u, { role: role === "admin" ? "ADMIN" : "USER" });
   }
 
   const admins = rows.filter((r) => r.role === "admin").length;
@@ -108,28 +178,35 @@ export default function AdminUsersPage() {
           {formatDateVN(u.createdAt)}
         </span>
       ),
-    },
-    {
-      key: "status",
-      header: "Trạng thái",
-      sortValue: (u) => u.status,
-      render: (u) => (
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-            u.status === "active"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-              : "border-rose-200 bg-rose-50 text-rose-700"
-          }`}
-        >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              u.status === "active" ? "bg-emerald-500" : "bg-rose-500"
+    },      {
+        key: "status",
+        header: "Trạng thái",
+        sortValue: (u) => u.status,
+        render: (u) => (
+          <button
+            type="button"
+            onClick={() => toggleStatus(u)}
+            aria-label={`${u.status === "active" ? "Khóa" : "Mở khóa"} tài khoản ${u.name ?? u.email}`}
+            title={
+              u.status === "active"
+                ? "Khóa tài khoản — chặn đăng nhập, giữ dữ liệu"
+                : "Mở khóa tài khoản"
+            }
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-all hover:ring-2 hover:ring-slate-300 ${
+              u.status === "active"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : "border-rose-200 bg-rose-50 text-rose-700"
             }`}
-          />
-          {u.status === "active" ? "Hoạt động" : "Tạm khóa"}
-        </span>
-      ),
-    },
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                u.status === "active" ? "bg-emerald-500" : "bg-rose-500"
+              }`}
+            />
+            {u.status === "active" ? "Hoạt động" : "Tạm khóa"}
+          </button>
+        ),
+      },
   ];
 
   return (
@@ -142,7 +219,9 @@ export default function AdminUsersPage() {
             Người dùng
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            {rows.length} tài khoản · {admins} quản trị · {suspended} tạm khóa
+            {loading
+              ? "Đang tải danh sách…"
+              : `${rows.length} tài khoản · ${admins} quản trị · ${suspended} tạm khóa`}
           </p>
         </div>
       </div>
@@ -172,31 +251,44 @@ export default function AdminUsersPage() {
         />
       </div>
 
-      {/* Cảnh báo auth */}
-      <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
-        <span className="mt-0.5 shrink-0 text-amber-600">
+      {/* Trạng thái phân quyền */}
+      <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+        <span className="mt-0.5 shrink-0 text-emerald-600">
           <IconShield size={17} />
         </span>
         <div>
           <p className="text-sm font-semibold text-slate-900">
-            Chưa có hệ thống phân quyền
+            Đã có phân quyền thật
           </p>
           <p className="mt-1 text-[13px] leading-relaxed text-slate-700">
-            Backend không có module auth, không có <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px]">userRoutes</code>,
-            và mọi request đều chạy dưới quyền của 1 user khuyết định
-            (<code className="rounded bg-white px-1 py-0.5 font-mono text-[11px]">prisma.user.findFirst()</code>).
-            Cần xây auth trước khi trang này có ý nghĩa vận hành.
+            Toàn bộ endpoint quản trị yêu cầu <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px]">role=ADMIN</code>;
+            đổi vai trò và khóa tài khoản ghi thẳng vào database.
+            Không hỗ trợ xóa tài khoản — dùng <strong>Khóa</strong> để chặn đăng nhập mà giữ dữ liệu.
           </p>
         </div>
       </div>
 
+      {loadError && (
+        <p
+          role="alert"
+          className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
+        >
+          <IconAlert size={15} />
+          {loadError} — kiểm tra backend và đăng nhập bằng tài khoản admin.
+        </p>
+      )}
+
       {notice && (
         <p
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-brand-200 bg-brand-50 px-4 py-2.5 text-sm text-brand-800"
+          className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm ${
+            notice.type === "error"
+              ? "border-red-200 bg-red-50 text-red-700"
+              : "border-brand-200 bg-brand-50 text-brand-800"
+          }`}
         >
           <IconShield size={15} />
-          {notice}
+          {notice.text}
         </p>
       )}
 
@@ -210,18 +302,13 @@ export default function AdminUsersPage() {
           (u.name ?? "").toLowerCase().includes(q) ||
           u.email.toLowerCase().includes(q)
         }
-        emptyTitle="Không tìm thấy người dùng"
+        emptyTitle={loading ? "Đang tải…" : "Không tìm thấy người dùng"}
         emptyDesc="Thử từ khóa khác."
-        onDelete={(u) => {
-          if (!window.confirm(`Xóa tài khoản "${u.name}"?`)) return;
-          setRows((prev) => prev.filter((x) => x.id !== u.id));
-          flash(`Đã xóa "${u.name}" (mock).`);
-        }}
         footer={
           <span className="flex items-center gap-1.5">
             <IconUser size={12} />
-            Model <code className="rounded bg-slate-200/70 px-1 font-mono text-[11px]">User</code>{" "}
-            đã có · chưa có route CRUD
+            Dữ liệu thật từ GET /api/admin/users — đổi vai trò / khóa qua
+            PATCH /api/admin/users/:id
           </span>
         }
       />

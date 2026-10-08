@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import SiteHeader from "../../components/SiteHeader";
+import { useAuth } from "../../lib/auth";
 import {
   IconLogo,
   IconShield,
@@ -12,28 +14,46 @@ import {
 } from "../../components/Icons";
 
 /**
- * Trang đăng nhập / đăng ký.
- * Hiện tại mô phỏng submit (backend chưa có module auth) — khi có API thật,
- * thay `handleSubmit` bằng fetch tới endpoint đăng nhập rồi `router.push("/my-trips")`.
+ * Trang đăng nhập / đăng ký — gọi POST /api/auth/login và /api/auth/register.
+ * Sau khi có token: điều hướng tới `?next=` (nếu an toàn) hoặc /my-trips.
  */
 export default function AuthPage() {
+  const router = useRouter();
+  const { login, register } = useAuth();
   const [isLogin, setIsLogin] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setLoading(true);
     setNotice(null);
 
-    setTimeout(() => {
+    const form = new FormData(e.currentTarget);
+    const email = String(form.get("email") ?? "").trim();
+    const password = String(form.get("password") ?? "");
+    const name = String(form.get("name") ?? "").trim();
+
+    try {
+      if (isLogin) {
+        await login(email, password);
+      } else {
+        await register({ email, password, name: name || undefined });
+      }
+      setNotice({ type: "success", text: isLogin ? "Đăng nhập thành công!" : "Tạo tài khoản thành công!" });
+      // Về trang gọi tới (?next=) nếu là đường dẫn nội bộ, không thì về my-trips
+      const next = new URLSearchParams(window.location.search).get("next");
+      router.push(next && next.startsWith("/") && !next.startsWith("//") ? next : "/my-trips");
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Không kết nối được máy chủ — hãy thử lại.",
+      });
       setLoading(false);
-      setNotice(
-        isLogin
-          ? "Đăng nhập thành công (bản mô phỏng) — backend chưa có module auth."
-          : "Tạo tài khoản thành công (bản mô phỏng) — backend chưa có module auth.",
-      );
-    }, 1200);
+    }
   }
 
   return (
@@ -158,6 +178,7 @@ export default function AuthPage() {
                   </label>
                   <input
                     id="name"
+                    name="name"
                     type="text"
                     required={!isLogin}
                     placeholder="Nguyễn Văn A"
@@ -172,10 +193,10 @@ export default function AuthPage() {
                   className="mb-1.5 block text-sm font-medium text-slate-700"
                 >
                   Email
-                </label>
-                <input
-                  id="email"
-                  type="email"
+                </label>                  <input
+                    id="email"
+                    name="email"
+                    type="email"
                   required
                   placeholder="name@example.com"
                   autoComplete="email"
@@ -189,10 +210,10 @@ export default function AuthPage() {
                   className="mb-1.5 block text-sm font-medium text-slate-700"
                 >
                   Mật khẩu
-                </label>
-                <input
-                  id="password"
-                  type="password"
+                </label>                  <input
+                    id="password"
+                    name="password"
+                    type="password"
                   required
                   placeholder="••••••••"
                   autoComplete={isLogin ? "current-password" : "new-password"}
@@ -229,16 +250,20 @@ export default function AuthPage() {
               </button>
             </form>
 
-            {/* Thông báo mô phỏng */}
+            {/* Thông báo lỗi / thành công */}
             {notice && (
               <p
                 role="status"
-                className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-[13px] leading-relaxed text-amber-800"
+                className={`mt-4 flex items-start gap-2 rounded-lg border px-3 py-2.5 text-[13px] leading-relaxed ${
+                  notice.type === "error"
+                    ? "border-red-200 bg-red-50 text-red-700"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                }`}
               >
                 <span className="mt-0.5 shrink-0">
                   <IconCheck size={14} />
                 </span>
-                {notice}
+                {notice.text}
               </p>
             )}
 

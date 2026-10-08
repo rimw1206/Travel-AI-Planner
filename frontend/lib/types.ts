@@ -156,11 +156,13 @@ export interface PlaceReview {
   comment?: string | null;
   createdAt: string;
   helpful: number;
-  /** Trạng thái moderation — backend chưa có field này, UI admin cần */
+  /** Trạng thái moderation — đã có trong backend (PENDING/APPROVED/REJECTED) */
   status: "approved" | "pending" | "rejected";
+  /** user hiện tại đã vote "hữu ích" chưa (cần đăng nhập) */
+  votedByMe?: boolean;
 }
 
-/** Khớp model `Post` (prisma/schema.prisma). */
+/** Khớp model `Post` (prisma/schema.prisma) — comments đếm từ bảng Comment thật */
 export interface CommunityPost {
   id: string;
   title: string;
@@ -170,10 +172,21 @@ export interface CommunityPost {
   days: number;
   budgetVnd: number;
   likes: number;
+  /** Số bình luận thật (bảng Comment) */
   comments: number;
+  /** user hiện tại đã thích bài này chưa (cần đăng nhập) */
+  likedByMe?: boolean;
   tags: string[];
   createdAt: string;
   featured: boolean;
+}
+
+/** Bình luận bài viết — GET/POST /api/posts/:id/comments */
+export interface PostComment {
+  id: string;
+  content: string;
+  authorName: string;
+  createdAt: string;
 }
 
 /** Response chuẩn của GET /api/destinations */

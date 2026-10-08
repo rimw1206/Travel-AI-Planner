@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import SiteHeader from "../../../components/SiteHeader";
@@ -23,17 +23,30 @@ import {
   IconShield,
   IconCompass,
 } from "../../../components/Icons";
-import { MOCK_PLACES, MOCK_REVIEWS, CITIES } from "../../../lib/mockPlaces";
+import { MOCK_PLACES, CITIES } from "../../../lib/mockPlaces";
 import { formatVND } from "../../../lib/format";
+import { apiFetch, useAuth } from "../../../lib/auth";
 import type { Place } from "../../../lib/types";
+
+/** Đánh giá trả về từ GET /api/places/:placeId/reviews (đã duyệt) */
+interface ReviewItem {
+  id: string;
+  placeId: string;
+  userName: string;
+  rating: number;
+  comment?: string | null;
+  status: "approved" | "pending" | "rejected";
+  helpful: number;
+  /** user hiện tại đã vote "hữu ích" chưa (cần đăng nhập) */
+  votedByMe?: boolean;
+  createdAt: string;
+}
 
 /**
  * Trang chi tiết địa điểm — /discover/[slug].
  *
- * Backend đã có `GET /api/destinations/:idOrSlug`
- * (placeController.getPlace) trả `{ data: Place }`.
- * Đánh giá dùng mock — backend CHƯA có route cho Review
- * (chỉ có model trong schema).
+ * Đánh giá lấy thật từ `GET /api/places/:placeId/reviews` (chỉ bản đã duyệt),
+ * gửi đánh giá qua `POST` (cần đăng nhập, trạng thái PENDING chờ admin duyệt).
  */
 export default function PlaceDetailPage({
   params,
@@ -46,11 +59,118 @@ export default function PlaceDetailPage({
   const place =
     MOCK_PLACES.find((p) => p.slug === slug || p.id === slug) ?? undefined;
 
+  const { user } = useAuth();
+  const [reviews, setReviews] = useState<ReviewItem[]>([]);
+  const [reviewsLoading, setReviewsLoading] = useState(true);
+  const [reviewsError, setReviewsError] = useState<string | null>(null);
+  /**
+   * Trang vẫn hiển thị place từ mock (discover chưa nối API trong phase này),
+   * nên cần resolve sang id thật bằng `search=<tên>&city=<thành phố>`
+   * (GET /api/destinations) trước khi gọi API đánh giá.
+   */
+  const [apiPlaceId, setApiPlaceId] = useState<string | null>(null);
+  const [resolved, setResolved] = useState(false);
+  const [formRating, setFormRating] = useState(5);
+  const [formComment, setFormComment] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [formState, setFormState] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  // Bước 1: resolve mock place → id thật trong database
+  useEffect(() => {
+    if (!place) return;
+    const ctrl = new AbortController();
+    setResolved(false);
+    setApiPlaceId(null);
+    (async () => {
+      try {
+        const res = await apiFetch<{
+          data: Array<{ id: string; name: string; city: string }>;
+        }>(
+          `/destinations?search=${encodeURIComponent(place.name)}&city=${encodeURIComponent(place.city)}&limit=10`,
+          { signal: ctrl.signal },
+        );
+        const hit =
+          res.data?.find(
+            (p) => p.name.trim().toLowerCase() === place.name.trim().toLowerCase(),
+          ) ?? res.data?.[0];
+        setApiPlaceId(hit?.id ?? null);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setApiPlaceId(null);
+      } finally {
+        if (!ctrl.signal.aborted) setResolved(true);
+      }
+    })();
+    return () => ctrl.abort();
+  }, [place]);
+
+  // Bước 2: tải đánh giá đã duyệt theo id thật
+  useEffect(() => {
+    if (!apiPlaceId) {
+      setReviews([]);
+      setReviewsLoading(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setReviewsLoading(true);
+    setReviewsError(null);
+    apiFetch<{ data: ReviewItem[] }>(`/places/${apiPlaceId}/reviews`, {
+      signal: ctrl.signal,
+    })
+      .then((res) => setReviews(res.data ?? []))
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setReviewsError(
+          err instanceof Error ? err.message : "Không tải được đánh giá",
+        );
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setReviewsLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [apiPlaceId]);
+
+  async function handleSubmitReview(e: React.FormEvent) {
+    e.preventDefault();
+    if (!apiPlaceId) {
+      setFormState({
+        type: "error",
+        text: "Địa điểm này chưa có trong database thật — không thể gửi đánh giá.",
+      });
+      return;
+    }
+    setSubmitting(true);
+    setFormState(null);
+    try {
+      await apiFetch(`/places/${apiPlaceId}/reviews`, {
+        method: "POST",
+        json: {
+          rating: formRating,
+          comment: formComment.trim() || undefined,
+        },
+      });
+      setFormState({
+        type: "success",
+        text: "Đã gửi đánh giá — quản trị viên sẽ duyệt trước khi hiển thị công khai.",
+      });
+      setFormComment("");
+    } catch (err) {
+      setFormState({
+        type: "error",
+        text: err instanceof Error ? err.message : "Gửi đánh giá thất bại",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   if (!place) notFound();
 
   const style = CATEGORY_STYLE[place.category] ?? FALLBACK_STYLE;
-  const reviews = MOCK_REVIEWS.filter((r) => r.placeId === place.id);
-  const approved = reviews.filter((r) => r.status === "approved");
+  const approved = reviews;
   const related = MOCK_PLACES.filter(
     (p) => p.city === place.city && p.id !== place.id,
   ).slice(0, 3);
@@ -178,39 +298,131 @@ export default function PlaceDetailPage({
                   Đánh giá
                 </h2>
                 <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600">
-                  {approved.length} đã duyệt
+                  {reviewsLoading ? "Đang tải…" : `${approved.length} đã duyệt`}
                 </span>
               </div>
 
               <div className="divide-y divide-slate-100">
-                {approved.length > 0 ? (
+                {reviewsError ? (
+                  <p
+                    role="alert"
+                    className="px-5 py-8 text-center text-sm text-red-600"
+                  >
+                    {reviewsError}
+                  </p>
+                ) : approved.length > 0 ? (
                   approved.map((r) => (
-                    <ReviewRow key={r.id} review={r} />
+                    <ReviewRow key={r.id} review={r} canVote={!!user} />
                   ))
                 ) : (
                   <p className="px-5 py-10 text-center text-sm text-slate-500">
-                    Chưa có đánh giá nào được duyệt cho địa điểm này.
+                    {reviewsLoading
+                      ? "Đang tải đánh giá…"
+                      : resolved && !apiPlaceId
+                        ? "Địa điểm chưa có trong database thật — chưa có đánh giá."
+                        : "Chưa có đánh giá nào được duyệt cho địa điểm này."}
                   </p>
                 )}
               </div>
 
-              <div className="border-t border-slate-100 bg-slate-50/50 px-5 py-3.5">
-                <p className="flex items-start gap-2 text-xs leading-relaxed text-slate-500">
-                  <span className="mt-0.5 shrink-0 text-slate-400">
-                    <IconShield size={13} />
-                  </span>
-                  <span>
-                    Backend chưa có route cho Review — mới chỉ có model{" "}
-                    <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[11px]">
-                      Review
-                    </code>{" "}
-                    trong schema. Cần thêm{" "}
-                    <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[11px]">
-                      reviewRoutes
-                    </code>{" "}
-                    để CRUD thật.
-                  </span>
-                </p>
+              {/* Viết đánh giá */}
+              <div className="border-t border-slate-100 bg-slate-50/50 px-5 py-4">
+                {resolved && !apiPlaceId ? (
+                  <p className="flex items-center gap-1.5 text-xs leading-relaxed text-slate-500">
+                    <span className="shrink-0 text-slate-400">
+                      <IconShield size={13} />
+                    </span>
+                    Địa điểm này chưa có trong database thật nên chưa nhận
+                    đánh giá.
+                  </p>
+                ) : user ? (
+                  <form onSubmit={handleSubmitReview} className="space-y-3">
+                    <p className="text-sm font-semibold text-slate-900">
+                      Viết đánh giá của bạn
+                    </p>
+
+                    <div
+                      role="radiogroup"
+                      aria-label="Chấm điểm sao"
+                      className="flex items-center gap-1"
+                    >
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          role="radio"
+                          aria-checked={formRating === n}
+                          aria-label={`${n} sao`}
+                          onClick={() => setFormRating(n)}
+                          className="rounded p-0.5 transition-transform hover:scale-110"
+                        >
+                          <IconStarFilled
+                            size={22}
+                            className={
+                              n <= formRating
+                                ? "text-amber-400"
+                                : "text-slate-300"
+                            }
+                          />
+                        </button>
+                      ))}
+                      <span className="ml-2 text-xs font-medium tabular-nums text-slate-500">
+                        {formRating}/5
+                      </span>
+                    </div>
+
+                    <textarea
+                      name="comment"
+                      value={formComment}
+                      onChange={(e) => setFormComment(e.target.value)}
+                      rows={3}
+                      maxLength={1000}
+                      placeholder="Chia sẻ trải nghiệm của bạn (không bắt buộc)…"
+                      aria-label="Nội dung đánh giá"
+                      className="field !h-auto resize-y"
+                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-xs text-slate-500">
+                        <IconShield size={13} className="text-slate-400" />
+                        Đánh giá cần quản trị viên duyệt trước khi hiển thị.
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="btn btn-primary !py-2 !px-4 text-[13px]"
+                      >
+                        {submitting ? "Đang gửi…" : "Gửi đánh giá"}
+                      </button>
+                    </div>
+
+                    {formState && (
+                      <p
+                        role="status"
+                        className={`rounded-lg border px-3 py-2 text-[13px] leading-relaxed ${
+                          formState.type === "error"
+                            ? "border-red-200 bg-red-50 text-red-700"
+                            : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        }`}
+                      >
+                        {formState.text}
+                      </p>
+                    )}
+                  </form>
+                ) : (
+                  <p className="flex flex-wrap items-center gap-1.5 text-xs leading-relaxed text-slate-500">
+                    <span className="shrink-0 text-slate-400">
+                      <IconShield size={13} />
+                    </span>
+                    <Link
+                      href={`/login?next=${encodeURIComponent(`/discover/${slug}`)}`}
+                      className="font-semibold text-brand-600 hover:text-brand-700"
+                    >
+                      Đăng nhập
+                    </Link>
+                    để viết đánh giá cho địa điểm này.
+                  </p>
+                )}
               </div>
             </section>
 
@@ -329,10 +541,21 @@ function InfoCell({
 
 function ReviewRow({
   review,
+  canVote,
 }: {
-  review: { id: string; userName: string; rating: number; comment?: string | null; createdAt: string; helpful: number };
+  review: {
+    id: string;
+    userName: string;
+    rating: number;
+    comment?: string | null;
+    createdAt: string;
+    helpful: number;
+    votedByMe?: boolean;
+  };
+  /** false khi chưa đăng nhập → nút vote bị vô hiệu */
+  canVote: boolean;
 }) {
-  const [liked, setLiked] = useState(false);
+  const [voted, setVoted] = useState(review.votedByMe ?? false);
   const initials = review.userName
     .split(" ")
     .slice(-2)
@@ -374,16 +597,36 @@ function ReviewRow({
             </p>
           )}
 
-          <div className="mt-3 flex items-center gap-4">
-            <button
-              onClick={() => setLiked((v) => !v)}
-              aria-pressed={liked}
-              className={`flex items-center gap-1.5 text-xs font-medium transition-colors ${
-                liked ? "text-rose-600" : "text-slate-500 hover:text-slate-700"
-              }`}
+          <div className="mt-3 flex items-center gap-4">            <button
+              onClick={async () => {
+                if (!canVote || voted) return;
+                setVoted(true);
+                try {
+                  await apiFetch(`/reviews/${review.id}/helpful`, {
+                    method: "POST",
+                  });
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : "";
+                  // Đã bình chọn từ trước (409) → giữ trạng thái
+                  if (msg.includes("đã bình chọn")) return;
+                  setVoted(false); // rollback nếu API lỗi thật
+                }
+              }}
+              disabled={!canVote || voted}
+              aria-pressed={voted}
+              title={
+                !canVote
+                  ? "Đăng nhập để bình chọn hữu ích"
+                  : voted
+                    ? "Bạn đã bình chọn đánh giá này"
+                    : "Bình chọn đánh giá hữu ích"
+              }
+              className={`flex items-center gap-1.5 text-xs font-medium transition-colors disabled:cursor-default ${
+                voted ? "text-rose-600" : "text-slate-500 hover:text-slate-700"
+              } ${!canVote ? "opacity-60" : ""}`}
             >
-              <IconHeart size={13} className={liked ? "fill-current" : ""} />
-              Hữu ích {review.helpful + (liked ? 1 : 0)}
+              <IconHeart size={13} className={voted ? "fill-current" : ""} />
+              Hữu ích {review.helpful + (voted && !(review.votedByMe ?? false) ? 1 : 0)}
             </button>
             <span className="flex items-center gap-1.5 text-xs text-slate-400">
               <IconComment size={13} />

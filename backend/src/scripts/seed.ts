@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { parse } from "csv-parse/sync";
 import dotenv from "dotenv";
+import bcrypt from "bcryptjs";
 
 dotenv.config();
 
@@ -127,6 +128,222 @@ async function seedFromCsv(csvPath: string, label: string, isTemplate: boolean =
   return count;
 }
 
+async function seedUsers() {
+  const demoPassword = "Demo@12345";
+  const adminPassword = "Admin@12345";
+
+  const demo = await prisma.user.upsert({
+    where: { email: "demo@travel.ai" },
+    update: {},
+    create: {
+      email: "demo@travel.ai",
+      name: "Người dùng demo",
+      passwordHash: await bcrypt.hash(demoPassword, 10),
+      role: "USER",
+    },
+  });
+
+  const admin = await prisma.user.upsert({
+    where: { email: "admin@travel.ai" },
+    update: { role: "ADMIN" },
+    create: {
+      email: "admin@travel.ai",
+      name: "Quản trị viên",
+      passwordHash: await bcrypt.hash(adminPassword, 10),
+      role: "ADMIN",
+    },
+  });
+
+  // Chuyển các chuyến đi sẵn có (thuộc user cũ/placeholder) sang user demo
+  const moved = await prisma.itinerary.updateMany({
+    where: { userId: { notIn: [demo.id, admin.id] } },
+    data: { userId: demo.id },
+  });
+
+  console.log(`👤 users: demo@travel.ai (${demoPassword}) / admin@travel.ai (${adminPassword})`);
+  console.log(`   → chuyển ${moved.count} chuyến đi cũ sang user demo`);
+}
+
+/**
+ * Dữ liệu cộng đồng: user tác giả, review (approved + vài pending cho hàng đợi
+ * admin) và bài viết bảng tin. Idempotent — đã có dữ liệu thì bỏ qua.
+ */
+async function seedCommunity() {
+  const authors = [
+    { email: "lan@travel.ai", name: "Lan Nguyễn" },
+    { email: "minh@travel.ai", name: "Minh Trần" },
+  ];
+  const users = [] as { id: string; name: string | null }[];
+  for (const a of authors) {
+    const u = await prisma.user.upsert({
+      where: { email: a.email },
+      update: {},
+      create: { email: a.email, name: a.name, passwordHash: await bcrypt.hash("Community@123", 10), role: "USER" },
+    });
+    users.push(u);
+  }
+  const demo = await prisma.user.findUnique({ where: { email: "demo@travel.ai" } });
+  if (demo) users.unshift(demo);
+
+  // ---- Reviews: tối đa 3 địa điểm mỗi thành phố, đa đều category ----
+  const reviewCount = await prisma.review.count();
+  if (reviewCount === 0) {
+    const places = await prisma.place.findMany({
+      orderBy: [{ city: "asc" }, { name: "asc" }],
+      select: { id: true, category: true, city: true },
+    });
+    const perCity = new Map<string, number>();
+    const picked: typeof places = [];
+    for (const p of places) {
+      const n = perCity.get(p.city) ?? 0;
+      if (n < 3) {
+        picked.push(p);
+        perCity.set(p.city, n + 1);
+      }
+    }
+
+    const comments: Record<string, string[]> = {
+      RESTAURANT: [
+        "Đồ ăn ngon, giá hợp lý, phục vụ nhanh. Sẽ quay lại lần sau!",
+        "Món đặc sản đúng vị, không gian sạch sẽ. Đi buổi trưa hơi đông.",
+      ],
+      HOTEL: [
+        "Phòng sạch, nhân viên thân thiện, vị trí tiện đi bộ ra trung tâm.",
+        "Giá ổn cho sinh viên, ban công nhìn ra phố cổ rất đẹp.",
+      ],
+      ATTRACTION: [
+        "View đẹp, đáng để ghé. Nên đi buổi sáng cho mát và ít người.",
+        "Kiến trúc ấn tượng, chụp ảnh lên hình đẹp. Vé vào cổng hợp lý.",
+      ],
+      ACTIVITY: [
+        "Trải nghiệm thú vị, hướng dẫn viên nhiệt tình và an toàn.",
+        "Hoạt động vui, phù hợp cho nhóm bạn. Nên đặt trước cuối tuần.",
+      ],
+    };
+
+    for (let i = 0; i < picked.length; i++) {
+      const p = picked[i];
+      const pool = comments[p.category] ?? comments.ATTRACTION;
+      await prisma.review.create({
+        data: {
+          placeId: p.id,
+          userId: users[i % users.length].id,
+          rating: [5, 4, 5, 3, 4][i % 5],
+          comment: pool[i % pool.length],
+          // 2review đầu để PENDING cho hàng đợiadmin, còn lại APPROVED
+          status: i < 2 ? "PENDING" : "APPROVED",
+          helpful: (i * 3) % 13,
+        },
+      });
+    }
+    console.log(`   → ${picked.length} reviews (2 pending, ${picked.length - 2} approved)`);
+  } else {
+    console.log(`   → đã có ${reviewCount} reviews, bỏ qua`);
+  }
+
+  // ---- Posts: bảng tin cộng đồng ----
+  const postCount = await prisma.post.count();
+  if (postCount === 0) {
+    const posts = [
+      {
+        title: "3 ngày 2 đêm ở Hội An với 3 triệu đồng",
+        content:
+          "Mình vừa đi Hội An 3 ngày 2 đêm, tổng chi phí khoảng 3 triệu/người. Buổi sáng đi chợ, chiều đạp xe quanh đê, tối đi hội đèn lồng. Ăn uống chủ quán cơm gà và cao lầu — mỗi bữa dưới 50k. Gợi ý: đặt phòng sớm ở khu vực Cẩm Phô cho yên tĩnh.",
+        city: "Hội An", days: 3, budgetVnd: 3_000_000, tags: ["budget", "phố cổ", "ăn uống"], featured: true,
+        likes: 48, comments: 12,
+      },
+      {
+        title: "Lịch trình Huế 2 ngày ghé Đại Nội + Chùa Thiên Mụ",
+        content:
+          "Huế hợp cho chuyến đi 2 ngày. Ngày 1: Đại Nội, sông Hương, ăn bún Huế ở Đông Ba. Ngày 2: Chùa Thiên Mụ, lăng Khải Định, nếu còn thời gian ghé thêm lăng Tự Đức buổi chiều cho mát.",
+        city: "Huế", days: 2, budgetVnd: 2_200_000, tags: ["văn hóa", "lịch sử"], featured: false,
+        likes: 31, comments: 7,
+      },
+      {
+        title: "Nha Trang 3 ngày: tắm biển + đảo khỉ + food tour",
+        content:
+          "Nha Trang đẹp nhất từ tháng 2 đến tháng 8. Ngày tắm biển Trung tâm, ngày đi đảo khỉ, tối còn lại ngồi ăn hải sản đường Trần Phú. Nếu đi 4 người thuê xe máy chia đôi, tiết kiệm khá nhiều.",
+        city: "Nha Trang", days: 3, budgetVnd: 4_500_000, tags: ["biển", "đảo", "food tour"], featured: false,
+        likes: 26, comments: 5,
+      },
+      {
+        title: "Đà Lạt mùa nào đẹp? Gợi ý lịch trình 4 ngày cho couple",
+        content:
+          "Đà Lạt quanh năm mát, nhưng đẹp nhất là mùa hoa (tháng 1-3). Lịch trình 4 ngày của bọn mình: trung tâm + Hồ Xuân Hương, Langbiang, làng Cù Lần, cuối cùng là cà phê view đồi. Đêm lạnh dưới 15 độ nên mang áo ấm.",
+        city: "Đà Lạt", days: 4, budgetVnd: 5_000_000, tags: ["couple", "cà phê", "check-in"], featured: false,
+        likes: 40, comments: 9,
+      },
+      {
+        title: "Ăn gì ở Đà Nẵng buổi tối? Top 5 quán dân bản địa",
+        content:
+          "Bánh tráng cuốn thịt heo ở đường Hải Triều, bún chả cá gần chợ Cồn, nem lụi Nguyễn Văn Thuyết, ốc hút ven biển, và chè trái cây chợ đêm. Tổng cộng chưa tới 300k cho cả nhóm 4 người.",
+        city: "Đà Nẵng", days: 1, budgetVnd: 300_000, tags: ["ăn uống", "đêm"], featured: false,
+        likes: 19, comments: 4,
+      },
+      {
+        title: "Backpacking Hà Nội – Sài Gòn trong 5 ngày với 5 triệu",
+        content:
+          "Ngân sách 5 triệu cho 5 ngày gồm vé tàu lửa Bắc – Nam giường nằm (khoảng 1.2 triệu), phần còn lại ở hostel và ăn đường phố. Gợi ý: giữ 1 ngày trống cho việc đi dạo tùy hứng, đừng xếp lịch quá chặt.",
+        city: "Hà Nội", days: 5, budgetVnd: 5_000_000, tags: ["balo", "tàu hỏa", "budget"], featured: false,
+        likes: 35, comments: 11,
+      },
+    ];
+
+    for (let i = 0; i < posts.length; i++) {
+      const p = posts[i];
+      await prisma.post.create({
+        data: {
+          userId: users[i % users.length].id,
+          title: p.title,
+          content: p.content,
+          city: p.city,
+          days: p.days,
+          budgetVnd: p.budgetVnd,
+          tags: p.tags,
+          featured: p.featured,
+          likes: p.likes,
+        },
+      });
+    }
+    console.log(`   → ${posts.length} posts (1 featured)`);
+  } else {
+    console.log(`   → đã có ${postCount} posts, bỏ qua`);
+  }
+
+  // ---- Comments: bình luận thật (thay cho cột bộ đếm giả đã bỏ) ----
+  const commentCount = await prisma.comment.count();
+  if (commentCount === 0) {
+    const posts = await prisma.post.findMany({ select: { id: true }, orderBy: { createdAt: "asc" } });
+    const pool = [
+      "Kinh nghiệm hay, mình đi đúng lịch trình này tháng trước luôn!",
+      "Cảm ơn bạn đã chia sẻ chi tiết tới từng khoản như vậy.",
+      "Cho mình hỏi đặt phòng khu vực này có dễ không ạ?",
+      "Mình thêm 1 địa điểm nữa gần đây: quán cà phê view đồi, rất đáng.",
+      "Ngân sách này hợp lý quá, lên kế hoạch cho cuối tháng này luôn.",
+      "Đi bộ ở khu này buổi tối mát lắm, đi sau6 giờ là vừa vã.",
+      "Ảnh check-in đẹp vậy, chụp bằng điện thoại hay máy ảnh vậy?",
+      "Mình đã đi mùa này, trời mưa nhẹ nhưng vẫn vui, nhớ mang áo mưa.",
+    ];
+    let created = 0;
+    for (let p = 0; p < posts.length; p++) {
+      const n = 2 + (p % 3); //2-4 comment/bài
+      for (let i = 0; i < n; i++) {
+        await prisma.comment.create({
+          data: {
+            postId: posts[p].id,
+            userId: users[(p + i) % users.length].id,
+            content: pool[(p * 3 + i) % pool.length],
+          },
+        });
+        created++;
+      }
+    }
+    console.log(`   → ${created} comments`);
+  } else {
+    console.log(`   → đã có ${commentCount} comments, bỏ qua`);
+  }
+}
+
 async function main() {
   
   console.log("\n🌱 Bắt đầu seed dữ liệu...\n");
@@ -152,6 +369,10 @@ async function main() {
   }
 
   const total = await prisma.place.count();
+  console.log(`\n✅ Seed users...`);
+  await seedUsers();
+  console.log(`✅ Seed cộng đồng (review + post)...`);
+  await seedCommunity();
   console.log(`\n🎉 Seed hoàn tất! Tổng cộng ${total} places trong database.\n`);
 }
 

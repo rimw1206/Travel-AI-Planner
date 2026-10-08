@@ -34,16 +34,33 @@ enum EditIntent {
   ADJUST_BUDGET
 }
 
+enum Role {
+  USER
+  ADMIN
+}
+
+enum ModerationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 // ---------- Models ----------
 
 model User {
-  id         String      @id @default(cuid())
-  email      String      @unique
-  name       String?
-  createdAt  DateTime    @default(now())
+  id          String      @id @default(cuid())
+  email       String      @unique
+  name        String?
+  passwordHash String?    // null = tài khoản chưa đặt mật khẩu (ví dụ seed nội bộ)
+  role        Role        @default(USER)
+  disabled    Boolean     @default(false) // bị admin khóa → không đăng nhập được
+  createdAt   DateTime    @default(now())
   itineraries Itinerary[]
   reviews     Review[]
   posts       Post[]
+  postLikes   PostLike[]
+  helpfulVotes ReviewHelpful[]
+  comments    Comment[]
 }
 
 model Place {
@@ -130,7 +147,14 @@ model Review {
   user      User     @relation(fields: [userId], references: [id])
   rating    Int
   comment   String?
+  status    ModerationStatus @default(PENDING) // moderation: PENDING → APPROVED/REJECTED
+  helpful   Int      @default(0)               // tổng số vote (chống trùng bằng ReviewHelpful)
   createdAt DateTime @default(now())
+
+  helpfulVotes ReviewHelpful[]
+
+  @@index([placeId, status])
+  @@unique([placeId, userId]) // mỗi user chỉ1 review cho1 địa điểm
 }
 
 model Post {
@@ -139,5 +163,53 @@ model Post {
   user      User     @relation(fields: [userId], references: [id])
   title     String
   content   String
+  city      String   @default("")       // thành phố bài viết hướng tới
+  days      Int      @default(1)        // số ngày của hành trình được chia sẻ
+  budgetVnd Int      @default(0)        // ngân sách tham khảo
+  likes     Int      @default(0)        // tổng lượt thích (chống trùng bằng PostLike)
+  tags      String[] @default([])
+  featured  Boolean  @default(false)    // bài nổi bật trên trang cộng đồng
   createdAt DateTime @default(now())
+
+  likedBy   PostLike[]
+  comments  Comment[]
+
+  @@index([city])
+}
+
+// Một user chỉ thích1 bài1 lần
+model PostLike {
+  id        String   @id @default(cuid())
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([postId, userId])
+}
+
+// Một user chỉ vote "hữu ích"1 lần cho1 đánh giá
+model ReviewHelpful {
+  id        String   @id @default(cuid())
+  reviewId  String
+  review    Review   @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([reviewId, userId])
+}
+
+// Bình luận bài viết cộng đồng — thay cho cột bộ đếm giả trước đây
+model Comment {
+  id        String   @id @default(cuid())
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content   String
+  createdAt DateTime @default(now())
+
+  @@index([postId])
 }

@@ -1,8 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import SiteHeader from "../../components/SiteHeader";
+import CommentThread from "../../components/CommentThread";
+import { apiFetch, useAuth } from "../../lib/auth";
 import {
   IconHeart,
   IconComment,
@@ -14,7 +17,7 @@ import {
   IconStarFilled,
   IconBook,
 } from "../../components/Icons";
-import { MOCK_POSTS, MOCK_PLACES } from "../../lib/mockPlaces";
+import { MOCK_PLACES } from "../../lib/mockPlaces";
 import { formatVND } from "../../lib/format";
 import type { CommunityPost } from "../../lib/types";
 
@@ -22,15 +25,33 @@ type Tab = "all" | "featured" | string;
 
 /**
  * Trang Cộng đồng — bảng tin kinh nghiệm du lịch.
- *
- * Dữ liệu theo model `Post` trong prisma/schema.prisma.
- * Backend CHƯA có route cho Post (không có postController/postRoutes),
- * nên phần này chạy hoàn toàn trên mock.
+ * Dữ liệu thật từ `GET /api/posts`; thích qua `POST /api/posts/:id/like`;
+ * đăng bài qua `POST /api/posts` (cần đăng nhập).
  */
 export default function CommunityPage() {
+  const router = useRouter();
+  const { user } = useAuth();
   const [tab, setTab] = useState<Tab>("all");
-  const [likedPosts, setLikedPosts] = useState<string[]>([]);
-  const [posts, setPosts] = useState<CommunityPost[]>(MOCK_POSTS);
+  const [posts, setPosts] = useState<CommunityPost[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setLoading(true);
+    apiFetch<{ data: CommunityPost[] }>("/posts", { signal: ctrl.signal })
+      .then((res) => setPosts(res.data ?? []))
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setLoadError(
+          err instanceof Error ? err.message : "Không tải được bảng tin",
+        );
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+    return () => ctrl.abort();
+  }, []);
 
   const cities = useMemo(
     () => Array.from(new Set(posts.map((p) => p.city))),
@@ -43,18 +64,36 @@ export default function CommunityPage() {
     return posts.filter((p) => p.city === tab);
   }, [posts, tab]);
 
-  function toggleLike(id: string) {
-    setLikedPosts((prev) => {
-      const liked = prev.includes(id);
+  /**
+   * Thích bài — mỗi user1 lần (PostLike unique bên backend).
+   * Chưa đăng nhập → chuyển trang login; đã thích rồi → không làm gì.
+   */
+  async function toggleLike(id: string) {
+    if (!user) {
+      router.push(`/login?next=${encodeURIComponent("/community")}`);
+      return;
+    }
+    const post = posts.find((p) => p.id === id);
+    if (!post || post.likedByMe) return;
+
+    // Optimistic: tăng ngay rồi mới gọi API
+    setPosts((cur) =>
+      cur.map((p) =>
+        p.id === id ? { ...p, likes: p.likes + 1, likedByMe: true } : p,
+      ),
+    );
+    try {
+      await apiFetch(`/posts/${id}/like`, { method: "POST" });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      // Đã like từ trước (409) → giữ trạng tháiliked
+      if (msg.includes("đã thích")) return;
       setPosts((cur) =>
         cur.map((p) =>
-          p.id === id
-            ? { ...p, likes: p.likes + (liked ? -1 : 1) }
-            : p,
+          p.id === id ? { ...p, likes: Math.max(0, p.likes - 1), likedByMe: false } : p,
         ),
       );
-      return liked ? prev.filter((x) => x !== id) : [...prev, id];
-    });
+    }
   }
 
   const totalLikes = posts.reduce((s, p) => s + p.likes, 0);
@@ -90,6 +129,19 @@ export default function CommunityPage() {
             </Link>
           </div>
         </div>
+
+        {/* Trạng thái tải / lỗi */}
+        {loadError && (
+          <p
+            role="alert"
+            className="mt-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          >
+            {loadError} — hãy kiểm tra backend (http://localhost:4000).
+          </p>
+        )}
+
+        {/* Đăng bài */}
+        <Composer onCreated={(p) => setPosts((prev) => [p, ...prev])} />
 
         {/* Bài nổi bật */}
         {featured && tab === "all" && (
@@ -143,23 +195,28 @@ export default function CommunityPage() {
                       </span>
                     </div>
 
-                    <button
-                      onClick={() => toggleLike(featured.id)}
-                      aria-pressed={likedPosts.includes(featured.id)}
-                      className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${
-                        likedPosts.includes(featured.id)
-                          ? "border-rose-200 bg-rose-50 text-rose-600"
-                          : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
-                      }`}
-                    >
-                      <IconHeart
-                        size={14}
-                        className={
-                          likedPosts.includes(featured.id) ? "fill-current" : ""
-                        }
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={() => toggleLike(featured.id)}
+                        aria-pressed={featured.likedByMe ?? false}
+                        className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${
+                          featured.likedByMe
+                            ? "border-rose-200 bg-rose-50 text-rose-600"
+                            : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                        }`}
+                      >
+                        <IconHeart
+                          size={14}
+                          className={featured.likedByMe ? "fill-current" : ""}
+                        />
+                        {featured.likes}
+                      </button>
+
+                      <CommentThread
+                        postId={featured.id}
+                        count={featured.comments}
                       />
-                      {featured.likes}
-                    </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -203,7 +260,6 @@ export default function CommunityPage() {
               <PostCard
                 key={post.id}
                 post={post}
-                liked={likedPosts.includes(post.id)}
                 onLike={() => toggleLike(post.id)}
               />
             ))}
@@ -280,11 +336,11 @@ export default function CommunityPage() {
             <IconComment size={12} /> Trạng thái tích hợp
           </p>
           <p className="mt-2 text-[13px] leading-relaxed text-slate-600">
-            Model <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">Post</code>{" "}
-            đã có trong schema nhưng backend chưa có{" "}
-            <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">postController</code> /
-            <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]"> postRoutes</code>.
-            Cần bổ sung để bài viết được lưu thật thay vì mock.
+            Bảng tin lấy thật từ{" "}
+            <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">GET /api/posts</code>;
+            mỗi user chỉ thích1 lần (bảng <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">PostLike</code>);
+            bình luận lưu thật trong <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">Comment</code>;
+            đăng bài / thích / bình luận đều cần đăng nhập.
           </p>
         </div>
       </main>
@@ -307,13 +363,12 @@ function Stat({ label, value }: { label: string; value: number }) {
 
 function PostCard({
   post,
-  liked,
   onLike,
 }: {
   post: CommunityPost;
-  liked: boolean;
   onLike: () => void;
 }) {
+  const liked = post.likedByMe ?? false;
   return (
     <article className="card flex flex-col p-5 transition-all hover:-translate-y-0.5 hover:shadow-lift">
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -373,12 +428,244 @@ function PostCard({
             <IconHeart size={14} className={liked ? "fill-current" : ""} />
             {post.likes}
           </button>
-          <span className="flex items-center gap-1 text-xs text-slate-400">
-            <IconComment size={14} />
-            {post.comments}
-          </span>
+
+          <CommentThread postId={post.id} count={post.comments} />
         </div>
       </div>
     </article>
+  );
+}
+
+/**
+ * Ô đăng bài — hiển thị CTA đăng nhập nếu chưa có phiên,
+ * ngược lại mở form gọi POST /api/posts.
+ */
+function Composer({
+  onCreated,
+}: {
+  onCreated: (post: CommunityPost) => void;
+}) {
+  const { user } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [content, setContent] = useState("");
+  const [city, setCity] = useState("");
+  const [days, setDays] = useState(3);
+  const [budgetVnd, setBudgetVnd] = useState(3_000_000);
+  const [tags, setTags] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [notice, setNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  if (!user) {
+    return (
+      <div className="card mt-7 flex flex-wrap items-center justify-between gap-3 border-dashed px-5 py-4">
+        <p className="text-sm text-slate-600">
+          Đăng nhập để chia sẻ kinh nghiệm chuyến đi của bạn với cộng đồng.
+        </p>
+        <Link href="/login?next=/community" className="btn btn-secondary !py-2 text-[13px]">
+          Đăng nhập
+        </Link>
+      </div>
+    );
+  }
+
+  if (!open) {
+    return (
+      <div className="mt-7">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="btn btn-secondary w-full justify-center !py-3 border-dashed"
+        >
+          <IconSparkles size={16} />
+          Đăng bài chia sẻ kinh nghiệm
+        </button>
+      </div>
+    );
+  }
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setSubmitting(true);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ data: CommunityPost }>("/posts", {
+        method: "POST",
+        json: {
+          title: title.trim(),
+          content: content.trim(),
+          city: city.trim(),
+          days,
+          budgetVnd,
+          tags: tags
+            .split(",")
+            .map((t) => t.trim())
+            .filter(Boolean),
+        },
+      });
+      onCreated(res.data);
+      setTitle("");
+      setContent("");
+      setCity("");
+      setTags("");
+      setOpen(false);
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Đăng bài thất bại",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="card mt-7 space-y-4 border-brand-200 p-5"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm font-semibold text-slate-900">
+          Đăng bài chia sẻ
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            setNotice(null);
+          }}
+          className="text-sm font-medium text-slate-500 hover:text-slate-700"
+        >
+          Đóng
+        </button>
+      </div>
+
+      <div>
+        <label htmlFor="post-title" className="mb-1.5 block text-sm font-medium text-slate-700">
+          Tiêu đề
+        </label>
+        <input
+          id="post-title"
+          name="title"
+          required
+          minLength={3}
+          maxLength={140}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Ví dụ: 3 ngày 2 đêm ở Hội An với 3 triệu đồng"
+          className="field"
+        />
+      </div>
+
+      <div>
+        <label htmlFor="post-content" className="mb-1.5 block text-sm font-medium text-slate-700">
+          Nội dung
+        </label>
+        <textarea
+          id="post-content"
+          name="content"
+          required
+          minLength={10}
+          maxLength={5000}
+          rows={4}
+          value={content}
+          onChange={(e) => setContent(e.target.value)}
+          placeholder="Chia sẻ chi tiết: lịch trình, chi phí, địa điểm nên ghé…"
+          className="field !h-auto resize-y"
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div>
+          <label htmlFor="post-city" className="mb-1.5 block text-sm font-medium text-slate-700">
+            Thành phố
+          </label>
+          <input
+            id="post-city"
+            name="city"
+            required
+            list="community-cities"
+            value={city}
+            onChange={(e) => setCity(e.target.value)}
+            placeholder="Hội An"
+            className="field"
+          />
+          <datalist id="community-cities">
+            {["Hà Nội", "Đà Nẵng", "Hội An", "Huế", "Nha Trang", "Đà Lạt", "TP. Hồ Chí Minh"].map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+        </div>
+        <div>
+          <label htmlFor="post-days" className="mb-1.5 block text-sm font-medium text-slate-700">
+            Số ngày
+          </label>
+          <input
+            id="post-days"
+            name="days"
+            type="number"
+            min={1}
+            max={30}
+            required
+            value={days}
+            onChange={(e) => setDays(Number(e.target.value))}
+            className="field"
+          />
+        </div>
+        <div>
+          <label htmlFor="post-budget" className="mb-1.5 block text-sm font-medium text-slate-700">
+            Ngân sách (VNĐ)
+          </label>
+          <input
+            id="post-budget"
+            name="budgetVnd"
+            type="number"
+            min={0}
+            step={50_000}
+            required
+            value={budgetVnd}
+            onChange={(e) => setBudgetVnd(Number(e.target.value))}
+            className="field"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label htmlFor="post-tags" className="mb-1.5 block text-sm font-medium text-slate-700">
+          Nhãn (cách nhau dấu phẩy)
+        </label>
+        <input
+          id="post-tags"
+          name="tags"
+          value={tags}
+          onChange={(e) => setTags(e.target.value)}
+          placeholder="budget, phượt, ăn uống"
+          className="field"
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {notice ? (
+          <p
+            role="status"
+            className={`text-[13px] ${
+              notice.type === "error" ? "text-red-600" : "text-emerald-600"
+            }`}
+          >
+            {notice.text}
+          </p>
+        ) : (
+          <span className="text-xs text-slate-400">
+            Bài viết hiển thị công khai ngay sau khi đăng.
+          </span>
+        )}
+        <button type="submit" disabled={submitting} className="btn btn-primary">
+          {submitting ? "Đang đăng…" : "Đăng bài"}
+        </button>
+      </div>
+    </form>
   );
 }

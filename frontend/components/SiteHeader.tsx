@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { useAuth } from "../lib/auth";
 import {
   IconLogo,
   IconCompass,
@@ -36,6 +39,8 @@ export default function SiteHeader({
   variant?: "solid" | "glass";
 }) {
   const isGlass = variant === "glass";
+  const { user, logout, loading } = useAuth();
+  const isAdmin = user?.role === "ADMIN";
 
   return (
     <header
@@ -96,17 +101,50 @@ export default function SiteHeader({
           >
             Ví dụ chia sẻ
           </Link>
-          <Link
-            href="/admin"
-            className="hidden items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700 lg:flex"
-            title="Khu vực quản trị (chưa có middleware xác thực)"
-          >
-            <IconShield size={15} />
-            Quản trị
-          </Link>
-          <Link href="/login" className="btn btn-primary !py-2 !px-4">
-            Đăng nhập
-          </Link>
+          {isAdmin && (
+            <Link
+              href="/admin"
+              className="hidden items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700 lg:flex"
+            >
+              <IconShield size={15} />
+              Quản trị
+            </Link>
+          )}
+          {!loading &&
+            (user ? (
+              <>
+                <span
+                  className="hidden items-center gap-2 rounded-lg bg-slate-100 px-2.5 py-1.5 sm:flex"
+                  title={user.email}
+                >
+                  <span
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-600 text-[11px] font-bold text-white"
+                    aria-hidden
+                  >
+                    {(user.name ?? user.email).slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="max-w-[130px] truncate text-sm font-medium text-slate-700">
+                    {user.name ?? user.email}
+                  </span>
+                  {isAdmin && (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700">
+                      Admin
+                    </span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="btn btn-secondary !py-2 !px-4"
+                >
+                  Đăng xuất
+                </button>
+              </>
+            ) : (
+              <Link href="/login" className="btn btn-primary !py-2 !px-4">
+                Đăng nhập
+              </Link>
+            ))}
         </div>
       </div>
 
@@ -135,13 +173,15 @@ export default function SiteHeader({
           );
         })}
 
-        <Link
-          href="/admin"
-          className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium text-slate-500 transition-colors hover:bg-slate-100"
-        >
-          <IconShield size={15} />
-          Quản trị
-        </Link>
+        {isAdmin && (
+          <Link
+            href="/admin"
+            className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium text-slate-500 transition-colors hover:bg-slate-100"
+          >
+            <IconShield size={15} />
+            Quản trị
+          </Link>
+        )}
       </nav>
     </header>
   );

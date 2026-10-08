@@ -1,11 +1,15 @@
 import { Router } from 'express';
 import * as placeController from '../controllers/placeController';
+import { requireAdmin } from '../middleware/auth';
 
 export const placeRoutes = Router();
 
+// Đọc: công khai
 placeRoutes.get('/', placeController.listPlaces);
 placeRoutes.get('/nearby', placeController.findNearbyPlaces);
 placeRoutes.get('/:idOrSlug', placeController.getPlace);
-placeRoutes.post('/', placeController.createPlace);
-placeRoutes.put('/:id', placeController.updatePlace);
-placeRoutes.delete('/:id', placeController.deletePlace);
+
+// Ghi: chỉ quản trị viên
+placeRoutes.post('/', requireAdmin, placeController.createPlace);
+placeRoutes.put('/:id', requireAdmin, placeController.updatePlace);
+placeRoutes.delete('/:id', requireAdmin, placeController.deletePlace);

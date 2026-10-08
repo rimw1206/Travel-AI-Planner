@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
+import { apiFetch, useAuth } from "../../lib/auth";
 import {
   IconSearch,
   IconPlus,
@@ -29,51 +30,75 @@ interface Trip {
   palette: [string, string];
 }
 
-const INITIAL_TRIPS: Trip[] = [
-  {
-    id: "trip-1",
-    title: "Khám phá Đà Nẵng — Hội An",
-    destination: "Đà Nẵng",
-    days: 3,
-    nights: 2,
-    budget: 5_000_000,
-    date: "2026-10-15",
-    status: "planned",
-    palette: ["#4f46e5", "#818cf8"],
-  },
-  {
-    id: "trip-2",
-    title: "Nghỉ dưỡng cuối tuần Đà Lạt",
-    destination: "Đà Lạt",
-    days: 4,
-    nights: 3,
-    budget: 8_500_000,
-    date: "2026-11-20",
-    status: "draft",
-    palette: ["#059669", "#34d399"],
-  },
-  {
-    id: "trip-3",
-    title: "Food tour Sài Gòn",
-    destination: "TP. Hồ Chí Minh",
-    days: 2,
-    nights: 1,
-    budget: 2_000_000,
-    date: "2026-12-05",
-    status: "planned",
-    palette: ["#ea580c", "#fb923c"],
-  },
+const INITIAL_TRIPS: Trip[] = [];
+
+/** Response GET /api/trips — subset của model Itinerary backend */
+interface ApiItinerary {
+  id: string;
+  title: string;
+  city: string;
+  days: number;
+  totalBudgetVnd: number | null;
+  createdAt: string;
+}
+
+/** Bảng màu gradient đại diện cho thẻ — chọn ổn định theo id */
+const PALETTES: Array<[string, string]> = [
+  ["#4f46e5", "#818cf8"],
+  ["#059669", "#34d399"],
+  ["#ea580c", "#fb923c"],
+  ["#0891b2", "#22d3ee"],
+  ["#9333ea", "#c084fc"],
+  ["#be123c", "#fb7185"],
 ];
 
+function mapTrip(t: ApiItinerary): Trip {
+  const hash = [...t.id].reduce((s, c) => s + c.charCodeAt(0), 0);
+  return {
+    id: t.id,
+    title: t.title,
+    destination: t.city,
+    days: t.days,
+    nights: Math.max(t.days - 1, 0),
+    budget: t.totalBudgetVnd ?? 0,
+    date: t.createdAt.slice(0, 10),
+    // Backend chưa có field status — có ngân sách coi như "Đã chốt"
+    status: t.totalBudgetVnd ? "planned" : "draft",
+    palette: PALETTES[hash % PALETTES.length],
+  };
+}
+
 /**
- * Danh sách chuyến đi đã lưu.
- * Hiện dùng state cục bộ — backend đã có sẵn CRUD ở `/api/trips`
- * (tripController: list/create/update/delete) nên chỉ cần thay phần fetch.
+ * Danh sách chuyến đi đã lưu — GET/DELETE /api/trips với token đăng nhập.
+ * Chưa đăng nhập → CTA dẫn tới trang login.
  */
 export default function MyTripsPage() {
+  const { user, loading: authLoading } = useAuth();
   const [trips, setTrips] = useState<Trip[]>(INITIAL_TRIPS);
+  const [fetching, setFetching] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<Status | "all">("all");
+
+  useEffect(() => {
+    if (authLoading || !user) {
+      setTrips([]);
+      return;
+    }
+    const ctrl = new AbortController();
+    setFetching(true);
+    setFetchError(null);
+    apiFetch<{ data: ApiItinerary[] }>("/trips?limit=100", { signal: ctrl.signal })
+      .then((res) => setTrips((res.data ?? []).map(mapTrip)))
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setFetchError(err instanceof Error ? err.message : "Không tải được danh sách chuyến đi");
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setFetching(false);
+      });
+    return () => ctrl.abort();
+  }, [user, authLoading]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -87,13 +112,62 @@ export default function MyTripsPage() {
     });
   }, [trips, query, statusFilter]);
 
-  function handleDelete(id: string) {
-    if (window.confirm("Bạn có chắc chắn muốn xóa lịch trình này?")) {
+  async function handleDelete(id: string) {
+    if (!window.confirm("Bạn có chắc chắn muốn xóa lịch trình này?")) return;
+    try {
+      await apiFetch(`/trips/${id}`, { method: "DELETE" });
       setTrips((prev) => prev.filter((t) => t.id !== id));
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : "Xóa thất bại — thử lại sau.");
     }
   }
 
   const totalBudget = filtered.reduce((s, t) => s + t.budget, 0);
+
+  // Đang kiểm tra phiên — tránh chớp nháy dữ liệu sai
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <SiteHeader active="/my-trips" />
+        <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+          <div className="card flex items-center gap-3 px-6 py-10 text-sm text-slate-500">
+            Đang kiểm tra phiên đăng nhập…
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // Chưa đăng nhập — dẫn tới trang login rồi quay lại đây
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <SiteHeader active="/my-trips" />
+        <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+          <div className="card mx-auto mt-10 flex max-w-md flex-col items-center gap-4 px-6 py-14 text-center">
+            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-brand-50 text-brand-600">
+              <IconRoute size={26} />
+            </span>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">
+              Đăng nhập để xem chuyến đi của bạn
+            </h1>
+            <p className="max-w-sm text-sm leading-relaxed text-slate-500">
+              Các lịch trình đã lưu được gắn với tài khoản — đăng nhập để đồng bộ
+              trên mọi thiết bị.
+            </p>
+            <div className="flex gap-2">
+              <Link href="/login?next=/my-trips" className="btn btn-primary">
+                Đăng nhập
+              </Link>
+              <Link href="/" className="btn btn-secondary">
+                Lên kế hoạch
+              </Link>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -108,10 +182,11 @@ export default function MyTripsPage() {
               Chuyến đi của tôi
             </h1>
             <p className="mt-1.5 text-sm text-slate-600">
-              {trips.length} lịch trình · tổng ngân sách{" "}
-              <span className="font-semibold text-slate-900">
-                {formatVND(trips.reduce((s, t) => s + t.budget, 0))}
-              </span>
+              {fetching
+                ? "Đang tải danh sách…"
+                : `${trips.length} lịch trình · tổng ngân sách ${
+                    trips.length > 0 ? formatVND(trips.reduce((s, t) => s + t.budget, 0)) : formatVND(0)
+                  }`}
             </p>
           </div>
 
@@ -165,6 +240,16 @@ export default function MyTripsPage() {
             </Link>
           </div>
         </div>
+
+        {/* Lỗi tải dữ liệu */}
+        {fetchError && (
+          <p
+            role="alert"
+            className="mt-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          >
+            {fetchError}
+          </p>
+        )}
 
         {/* Lưới thẻ */}
         {filtered.length > 0 ? (

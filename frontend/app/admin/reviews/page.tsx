@@ -1,20 +1,23 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import AdminTable, { type Column } from "../../../components/AdminTable";
+import { apiFetch } from "../../../lib/auth";
 import {
   IconStarFilled,
   IconShield,
   IconCheck,
   IconAlert,
 } from "../../../components/Icons";
-import { MOCK_REVIEWS, MOCK_PLACES } from "../../../lib/mockPlaces";
 import { formatDateVN } from "../../../lib/format";
 import { StarRating } from "../../../components/PlaceCard";
 import type { PlaceReview } from "../../../lib/types";
 
 type Filter = "all" | "pending" | "approved" | "rejected";
+
+/** Review + tên địa điểm do GET /api/admin/reviews trả về */
+type AdminReview = PlaceReview & { placeName?: string };
 
 const STATUS_STYLE: Record<
   PlaceReview["status"],
@@ -28,25 +31,89 @@ const STATUS_STYLE: Record<
 /**
  * Duyệt đánh giá — /admin/reviews
  *
- * Model `Review` đã có trong schema nhưng backend CHƯA có
- * reviewController / reviewRoutes, nên moderation hoàn toàn chạy
- * trên mock. Cần thêm route để lưu trạng thái thật.
+ * Dữ liệu thật từ `GET /api/admin/reviews`; duyệt/từ chối qua
+ * `PATCH /api/admin/reviews/:id/status` (cần role ADMIN).
  */
 export default function AdminReviewsPage() {
-  const [rows, setRows] = useState<PlaceReview[]>(MOCK_REVIEWS);
+  const [rows, setRows] = useState<AdminReview[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
-  function flash(msg: string) {
-    setNotice(msg);
-    setTimeout(() => setNotice(null), 3000);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setLoading(true);
+    apiFetch<{ data: AdminReview[] }>("/admin/reviews", {
+      signal: ctrl.signal,
+    })
+      .then((res) => setRows(res.data ?? []))
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setLoadError(
+          err instanceof Error ? err.message : "Không tải được danh sách đánh giá",
+        );
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+    return () => ctrl.abort();
+  }, []);
+
+  function flash(text: string, type: "success" | "error" = "success") {
+    setNotice({ type, text });
+    setTimeout(() => setNotice(null), 4000);
   }
 
-  function setStatus(id: string, status: PlaceReview["status"]) {
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
-    flash(
-      `Đã ${status === "approved" ? "duyệt" : status === "rejected" ? "từ chối" : "gửi lại"} (mock).`,
-    );
+  async function setStatus(id: string, status: PlaceReview["status"]) {
+    try {
+      await apiFetch(`/admin/reviews/${id}/status`, {
+        method: "PATCH",
+        json: { status: status.toUpperCase() },
+      });
+      setRows((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, status } : r)),
+      );
+      flash(
+        `Đã ${status === "approved" ? "duyệt" : status === "rejected" ? "từ chối" : "gửi lại"} đánh giá.`,
+      );
+    } catch (err) {
+      flash(
+        err instanceof Error ? err.message : "Cập nhật trạng thái thất bại",
+        "error",
+      );
+    }
+  }
+
+  async function approveAll() {
+    const pendingIds = rows
+      .filter((r) => r.status === "pending")
+      .map((r) => r.id);
+    if (pendingIds.length === 0) return;
+    try {
+      await Promise.all(
+        pendingIds.map((id) =>
+          apiFetch(`/admin/reviews/${id}/status`, {
+            method: "PATCH",
+            json: { status: "APPROVED" },
+          }),
+        ),
+      );
+      setRows((prev) =>
+        prev.map((r) =>
+          pendingIds.includes(r.id) ? { ...r, status: "approved" } : r,
+        ),
+      );
+      flash(`Đã duyệt ${pendingIds.length} đánh giá.`);
+    } catch (err) {
+      flash(
+        err instanceof Error ? err.message : "Duyệt tất cả thất bại",
+        "error",
+      );
+    }
   }
 
   const filtered =
@@ -59,10 +126,9 @@ export default function AdminReviewsPage() {
     rejected: rows.filter((r) => r.status === "rejected").length,
   };
 
-  const placeName = (id: string) =>
-    MOCK_PLACES.find((p) => p.id === id)?.name ?? id;
+  const placeName = (r: AdminReview) => r.placeName ?? r.placeId;
 
-  const columns: Column<PlaceReview>[] = [
+  const columns: Column<AdminReview>[] = [
     {
       key: "user",
       header: "Người đánh giá",
@@ -75,7 +141,7 @@ export default function AdminReviewsPage() {
           <div className="min-w-0">
             <p className="truncate font-medium text-slate-900">{r.userName}</p>
             <p className="truncate text-xs text-slate-500">
-              {placeName(r.placeId)}
+              {placeName(r)}
             </p>
           </div>
         </div>
@@ -137,22 +203,14 @@ export default function AdminReviewsPage() {
             Đánh giá
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            {counts.pending} chờ duyệt · {counts.approved} đã duyệt
+            {loading
+              ? "Đang tải danh sách…"
+              : `${counts.pending} chờ duyệt · ${counts.approved} đã duyệt`}
           </p>
         </div>
 
         {counts.pending > 0 && (
-          <button
-            onClick={() => {
-              setRows((prev) =>
-                prev.map((r) =>
-                  r.status === "pending" ? { ...r, status: "approved" } : r,
-                ),
-              );
-              flash(`Đã duyệt ${counts.pending} đánh giá (mock).`);
-            }}
-            className="btn btn-primary"
-          >
+          <button onClick={approveAll} className="btn btn-primary">
             <IconCheck size={16} />
             Duyệt tất cả ({counts.pending})
           </button>
@@ -198,13 +256,27 @@ export default function AdminReviewsPage() {
         ))}
       </div>
 
+      {loadError && (
+        <p
+          role="alert"
+          className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
+        >
+          <IconAlert size={15} />
+          {loadError} — hãy kiểm tra backend và đăng nhập bằng tài khoản admin.
+        </p>
+      )}
+
       {notice && (
         <p
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-brand-200 bg-brand-50 px-4 py-2.5 text-sm text-brand-800"
+          className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm ${
+            notice.type === "error"
+              ? "border-red-200 bg-red-50 text-red-700"
+              : "border-brand-200 bg-brand-50 text-brand-800"
+          }`}
         >
           <IconShield size={15} />
-          {notice}
+          {notice.text}
         </p>
       )}
 
@@ -217,7 +289,7 @@ export default function AdminReviewsPage() {
         searchFn={(r, q) =>
           r.userName.toLowerCase().includes(q) ||
           (r.comment ?? "").toLowerCase().includes(q) ||
-          placeName(r.placeId).toLowerCase().includes(q)
+          placeName(r).toLowerCase().includes(q)
         }
         emptyTitle="Không có đánh giá nào"
         emptyDesc="Thử đổi bộ lọc trạng thái."
@@ -232,7 +304,8 @@ export default function AdminReviewsPage() {
         footer={
           <span className="flex items-center gap-1.5">
             <IconStarFilled size={12} />
-            Chưa có reviewRoutes — moderation đang chạy trên mock
+            Dữ liệu thật từ GET /api/admin/reviews — trạng thái ghi qua PATCH
+            /api/admin/reviews/:id/status
           </span>
         }
       />
@@ -266,7 +339,7 @@ export default function AdminReviewsPage() {
                         </span>
                         <StarRating value={r.rating} size={11} />
                         <span className="text-xs text-slate-400">
-                          {placeName(r.placeId)}
+                          {placeName(r)}
                         </span>
                       </div>
                       <p className="mt-1.5 text-[13px] leading-relaxed text-slate-600">

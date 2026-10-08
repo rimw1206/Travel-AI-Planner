@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { useEffect } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import SiteHeader from "../../components/SiteHeader";
+import { useAuth } from "../../lib/auth";
 import {
   IconChart,
   IconDatabase,
@@ -16,11 +18,8 @@ import {
 
 /**
  * Shell cho khu vực quản trị — sidebar + nội dung.
- *
- * CHÚ Ý: backend hiện KHÔNG có auth/middleware nào
- * (grep "requireAuth|isAdmin" trong backend/src trả 0 kết quả).
- * Trang admin này là giao diện thuần — cần thêm middleware xác thực
- * trước khi deploy thật.
+ * Guard: chưa đăng nhập → /login?next=…; đã đăng nhập nhưng không phải
+ * ADMIN → về trang chủ. Backend cũng bảo vệ bằng `requireAdmin`.
  */
 
 const NAV = [
@@ -38,6 +37,35 @@ export default function AdminLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const { user, loading } = useAuth();
+  const isAdmin = user?.role === "ADMIN";
+
+  // Chặn truy cập khu vực quản trị khi chưa đăng nhập / không phải admin
+  useEffect(() => {
+    if (loading) return;
+    if (!user) {
+      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+    } else if (!isAdmin) {
+      router.replace("/");
+    }
+  }, [loading, user, isAdmin, pathname, router]);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-100">
+        <SiteHeader />
+        <main className="mx-auto max-w-7xl px-4 py-10">
+          <div className="card px-6 py-8 text-sm text-slate-500">
+            Đang kiểm tra quyền truy cập…
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // Chưa có quyền → sắp redirect, không render nội dung admin
+  if (!user || !isAdmin) return null;
 
   return (
     <div className="min-h-screen bg-slate-100">
@@ -86,14 +114,16 @@ export default function AdminLayout({
               })}
             </nav>
 
-            {/* Cảnh báo bảo mật */}
+            {/* Phiên quản trị */}
             <div className="border-t border-slate-100 p-3">
-              <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
-                <span className="mt-0.5 shrink-0 text-amber-600">
+              <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+                <span className="mt-0.5 shrink-0 text-emerald-600">
                   <IconShield size={14} />
                 </span>
-                <p className="text-[11.5px] leading-relaxed text-amber-800">
-                  Chưa có middleware xác thực. Ẩn khu vực này trước khi deploy.
+                <p className="text-[11.5px] leading-relaxed text-emerald-800">
+                  Đang đăng nhập: {""}
+                  <strong className="font-semibold">{user.email}</strong> — API
+                  quản trị được bảo vệ bằng <code className="rounded bg-white/60 px-1 font-mono text-[10.5px]">requireAdmin</code>.
                 </p>
               </div>
 

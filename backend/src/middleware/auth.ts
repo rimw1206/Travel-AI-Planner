@@ -1,0 +1,84 @@
+import { Request, Response, NextFunction } from "express";
+import jwt from "jsonwebtoken";
+import { env } from "../config/env";
+
+/** Thông tin người dùng gắn vào req.user sau khi verify token */
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string | null;
+  role: "USER" | "ADMIN";
+}
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      user?: AuthUser;
+    }
+  }
+}
+
+export interface TokenPayload extends jwt.JwtPayload {
+  sub: string;
+  email: string;
+  name?: string | null;
+  role: "USER" | "ADMIN";
+}
+
+/** Cấp token cho người dùng — hạn 7 ngày */
+export function signToken(user: AuthUser): string {
+  return jwt.sign(
+    { email: user.email, name: user.name, role: user.role },
+    env.jwtSecret,
+    { subject: user.id, expiresIn: "7d" }
+  );
+}
+
+/** Trích user từ header `Authorization: Bearer <token>`; null nếu không có/không hợp lệ */
+export function userFromRequest(req: Request): AuthUser | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith("Bearer ")) return null;
+  try {
+    const payload = jwt.verify(header.slice(7), env.jwtSecret) as TokenPayload;
+    if (!payload.sub) return null;
+    return {
+      id: payload.sub,
+      email: payload.email,
+      name: payload.name ?? null,
+      role: payload.role ?? "USER",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Bắt buộc đăng nhập — 401 nếu thiếu/sai token */
+export function requireAuth(req: Request, res: Response, next: NextFunction) {
+  const user = userFromRequest(req);
+  if (!user) {
+    return res.status(401).json({ error: "Chưa đăng nhập hoặc phiên đã hết hạn" });
+  }
+  req.user = user;
+  next();
+}
+
+/** Gắn user vào req nếu có token hợp lệ, nhưng không chặn request */
+export function optionalAuth(req: Request, _res: Response, next: NextFunction) {
+  const user = userFromRequest(req);
+  if (user) req.user = user;
+  next();
+}
+
+/** Bắt buộc đăng nhập + role ADMIN — 401 nếu chưa login, 403 nếu không phải admin */
+export function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  const user = userFromRequest(req);
+  if (!user) {
+    return res.status(401).json({ error: "Chưa đăng nhập hoặc phiên đã hết hạn" });
+  }
+  if (user.role !== "ADMIN") {
+    return res.status(403).json({ error: "Cần quyền quản trị viên" });
+  }
+  req.user = user;
+  next();
+}
