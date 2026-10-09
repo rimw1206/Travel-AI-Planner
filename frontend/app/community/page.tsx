@@ -17,9 +17,8 @@ import {
   IconStarFilled,
   IconBook,
 } from "../../components/Icons";
-import { MOCK_PLACES } from "../../lib/mockPlaces";
 import { formatVND } from "../../lib/format";
-import type { CommunityPost } from "../../lib/types";
+import type { CommunityPost, Place } from "../../lib/types";
 
 type Tab = "all" | "featured" | string;
 
@@ -35,6 +34,7 @@ export default function CommunityPage() {
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [topPlaces, setTopPlaces] = useState<Place[]>([]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -50,6 +50,17 @@ export default function CommunityPage() {
       .finally(() => {
         if (!ctrl.signal.aborted) setLoading(false);
       });
+    return () => ctrl.abort();
+  }, []);
+
+  // Địa điểm nổi bật cho khối "Địa điểm được nhắc nhiều" — đọc thẳng từ DB
+  useEffect(() => {
+    const ctrl = new AbortController();
+    apiFetch<{ data: Place[] }>("/destinations?sort=-rating&limit=4", {
+      signal: ctrl.signal,
+    })
+      .then((res) => setTopPlaces(res.data ?? []))
+      .catch(() => setTopPlaces([]));
     return () => ctrl.abort();
   }, []);
 
@@ -302,9 +313,12 @@ export default function CommunityPage() {
           </div>
 
           <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
-            {MOCK_PLACES.filter((p) => (p.popularity ?? 0) >= 94)
-              .slice(0, 4)
-              .map((p) => (
+            {topPlaces.length === 0 && (
+              <p className="col-span-full py-6 text-center text-sm text-slate-500">
+                Chưa có dữ liệu địa điểm.
+              </p>
+            )}
+            {topPlaces.map((p) => (
                 <Link
                   key={p.id}
                   href={`/discover/${p.slug ?? p.id}`}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import AdminTable, { type Column } from "../../../components/AdminTable";
 import {
@@ -10,7 +10,8 @@ import {
   IconShield,
   IconEdit,
 } from "../../../components/Icons";
-import { MOCK_PLACES, CITIES } from "../../../lib/mockPlaces";
+import { CITIES } from "../../../lib/mockPlaces";
+import { apiFetch } from "../../../lib/auth";
 import { CATEGORY_STYLE, FALLBACK_STYLE, PRICE_SOURCE_LABEL } from "../../../components/PlaceCard";
 import { formatVND } from "../../../lib/format";
 import type { Place } from "../../../lib/types";
@@ -18,39 +19,99 @@ import type { Place } from "../../../lib/types";
 /**
  * Quản lý địa điểm — /admin/places
  *
- * CRUD khớp `GET/POST/PUT/DELETE /api/destinations`
- * (xem placeController.ts: listPlaces, createPlace, updatePlace, deletePlace).
- * Hiện chạy trên mock; khi nối thật chỉ cần thay `rows` bằng fetch.
+ * CRUD thật qua `GET/POST/PUT/DELETE /api/destinations`
+ * (xem backend/src/controllers/placeController.ts). Ghi dữ liệu yêu cầu
+ * role ADMIN; đọc thì công khai.
  */
 
+/** Chỉ gửi các field có trong model Place — Prisma từ chối field lạ. */
+function toPayload(p: Place) {
+  return {
+    name: p.name.trim(),
+    slug: p.slug?.trim() || undefined,
+    category: p.category,
+    city: p.city,
+    address: p.address?.trim() || null,
+    description: p.description?.trim() || null,
+    tags: p.tags ?? [],
+    priceLevel: p.priceLevel ?? 1,
+    avgPriceVnd: p.avgPriceVnd ?? 0,
+    priceSource: p.priceSource ?? "MANUAL",
+  };
+}
+
 export default function AdminPlacesPage() {
-  const [places, setPlaces] = useState<Place[]>(MOCK_PLACES);
+  const [places, setPlaces] = useState<Place[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Place | null>(null);
   const [creating, setCreating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const load = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ data: Place[] }>(
+        "/destinations?limit=100&sort=-createdAt",
+        { signal },
+      );
+      setPlaces(res.data ?? []);
+      setLoadError(null);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setLoadError(
+        err instanceof Error ? err.message : "Không tải được danh sách địa điểm",
+      );
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    load(ctrl.signal);
+    return () => ctrl.abort();
+  }, [load]);
+
   function flash(msg: string) {
     setNotice(msg);
-    setTimeout(() => setNotice(null), 3000);
+    setTimeout(() => setNotice(null), 3500);
   }
 
-  function handleDelete(p: Place) {
+  async function handleDelete(p: Place) {
     if (!window.confirm(`Xóa địa điểm "${p.name}"? Hành động không hoàn tác.`))
       return;
-    setPlaces((prev) => prev.filter((x) => x.id !== p.id));
-    flash(`Đã xóa "${p.name}" (mock — chưa gọi DELETE /api/destinations).`);
+    const prev = places;
+    setPlaces((list) => list.filter((x) => x.id !== p.id));
+    try {
+      await apiFetch(`/destinations/${p.id}`, { method: "DELETE" });
+      flash(`Đã xóa "${p.name}".`);
+    } catch (err) {
+      setPlaces(prev); // hoàn tác nếu API lỗi
+      flash(
+        err instanceof Error ? err.message : "Xóa thất bại",
+      );
+    }
   }
 
-  function handleSave(data: Place) {
-    setPlaces((prev) => {
-      const exists = prev.some((p) => p.id === data.id);
-      return exists
-        ? prev.map((p) => (p.id === data.id ? data : p))
-        : [data, ...prev];
-    });
-    setEditing(null);
-    setCreating(false);
-    flash("Đã lưu (mock).");
+  async function handleSave(data: Place) {
+    const isEdit = Boolean(editing);
+    try {
+      if (isEdit && editing) {
+        await apiFetch(`/destinations/${editing.id}`, {
+          method: "PUT",
+          json: toPayload(data),
+        });
+      } else {
+        await apiFetch("/destinations", { method: "POST", json: toPayload(data) });
+      }
+      setEditing(null);
+      setCreating(false);
+      await load();
+      flash(isEdit ? "Đã cập nhật địa điểm." : "Đã thêm địa điểm mới.");
+    } catch (err) {
+      flash(err instanceof Error ? err.message : "Lưu thất bại");
+    }
   }
 
   const columns: Column<Place>[] = [
@@ -138,7 +199,7 @@ export default function AdminPlacesPage() {
             Địa điểm
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            {places.length} bản ghi · model{" "}
+            {loading ? "Đang tải…" : `${places.length} bản ghi`} · model{" "}
             <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[11px]">
               Place
             </code>
@@ -146,7 +207,14 @@ export default function AdminPlacesPage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button onClick={() => flash("Import CSV — cần backend script.")} className="btn btn-secondary">
+          <button
+            onClick={() =>
+              flash(
+                "Nạp CSV bằng script backend: `npm run import:places` (không chạy từ trình duyệt).",
+              )
+            }
+            className="btn btn-secondary"
+          >
             <IconUpload size={15} />
             Import CSV
           </button>
@@ -157,7 +225,7 @@ export default function AdminPlacesPage() {
         </div>
       </div>
 
-      {/* Notice */}
+      {/* Notice / error */}
       {notice && (
         <p
           role="status"
@@ -165,6 +233,15 @@ export default function AdminPlacesPage() {
         >
           <IconShield size={15} />
           {notice}
+        </p>
+      )}
+      {loadError && (
+        <p
+          role="alert"
+          className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800"
+        >
+          <IconShield size={15} />
+          {loadError}
         </p>
       )}
 
@@ -179,14 +256,14 @@ export default function AdminPlacesPage() {
           p.city.toLowerCase().includes(q) ||
           p.category.toLowerCase().includes(q)
         }
-        emptyTitle="Không tìm thấy địa điểm"
+        emptyTitle={loading ? "Đang tải…" : "Không tìm thấy địa điểm"}
         emptyDesc="Thử từ khóa khác hoặc thêm địa điểm mới."
         onEdit={(p) => setEditing(p)}
         onDelete={handleDelete}
         footer={
           <span className="flex items-center gap-1.5">
             <IconDatabase size={12} />
-            Ghi nhận qua POST / PUT / DELETE{" "}
+            GET / POST / PUT / DELETE{" "}
             <code className="rounded bg-slate-200/70 px-1 font-mono text-[11px]">
               /api/destinations
             </code>
@@ -200,7 +277,7 @@ export default function AdminPlacesPage() {
           <IconEdit size={12} /> Về script nạp dữ liệu
         </p>
         <p className="mt-2 text-[13px] leading-relaxed text-slate-600">
-          Backend đã có sẵn{" "}
+          Nút Import CSV không upload file từ trình duyệt. Backend có sẵn{" "}
           <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">
             npm run import:places
           </code>{" "}
@@ -208,8 +285,7 @@ export default function AdminPlacesPage() {
           <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">
             npm run import:google
           </code>{" "}
-          (Google Places). Nút Import CSV ở trên cần nối với script này thay vì
-          chỉ hiển thị thông báo.
+          (Google Places) — chạy từ thư mục backend.
         </p>
       </div>
 
@@ -240,10 +316,11 @@ function PlaceForm({
   onSave: (p: Place) => void;
 }) {
   const isEdit = Boolean(place);
+  const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState<Place>(
     place ?? {
-      id: `pl-${Date.now()}`,
+      id: "",
       name: "",
       category: "ATTRACTION",
       city: CITIES[0],
@@ -254,9 +331,6 @@ function PlaceForm({
       avgPriceVnd: 0,
       priceSource: "MANUAL",
       rating: 0,
-      reviewCount: 0,
-      popularity: 50,
-      slug: "",
     },
   );
 
@@ -266,19 +340,9 @@ function PlaceForm({
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!form.name.trim()) return;
-
-    const slug =
-      form.slug ||
-      form.name
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/đ/g, "d")
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/(^-|-$)/g, "");
-
-    onSave({ ...form, slug });
+    if (!form.name.trim() || saving) return;
+    setSaving(true);
+    onSave(form);
   }
 
   return (
@@ -337,17 +401,18 @@ function PlaceForm({
             </Field>
 
             <Field label="Thành phố">
-              <select
+              <input
                 className="field"
+                list="city-options"
                 value={form.city}
                 onChange={(e) => set("city", e.target.value)}
-              >
+                placeholder="Đà Nẵng"
+              />
+              <datalist id="city-options">
                 {CITIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
+                  <option key={c} value={c} />
                 ))}
-              </select>
+              </datalist>
             </Field>
           </div>
 
@@ -443,8 +508,8 @@ function PlaceForm({
           <button type="button" onClick={onClose} className="btn btn-secondary">
             Hủy
           </button>
-          <button type="submit" className="btn btn-primary">
-            {isEdit ? "Lưu thay đổi" : "Thêm địa điểm"}
+          <button type="submit" disabled={saving} className="btn btn-primary">
+            {saving ? "Đang lưu…" : isEdit ? "Lưu thay đổi" : "Thêm địa điểm"}
           </button>
         </div>
       </form>

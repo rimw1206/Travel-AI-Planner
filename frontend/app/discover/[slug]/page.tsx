@@ -23,7 +23,6 @@ import {
   IconShield,
   IconCompass,
 } from "../../../components/Icons";
-import { MOCK_PLACES, CITIES } from "../../../lib/mockPlaces";
 import { formatVND } from "../../../lib/format";
 import { apiFetch, useAuth } from "../../../lib/auth";
 import type { Place } from "../../../lib/types";
@@ -56,20 +55,14 @@ export default function PlaceDetailPage({
   // Next 14 truyền params là object đồng bộ; `use` chỉ cần với Promise (Next 15).
   const slug = typeof params?.slug === "string" ? params.slug : "";
 
-  const place =
-    MOCK_PLACES.find((p) => p.slug === slug || p.id === slug) ?? undefined;
-
   const { user } = useAuth();
+  const [place, setPlace] = useState<Place | null>(null);
+  const [placeLoading, setPlaceLoading] = useState(true);
+  const [placeError, setPlaceError] = useState<string | null>(null);
+  const [related, setRelated] = useState<Place[]>([]);
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(true);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
-  /**
-   * Trang vẫn hiển thị place từ mock (discover chưa nối API trong phase này),
-   * nên cần resolve sang id thật bằng `search=<tên>&city=<thành phố>`
-   * (GET /api/destinations) trước khi gọi API đánh giá.
-   */
-  const [apiPlaceId, setApiPlaceId] = useState<string | null>(null);
-  const [resolved, setResolved] = useState(false);
   const [formRating, setFormRating] = useState(5);
   const [formComment, setFormComment] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -78,46 +71,37 @@ export default function PlaceDetailPage({
     text: string;
   } | null>(null);
 
-  // Bước 1: resolve mock place → id thật trong database
+  // Bước 1: lấy địa điểm thật theo id hoặc slug (GET /api/destinations/:idOrSlug)
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setPlaceLoading(true);
+    apiFetch<{ data: Place }>(`/destinations/${encodeURIComponent(slug)}`, {
+      signal: ctrl.signal,
+    })
+      .then((res) => {
+        setPlace(res.data);
+        setPlaceError(null);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setPlace(null);
+        setPlaceError(
+          err instanceof Error ? err.message : "Không tải được địa điểm",
+        );
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setPlaceLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [slug]);
+
+  // Bước 2: tải đánh giá đã duyệt của địa điểm
   useEffect(() => {
     if (!place) return;
     const ctrl = new AbortController();
-    setResolved(false);
-    setApiPlaceId(null);
-    (async () => {
-      try {
-        const res = await apiFetch<{
-          data: Array<{ id: string; name: string; city: string }>;
-        }>(
-          `/destinations?search=${encodeURIComponent(place.name)}&city=${encodeURIComponent(place.city)}&limit=10`,
-          { signal: ctrl.signal },
-        );
-        const hit =
-          res.data?.find(
-            (p) => p.name.trim().toLowerCase() === place.name.trim().toLowerCase(),
-          ) ?? res.data?.[0];
-        setApiPlaceId(hit?.id ?? null);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        setApiPlaceId(null);
-      } finally {
-        if (!ctrl.signal.aborted) setResolved(true);
-      }
-    })();
-    return () => ctrl.abort();
-  }, [place]);
-
-  // Bước 2: tải đánh giá đã duyệt theo id thật
-  useEffect(() => {
-    if (!apiPlaceId) {
-      setReviews([]);
-      setReviewsLoading(false);
-      return;
-    }
-    const ctrl = new AbortController();
     setReviewsLoading(true);
     setReviewsError(null);
-    apiFetch<{ data: ReviewItem[] }>(`/places/${apiPlaceId}/reviews`, {
+    apiFetch<{ data: ReviewItem[] }>(`/places/${place.id}/reviews`, {
       signal: ctrl.signal,
     })
       .then((res) => setReviews(res.data ?? []))
@@ -131,21 +115,36 @@ export default function PlaceDetailPage({
         if (!ctrl.signal.aborted) setReviewsLoading(false);
       });
     return () => ctrl.abort();
-  }, [apiPlaceId]);
+  }, [place]);
+
+  // Bước 3: các địa điểm cùng thành phố cho khối gợi ý
+  useEffect(() => {
+    if (!place) return;
+    const ctrl = new AbortController();
+    apiFetch<{ data: Place[] }>(
+      `/destinations?city=${encodeURIComponent(place.city)}&limit=8`,
+      { signal: ctrl.signal },
+    )
+      .then((res) =>
+        setRelated((res.data ?? []).filter((p) => p.id !== place.id).slice(0, 3)),
+      )
+      .catch(() => setRelated([]));
+    return () => ctrl.abort();
+  }, [place]);
 
   async function handleSubmitReview(e: React.FormEvent) {
     e.preventDefault();
-    if (!apiPlaceId) {
+    if (!place) {
       setFormState({
         type: "error",
-        text: "Địa điểm này chưa có trong database thật — không thể gửi đánh giá.",
+        text: "Chưa tải được địa điểm — không thể gửi đánh giá.",
       });
       return;
     }
     setSubmitting(true);
     setFormState(null);
     try {
-      await apiFetch(`/places/${apiPlaceId}/reviews`, {
+      await apiFetch(`/places/${place.id}/reviews`, {
         method: "POST",
         json: {
           rating: formRating,
@@ -167,13 +166,43 @@ export default function PlaceDetailPage({
     }
   }
 
-  if (!place) notFound();
+  if (placeLoading) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <SiteHeader active="/discover" />
+        <main className="mx-auto max-w-6xl px-4 py-16 text-center text-sm text-slate-500 sm:px-6">
+          Đang tải địa điểm…
+        </main>
+      </div>
+    );
+  }
+
+  if (!place) {
+    if (placeError) {
+      return (
+        <div className="min-h-screen bg-slate-50">
+          <SiteHeader active="/discover" />
+          <main className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+            <div className="card mx-auto max-w-md p-8 text-center">
+              <h1 className="text-lg font-semibold text-slate-900">
+                Không tải được địa điểm
+              </h1>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                {placeError}
+              </p>
+              <Link href="/discover" className="btn btn-primary mt-4 inline-flex">
+                Quay lại Khám phá
+              </Link>
+            </div>
+          </main>
+        </div>
+      );
+    }
+    notFound();
+  }
 
   const style = CATEGORY_STYLE[place.category] ?? FALLBACK_STYLE;
   const approved = reviews;
-  const related = MOCK_PLACES.filter(
-    (p) => p.city === place.city && p.id !== place.id,
-  ).slice(0, 3);
 
   const rating = place.rating ?? 0;
   const free = (place.avgPriceVnd ?? 0) === 0;
@@ -318,24 +347,14 @@ export default function PlaceDetailPage({
                   <p className="px-5 py-10 text-center text-sm text-slate-500">
                     {reviewsLoading
                       ? "Đang tải đánh giá…"
-                      : resolved && !apiPlaceId
-                        ? "Địa điểm chưa có trong database thật — chưa có đánh giá."
-                        : "Chưa có đánh giá nào được duyệt cho địa điểm này."}
+                      : "Chưa có đánh giá nào được duyệt cho địa điểm này."}
                   </p>
                 )}
               </div>
 
               {/* Viết đánh giá */}
               <div className="border-t border-slate-100 bg-slate-50/50 px-5 py-4">
-                {resolved && !apiPlaceId ? (
-                  <p className="flex items-center gap-1.5 text-xs leading-relaxed text-slate-500">
-                    <span className="shrink-0 text-slate-400">
-                      <IconShield size={13} />
-                    </span>
-                    Địa điểm này chưa có trong database thật nên chưa nhận
-                    đánh giá.
-                  </p>
-                ) : user ? (
+                {user ? (
                   <form onSubmit={handleSubmitReview} className="space-y-3">
                     <p className="text-sm font-semibold text-slate-900">
                       Viết đánh giá của bạn

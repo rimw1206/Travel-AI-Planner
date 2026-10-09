@@ -35,16 +35,20 @@ export const listPlaces = async (req: Request, res: Response, next: NextFunction
       where.name = { contains: search, mode: 'insensitive' };
     }
 
+    // Postgres mặc định NULLS FIRST khi DESC, nên nếu không ép null xuống cuối
+    // thì "-rating"/"avgPriceVnd" sẽ trả về hàng loạt bản ghi chưa có dữ liệu.
     const orderBy: Prisma.PlaceOrderByWithRelationInput = {};
-    if (sort.startsWith('-')) {
-      const field = sort.substring(1);
-      if (field === 'popularity') orderBy.rating = 'desc';
-      else if (field === 'rating') orderBy.rating = 'desc';
-      else if (field === 'createdAt') orderBy.createdAt = 'desc';
-    } else {
-      if (sort === 'popularity') orderBy.rating = 'asc';
-      else if (sort === 'rating') orderBy.rating = 'asc';
-      else if (sort === 'createdAt') orderBy.createdAt = 'asc';
+    const desc = sort.startsWith('-');
+    const field = desc ? sort.substring(1) : sort;
+    const dir: Prisma.SortOrder = desc ? 'desc' : 'asc';
+    const nulls: Prisma.NullsOrder = 'last';
+
+    if (field === 'popularity' || field === 'rating') {
+      orderBy.rating = { sort: dir, nulls };
+    } else if (field === 'createdAt') {
+      orderBy.createdAt = dir; // createdAt luôn có giá trị nên không cần nulls
+    } else if (field === 'avgPriceVnd') {
+      orderBy.avgPriceVnd = { sort: dir, nulls };
     }
 
     const places = await prisma.place.findMany({

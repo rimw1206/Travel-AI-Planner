@@ -1,10 +1,15 @@
 import { Router } from "express";
 import * as reviewController from "../controllers/reviewController";
 import * as adminUserController from "../controllers/adminUserController";
+import * as adminStatsController from "../controllers/adminStatsController";
 import { requireAdmin } from "../middleware/auth";
 
 /** Các endpoint quản trị — toàn bộ bắt buộc role ADMIN */
 export const adminRoutes = Router();
+
+// Dashboard: số liệu tổng quan + toàn bộ lịch trình của mọi người dùng
+adminRoutes.get("/stats", requireAdmin, adminStatsController.getStats);
+adminRoutes.get("/trips", requireAdmin, adminStatsController.listTrips);
 
 // Moderation đánh giá
 adminRoutes.get("/reviews", requireAdmin, reviewController.adminListReviews);

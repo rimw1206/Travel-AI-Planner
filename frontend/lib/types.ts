@@ -215,3 +215,43 @@ export interface AdminMetric {
 
 /** Bản ghi trong bảng admin — union để bảng generic dùng được. */
 export type AdminRow = Record<string, string | number | null | undefined>;
+
+/** Đánh giá đang chờ duyệt (rút gọn) — GET /api/admin/stats */
+export interface PendingReviewSummary {
+  id: string;
+  userName: string;
+  rating: number;
+  comment?: string | null;
+  createdAt: string;
+}
+
+/** Một dòng trong bảng lịch trình quản trị — GET /api/admin/trips */
+export interface AdminTripSummary {
+  id: string;
+  title: string;
+  city: string;
+  days: number;
+  people: number;
+  totalBudgetVnd: number | null;
+  userName: string;
+  itemCount: number;
+  createdAt: string;
+}
+
+/** Số liệu dashboard — GET /api/admin/stats */
+export interface AdminStats {
+  counts: {
+    users: number;
+    places: number;
+    trips: number;
+    posts: number;
+    comments: number;
+    reviews: number;
+    reviewsPending: number;
+  };
+  /** Giá trung bình một lượt trên toàn bộ Place (VND) */
+  avgPriceVnd: number;
+  byCity: Array<{ city: string; count: number }>;
+  recentPlaces: Place[];
+  pendingReviews: PendingReviewSummary[];
+}

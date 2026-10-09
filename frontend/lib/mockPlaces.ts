@@ -1,14 +1,12 @@
 import type { Place, PlaceReview, CommunityPost } from "./types";
 
 /**
- * Dữ liệu mẫu cho nhóm Khám phá & Cộng đồng.
+ * Hằng số + dữ liệu mẫu cho nhóm Khám phá & Cộng đồng.
  *
- * Places lấy từ `database/places-template.csv` (16 địa điểm, 4 thành phố),
- * khớp model `Place` trong backend/prisma/schema.prisma.
- *
- * Shape response của listPlaces là `{ data, pagination }`
- * (xem backend/src/controllers/placeController.ts) — mockPlacesPage() mô phỏng
- * đúng cấu trúc đó để khi nối API chỉ cần thay phần fetch.
+ * Các trang công khai đã đọc API thật (`GET /api/destinations`, xem
+ * backend/src/controllers/placeController.ts). File này nay chỉ còn cung cấp:
+ *  - `CITIES` / `CATEGORIES`: danh sách chọn cố định cho bộ lọc và form.
+ *  - `MOCK_PLACES` / `mockPlacesPage()`: dữ liệu mẫu giữ lại để tham chiếu.
  */
 
 export const MOCK_PLACES: Place[] = [

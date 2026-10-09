@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import SiteHeader from "../../components/SiteHeader";
 import PlaceCard, { CATEGORY_STYLE, FALLBACK_STYLE } from "../../components/PlaceCard";
 import {
@@ -11,8 +11,11 @@ import {
   IconPin,
   IconStarFilled,
   IconTrend,
+  IconAlert,
 } from "../../components/Icons";
-import { CITIES, CATEGORIES, MOCK_PLACES, mockPlacesPage } from "../../lib/mockPlaces";
+import { CITIES, CATEGORIES } from "../../lib/mockPlaces";
+import { apiFetch } from "../../lib/auth";
+import type { Place, Paginated } from "../../lib/types";
 
 type SortKey = "-popularity" | "-rating" | "avgPriceVnd";
 
@@ -22,13 +25,17 @@ const SORT_OPTIONS: Array<{ value: SortKey; label: string }> = [
   { value: "avgPriceVnd", label: "Giá thấp → cao" },
 ];
 
+const EMPTY: Paginated<Place> = {
+  data: [],
+  pagination: { page: 1, limit: 9, total: 0, pages: 1 },
+};
+
 /**
  * Trang Khám phá — lọc & tìm kiếm địa điểm.
  *
- * Gọi `mockPlacesPage()` với cùng bộ query param mà backend
- * `GET /api/destinations` nhận (category, city, minRating, maxPrice,
- * search, sort, page) — xem placeController.ts. Khi nối API thật chỉ
- * cần thay phần này bằng fetch.
+ * Dữ liệu thật từ PostgreSQL qua `GET /api/destinations` với đúng bộ query
+ * param backend hỗ trợ (category, city, minRating, maxPrice, search, sort,
+ * page) — xem backend/src/controllers/placeController.ts.
  */
 export default function DiscoverPage() {
   const [category, setCategory] = useState<string>("");
@@ -41,22 +48,52 @@ export default function DiscoverPage() {
   const [view, setView] = useState<"grid" | "list">("grid");
   const [showFilters, setShowFilters] = useState(true);
 
+  const [result, setResult] = useState<Paginated<Place>>(EMPTY);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
   const LIMIT = 9;
 
-  const result = useMemo(
-    () =>
-      mockPlacesPage({
-        category,
-        city,
-        minRating,
-        maxPrice,
-        search,
-        sort,
-        page,
-        limit: LIMIT,
-      }),
-    [category, city, minRating, maxPrice, search, sort, page],
-  );
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams();
+      if (category) params.set("category", category);
+      if (city) params.set("city", city);
+      if (minRating) params.set("minRating", String(minRating));
+      if (maxPrice !== undefined) params.set("maxPrice", String(maxPrice));
+      if (search.trim()) params.set("search", search.trim());
+      params.set("sort", sort);
+      params.set("page", String(page));
+      params.set("limit", String(LIMIT));
+
+      setLoading(true);
+      apiFetch<Paginated<Place>>(`/destinations?${params.toString()}`, {
+        signal: ctrl.signal,
+      })
+        .then((res) => {
+          setResult({
+            data: res.data ?? [],
+            pagination: res.pagination ?? EMPTY.pagination,
+          });
+          setError(null);
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === "AbortError") return;
+          setError(
+            err instanceof Error ? err.message : "Không tải được địa điểm",
+          );
+        })
+        .finally(() => {
+          if (!ctrl.signal.aborted) setLoading(false);
+        });
+    }, 300); // debounce gõ tìm kiếm
+
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [category, city, minRating, maxPrice, search, sort, page]);
 
   const activeFilters =
     (category ? 1 : 0) +
@@ -172,6 +209,16 @@ export default function DiscoverPage() {
             </div>
           </div>
         </div>
+
+        {error && (
+          <p
+            role="alert"
+            className="mt-4 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800"
+          >
+            <IconAlert size={15} />
+            {error}
+          </p>
+        )}
 
         {/* Bộ lọc */}
         {showFilters && (
@@ -299,7 +346,7 @@ export default function DiscoverPage() {
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
               <p className="text-sm text-slate-600">
                 <span className="font-semibold text-slate-900">
-                  {result.pagination.total}
+                  {loading ? "…" : result.pagination.total}
                 </span>{" "}
                 địa điểm phù hợp
                 {activeFilters > 0 && (
@@ -380,7 +427,7 @@ export default function DiscoverPage() {
               <IconPin size={26} />
             </span>
             <h2 className="text-lg font-semibold text-slate-900">
-              Không tìm thấy địa điểm nào
+              {loading ? "Đang tải địa điểm…" : "Không tìm thấy địa điểm nào"}
             </h2>
             <p className="max-w-sm text-sm leading-relaxed text-slate-500">
               Thử nới lỏng bộ lọc hoặc đổi từ khóa tìm kiếm.
@@ -397,11 +444,12 @@ export default function DiscoverPage() {
             <IconTrend size={12} /> Nguồn dữ liệu
           </p>
           <p className="mt-2 text-[13px] leading-relaxed text-slate-600">
-            {MOCK_PLACES.length} địa điểm mẫu từ{" "}
+            Địa điểm đọc trực tiếp từ bảng{" "}
             <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">
-              database/places-template.csv
+              Place
             </code>{" "}
-            phủ 4 thành phố. Giá hiển thị kèm{" "}
+            trong PostgreSQL ({result.pagination.total} bản ghi khớp bộ lọc hiện
+            tại). Giá hiển thị kèm{" "}
             <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">
               priceSource
             </code>{" "}

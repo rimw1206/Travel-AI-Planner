@@ -6,6 +6,7 @@ import {
   IconShield,
   IconWallet,
   IconCheck,
+  IconAlert,
 } from "../../../components/Icons";
 import { MOCK_SETTINGS } from "../../../lib/mockAdmin";
 import { formatVND } from "../../../lib/format";
@@ -18,7 +19,10 @@ import { formatVND } from "../../../lib/format";
  *  - `weights` → DEFAULT_WEIGHTS của RecommendationEngine (recommendationEngine.ts)
  *  - `priceFreshnessDays` → mục 8 "Hướng mở rộng" (cache/freshness priceUpdatedAt)
  *
- * Chưa có endpoint lưu cấu hình — đây là form mock.
+ * CHƯA HỖ TRỢ LƯU: schema Prisma không có model `Setting` và backend chưa có
+ * endpoint ghi cấu hình, nên form này chỉ sửa được state trong trình duyệt.
+ * Giá trị scoring thật nằm ở preset của RecommendationEngine
+ * (`GET /api/planner/presets` — Tiết kiệm / Ẩm thực / Khám phá / Cân bằng).
  */
 export default function AdminSettingsPage() {
   const [settings, setSettings] = useState(MOCK_SETTINGS);
@@ -78,12 +82,44 @@ export default function AdminSettingsPage() {
         </div>
 
         <button
-          onClick={() => flash("Đã lưu cấu hình (mock — chưa có API lưu).")}
+          onClick={() =>
+            flash(
+              "Không thể lưu: backend chưa có API/bảng lưu cấu hình. Thay đổi chỉ có tác dụng trong phiên trình duyệt này.",
+            )
+          }
           className="btn btn-primary"
         >
           <IconCheck size={16} />
           Lưu cấu hình
         </button>
+      </div>
+
+      {/* Cảnh báo chưa hỗ trợ — nói thật thay vì "đã lưu" giả */}
+      <div
+        role="note"
+        className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3"
+      >
+        <span className="mt-0.5 shrink-0 text-amber-600">
+          <IconAlert size={16} />
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-amber-900">
+            Trang cấu hình chưa có API lưu (chưa hỗ trợ)
+          </p>
+          <p className="mt-0.5 text-[13px] leading-relaxed text-amber-800">
+            Schema Prisma không có model{" "}
+            <code className="rounded bg-white/70 px-1 py-0.5 font-mono text-[11px]">
+              Setting
+            </code>{" "}
+            và backend chưa có endpoint ghi cấu hình. Các thay đổi bên dưới chỉ
+            giữ trong phiên trình duyệt và sẽ mất khi tải lại trang. Trọng số
+            scoring đang dùng thật là các preset ở{" "}
+            <code className="rounded bg-white/70 px-1 py-0.5 font-mono text-[11px]">
+              GET /api/planner/presets
+            </code>
+            .
+          </p>
+        </div>
       </div>
 
       {notice && (

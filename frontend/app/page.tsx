@@ -20,47 +20,72 @@ import {
   IconTag,
 } from "../components/Icons";
 import { EXAMPLE_PROMPTS, MOCK_PLANNER_RESULT } from "../lib/mock";
+import { apiFetch } from "../lib/auth";
 import { formatVND } from "../lib/format";
-import type { PlannerResult, StatItem } from "../lib/types";
+import type {
+  ActivityType,
+  PlannerResult,
+  PlannerStats,
+  StatItem,
+} from "../lib/types";
 
 type Tab = "timeline" | "map";
 type Phase = "idle" | "loading" | "done";
 
 /**
- * Trang chủ: nhập yêu cầu → chạy pipeline (mock) → hiển thị kết quả.
+ * Trang chủ: nhập yêu cầu → chạy pipeline thật (`POST /api/planner/generate`)
+ * → hiển thị kết quả.
  *
- * Kết quả mock dùng chung shape với `POST /api/planner/generate`
- * (PlannerResult), nên khi kết nối backend chỉ cần thay `handleSubmit`.
+ * Response thật là `{ data: { intent, pool, itinerary }, meta }` — khác shape UI
+ * nên được chuyển qua `adaptPlan()`. Nếu pipeline lỗi (thiếu API key, LLM
+ * không phản hồi…) thì rơi về kết quả mẫu và ghi rõ trong giao diện.
  */
 export default function HomePage() {
   const [message, setMessage] = useState(EXAMPLE_PROMPTS[0]);
   const [phase, setPhase] = useState<Phase>("idle");
   const [result, setResult] = useState<PlannerResult | null>(null);
+  const [source, setSource] = useState<"live" | "sample">("sample");
+  const [notice, setNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("timeline");
 
-  function handleSubmit() {
+  async function handleSubmit() {
     if (!message.trim() || phase === "loading") return;
     setPhase("loading");
+    setNotice(null);
 
-    // Giả lập độ trễ của pipeline (intent → pool → plan → critic → repair).
-    setTimeout(() => {
+    try {
+      const res = await apiFetch<ApiPlannerResponse>("/planner/generate", {
+        method: "POST",
+        json: { message },
+      });
+      setResult(adaptPlan(res, message));
+      setSource("live");
+    } catch (err) {
       setResult(MOCK_PLANNER_RESULT);
-      setPhase("done");
-      if (typeof window !== "undefined") {
-        setTimeout(
-          () =>
-            document
-              .getElementById("result")
-              ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-          60,
-        );
-      }
-    }, 2200);
+      setSource("sample");
+      setNotice(
+        `Không gọi được pipeline (${
+          err instanceof Error ? err.message : "lỗi không xác định"
+        }). Đang hiển thị kết quả mẫu.`,
+      );
+    }
+
+    setPhase("done");
+    if (typeof window !== "undefined") {
+      setTimeout(
+        () =>
+          document
+            .getElementById("result")
+            ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+        60,
+      );
+    }
   }
 
   function reset() {
     setPhase("idle");
     setResult(null);
+    setNotice(null);
   }
 
   const stats = useMemo<StatItem[]>(() => buildStats(result), [result]);
@@ -181,16 +206,30 @@ export default function HomePage() {
       {/* ============ Kết quả ============ */}
       {phase === "done" && result && (
         <section id="result" className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-          <ResultHeader result={result} />
+          <ResultHeader result={result} source={source} />
+
+          {notice && (
+            <p
+              role="alert"
+              className="mt-4 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800"
+            >
+              <IconShield size={15} />
+              {notice}
+            </p>
+          )}
 
           {/* Grid: nội dung 2/3 + chat 1/3 */}
           <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
             <div className="lg:col-span-2">
-              <BudgetSummary
-                data={result.budgetSummary}
-                people={result.intent.people}
-                days={result.intent.days}
-              />
+              {/* Chỉ hiện thẻ ngân sách khi biết ngân sách (kết quả mẫu) —
+                  pipeline thật chỉ trả tổng chi phí, không trả hạn mức. */}
+              {result.budgetSummary.totalBudgetVnd > 0 && (
+                <BudgetSummary
+                  data={result.budgetSummary}
+                  people={result.intent.people}
+                  days={result.intent.days}
+                />
+              )}
 
               {/* Tab switch */}
               <div className="mt-6 flex items-center justify-between gap-3">
@@ -326,7 +365,13 @@ function LoadingPanel() {
   );
 }
 
-function ResultHeader({ result }: { result: PlannerResult }) {
+function ResultHeader({
+  result,
+  source,
+}: {
+  result: PlannerResult;
+  source: "live" | "sample";
+}) {
   const acts = countActivities(result.days);
 
   const chips: Array<{ icon: JSX.Element; label: string; value: string }> = [
@@ -369,8 +414,14 @@ function ResultHeader({ result }: { result: PlannerResult }) {
           </h1>
         </div>
 
-        <span className="shrink-0 rounded-full border border-accent-200 bg-accent-50 px-3 py-1 text-xs font-semibold text-accent-700">
-          Dữ liệu mẫu
+        <span
+          className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold ${
+            source === "live"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+              : "border-accent-200 bg-accent-50 text-accent-700"
+          }`}
+        >
+          {source === "live" ? "Kết quả thật từ pipeline" : "Dữ liệu mẫu"}
         </span>
       </div>
 
@@ -515,6 +566,113 @@ function Footer() {
       </div>
     </footer>
   );
+}
+
+/* ------------------------------------------------------------
+   Chuyển response pipeline thật → shape UI (PlannerResult)
+   ------------------------------------------------------------ */
+
+interface ApiPlannerResponse {
+  data: {
+    itineraryId: string;
+    intent: PlannerResult["intent"];
+    pool: PlannerResult["pool"];
+    itinerary: {
+      title: string;
+      totalCost: number;
+      days: Array<{
+        dayIndex: number;
+        theme: string;
+        estimatedCost: number;
+        activities: Array<{
+          time: string;
+          note?: string;
+          place?: {
+            id: string;
+            name: string;
+            category: string;
+            address: string | null;
+            avgPriceVnd: number | null;
+            latitude: number | null;
+            longitude: number | null;
+          } | null;
+        }>;
+      }>;
+      unmetRequirements?: string[];
+      validationErrors?: string[];
+      stats?: Partial<PlannerStats>;
+    };
+  };
+  meta?: { validationErrors?: string[]; unmetRequirements?: string[] };
+}
+
+/**
+ * Pipeline thật trả `itinerary.days[].activities[]` với object `place` lồng nhau,
+ * còn UI cần `days[].items[]` phẳng. Một số trường thống kê của UI (llmFilled,
+ * plannerSelectionRate) không có sẵn ở backend nên được suy ra từ các số còn lại.
+ */
+function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
+  const { intent, pool, itinerary } = res.data;
+  const total = itinerary.totalCost ?? 0;
+
+  const days = (itinerary.days ?? []).map((d) => ({
+    dayIndex: d.dayIndex,
+    theme: d.theme,
+    estimatedCostVnd: d.estimatedCost ?? 0,
+    items: (d.activities ?? []).map((a, i) => ({
+      id: `${d.dayIndex}-${i}`,
+      time: a.time,
+      title: a.place?.name ?? a.note ?? "Hoạt động",
+      description: a.note || a.place?.address || undefined,
+      type: (a.place?.category as ActivityType) ?? "ACTIVITY",
+      costVnd: a.place?.avgPriceVnd ?? 0,
+      latitude: a.place?.latitude ?? null,
+      longitude: a.place?.longitude ?? null,
+    })),
+  }));
+
+  const raw = itinerary.stats ?? {};
+  const plannerTotal = raw.plannerTotal ?? 0;
+  const plannerValid = raw.plannerValid ?? 0;
+  const backendFilled = raw.backendFilled ?? 0;
+  const hallucinated = raw.plannerHallucinated ?? 0;
+  const semanticHard = raw.plannerSemanticHard ?? 0;
+
+  const stats: PlannerStats = {
+    plannerTotal,
+    plannerValid,
+    plannerHallucinated: hallucinated,
+    plannerDuplicate: raw.plannerDuplicate ?? 0,
+    plannerSemanticHard: semanticHard,
+    criticCaught: raw.criticCaught ?? 0,
+    llmFilled: Math.max(plannerValid - backendFilled, 0),
+    backendFilled,
+    skippedSlots: raw.skippedSlots ?? 0,
+    hallucinations: hallucinated,
+    hardCaught: semanticHard,
+    plannerSelectionRate: plannerTotal ? plannerValid / plannerTotal : 0,
+  };
+
+  return {
+    title: itinerary.title,
+    explanation:
+      `Lịch trình ${intent.days} ngày tại ${intent.city} cho ${intent.people} người, ` +
+      `tổng chi phí ước tính ${formatVND(total)}. Yêu cầu: “${message.trim()}”.`,
+    intent,
+    pool,
+    days,
+    // Pipeline không trả hạn mức ngân sách → để 0 để UI ẩn thẻ ngân sách.
+    budgetSummary: {
+      totalBudgetVnd: 0,
+      estimatedTotalCostVnd: total,
+      isOverBudget: false,
+      overBudgetByVnd: 0,
+    },
+    stats,
+    unmetRequirements:
+      itinerary.unmetRequirements ?? res.meta?.unmetRequirements ?? [],
+    validationErrors: itinerary.validationErrors ?? res.meta?.validationErrors ?? [],
+  };
 }
 
 /** Dựng danh sách stat từ PlannerResult (bỏ qua nếu chưa có stats). */

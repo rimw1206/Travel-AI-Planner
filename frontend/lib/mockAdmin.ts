@@ -1,9 +1,12 @@
 /**
- * Mock cho nhóm Quản trị viên.
+ * Dữ liệu mẫu cho nhóm Quản trị viên — nay chỉ còn dùng làm tham chiếu/kiểu.
  *
- * Itinerary / User khớp model trong backend/prisma/schema.prisma.
- * Backend đã có CRUD cho Itinerary (`/api/trips` — tripController),
- * User thì CHƯA có route (chỉ có model + findFirst/create rải rác).
+ * Các trang admin đã đọc API thật:
+ *  - Lịch trình → `GET /api/admin/trips` (+ `DELETE /api/trips/:id`)
+ *  - Người dùng → `GET /api/admin/users` (+ `PATCH /api/admin/users/:id`)
+ *
+ * `MOCK_SETTINGS` vẫn được dùng ở `/admin/settings` vì schema Prisma KHÔNG có
+ * model `Setting` và chưa có endpoint lưu cấu hình (trang đã ghi rõ).
  */
 
 export interface AdminItinerary {
