@@ -24,6 +24,10 @@ import { apiFetch } from "../lib/auth";
 import { formatVND } from "../lib/format";
 import type {
   ActivityType,
+  AccommodationInfo,
+  ConstraintItem,
+  DayRouteInfo,
+  Place,
   PlannerResult,
   PlannerStats,
   StatItem,
@@ -61,12 +65,14 @@ export default function HomePage() {
       setResult(adaptPlan(res, message));
       setSource("live");
     } catch (err) {
-      setResult(MOCK_PLANNER_RESULT);
-      setSource("sample");
+      const errorMessage = err instanceof Error ? err.message : "lỗi không xác định";
+      const missingDestinationData = errorMessage.includes("Chưa có dữ liệu địa điểm");
+      setResult(missingDestinationData ? null : MOCK_PLANNER_RESULT);
+      setSource(missingDestinationData ? "live" : "sample");
       setNotice(
-        `Không gọi được pipeline (${
-          err instanceof Error ? err.message : "lỗi không xác định"
-        }). Đang hiển thị kết quả mẫu.`,
+        missingDestinationData
+          ? errorMessage
+          : `Không gọi được pipeline (${errorMessage}). Đang hiển thị kết quả mẫu.`,
       );
     }
 
@@ -110,18 +116,18 @@ export default function HomePage() {
           <div className="text-center">
             <span className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
               <IconSparkles size={13} />
-              Gemini + thuật toán tự dựng
+              Multi-Agent Neuro-Symbolic Architecture v10
             </span>
 
             <h1 className="mt-5 text-3xl font-bold leading-tight tracking-tight text-slate-900 sm:text-5xl">
               Lên kế hoạch du lịch
-              <span className="text-brand-600"> trong vài giây</span>
+              <span className="text-brand-600"> thông minh & chuẩn xác</span>
             </h1>
 
             <p className="mx-auto mt-4 max-w-2xl text-[15px] leading-relaxed text-slate-600 sm:text-base">
-              Nhập ngôn ngữ tự nhiên — hệ thống rút ý định, xếp hạng địa điểm,
-              xếp lịch theo ngày và kiểm tra ngân sách bằng pipeline cố định.
-              Không agent, không đoán mò.
+              Nhập ngôn ngữ tự nhiên — Hệ thống kết hợp Agent Intent, Closed-World RAG,
+              Planner Self-Review, Backend Repair tất định và Tối ưu hoá cung đường di chuyển.
+              Không bịa đặt địa điểm, bám sát yêu cầu.
             </p>
           </div>
 
@@ -204,6 +210,21 @@ export default function HomePage() {
       {phase === "loading" && <LoadingPanel />}
 
       {/* ============ Kết quả ============ */}
+      {phase === "done" && !result && notice && (
+        <section className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
+          <div role="alert" className="card border-amber-200 bg-amber-50 p-6 text-center">
+            <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+              <IconShield size={19} />
+            </span>
+            <h2 className="mt-3 text-base font-semibold text-slate-900">Chưa thể tạo lịch trình</h2>
+            <p className="mt-2 text-sm leading-relaxed text-amber-900">{notice}</p>
+            <button onClick={reset} className="mt-5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">
+              Chọn điểm đến khác
+            </button>
+          </div>
+        </section>
+      )}
+
       {phase === "done" && result && (
         <section id="result" className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
           <ResultHeader result={result} source={source} />
@@ -228,7 +249,53 @@ export default function HomePage() {
                   data={result.budgetSummary}
                   people={result.intent.people}
                   days={result.intent.days}
+                  activitiesCost={result.activitiesCost}
+                  hotelCost={result.hotelCost}
+                  accommodation={result.accommodation}
                 />
+              )}
+
+              {/* Thẻ Khách sạn lưu trú */}
+              {result.hotel && (
+                <div className="mt-4 rounded-xl border border-brand-200 bg-brand-50/60 p-4 shadow-sm">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-brand-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+                          🏨 Nơi lưu trú
+                        </span>
+                        {result.accommodation?.distanceToAnchorKm != null && (
+                          <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                            📍 Cách {result.accommodation.anchorName || "điểm neo"} {result.accommodation.distanceToAnchorKm} km
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-2 text-base font-bold text-slate-900">
+                        {result.hotel.name}
+                      </h3>
+                      {result.hotel.address && (
+                        <p className="mt-0.5 text-xs text-slate-600">
+                          {result.hotel.address}
+                        </p>
+                      )}
+                    </div>
+                    {result.hotel.avgPriceVnd && (
+                      <div className="text-right">
+                        <span className="inline-block rounded-lg border border-brand-200 bg-white px-3 py-1 text-xs font-bold tabular-nums text-brand-700 shadow-sm">
+                          {formatVND(result.hotel.avgPriceVnd)}/đêm
+                        </span>
+                        {result.accommodation && (
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            x{result.accommodation.nights} đêm ={" "}
+                            {result.accommodation.estimatedCostVnd != null
+                              ? formatVND(result.accommodation.estimatedCostVnd)
+                              : "Chưa xác định"}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
               )}
 
               {/* Tab switch */}
@@ -322,11 +389,12 @@ function Spinner() {
 
 function LoadingPanel() {
   const steps = [
-    "Rút trích ý định (LLM #1)",
-    "Xếp hạng địa điểm · Recommendation Engine",
-    "Xếp lịch & Critic · Planning Engine",
-    "Xác minh giá & kiểm tra ngân sách",
-    "Diễn giải kết quả (LLM #2)",
+    "Trích xuất ý định có cấu trúc (Agent 1 - Intent LLM)",
+    "Truy vấn Closed-World & Xây dựng Candidate Pool (PostgreSQL)",
+    "Sinh lịch trình & Tự kiểm duyệt (Agent 2 - Planner with Self-Review)",
+    "Đánh giá ngữ nghĩa độc lập (Agent 3 - Critic LLM, tuỳ chọn)",
+    "Sửa lỗi tất định & Khớp khách sạn neo (Backend Repair Engine)",
+    "Tối ưu hóa thứ tự cung đường & tính cự ly di chuyển (Route Optimizer)",
   ];
 
   return (
@@ -338,10 +406,10 @@ function LoadingPanel() {
           </span>
           <div>
             <h2 className="text-[15px] font-semibold text-slate-900">
-              Đang chạy pipeline cố định
+              Đang điều phối Multi-Agent Pipeline
             </h2>
             <p className="text-xs text-slate-500">
-              5 bước tuần tự · không dùng agent
+              6 giai đoạn Neuro-Symbolic · Chống hallucination tuyệt đối
             </p>
           </div>
         </div>
@@ -446,6 +514,45 @@ function ResultHeader({
           {result.explanation}
         </p>
       </div>
+
+      {/* Trạng thái ràng buộc & yêu cầu */}
+      {result.constraintsSummary && result.constraintsSummary.length > 0 && (
+        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+          <p className="eyebrow text-slate-500 mb-2.5">Kiểm định ràng buộc yêu cầu (4-State Constraints)</p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {result.constraintsSummary.map((c) => {
+              const badgeStyle = {
+                satisfied: "bg-emerald-50 text-emerald-700 border-emerald-200",
+                unavailable: "bg-amber-50 text-amber-700 border-amber-200",
+                conflict: "bg-rose-50 text-rose-700 border-rose-200 font-bold",
+                unverified: "bg-purple-50 text-purple-700 border-purple-200",
+              }[c.status] || "bg-slate-50 text-slate-700 border-slate-200";
+
+              const statusText = {
+                satisfied: "Đáp ứng",
+                unavailable: "Chưa có tại điểm đến",
+                conflict: "Xung đột địa lý",
+                unverified: "Chưa tối ưu",
+              }[c.status] || c.status;
+
+              return (
+                <div
+                  key={c.id}
+                  className="flex items-start justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-800 truncate">{c.name}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">{c.detail}</p>
+                  </div>
+                  <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${badgeStyle}`}>
+                    {statusText}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </header>
   );
 }
@@ -580,13 +687,21 @@ interface ApiPlannerResponse {
     itinerary: {
       title: string;
       totalCost: number;
+      activitiesCost?: number;
+      hotelCost?: number;
+      hotel?: Place | null;
+      accommodation?: AccommodationInfo | null;
       days: Array<{
         dayIndex: number;
         theme: string;
         estimatedCost: number;
+        route?: DayRouteInfo;
         activities: Array<{
           time: string;
           note?: string;
+          filledBy?: "llm" | "backend_fallback";
+          costVnd?: number;
+          costIncludedInAccommodation?: boolean;
           place?: {
             id: string;
             name: string;
@@ -598,6 +713,8 @@ interface ApiPlannerResponse {
           } | null;
         }>;
       }>;
+      budgetStatus?: "confirmed" | "incomplete";
+      constraintsSummary?: ConstraintItem[];
       unmetRequirements?: string[];
       validationErrors?: string[];
       stats?: Partial<PlannerStats>;
@@ -608,8 +725,7 @@ interface ApiPlannerResponse {
 
 /**
  * Pipeline thật trả `itinerary.days[].activities[]` với object `place` lồng nhau,
- * còn UI cần `days[].items[]` phẳng. Một số trường thống kê của UI (llmFilled,
- * plannerSelectionRate) không có sẵn ở backend nên được suy ra từ các số còn lại.
+ * còn UI cần `days[].items[]` phẳng. Đồng bộ `filledByFallback` và `route` từ Backend v10.
  */
 function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
   const { intent, pool, itinerary } = res.data;
@@ -619,13 +735,16 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
     dayIndex: d.dayIndex,
     theme: d.theme,
     estimatedCostVnd: d.estimatedCost ?? 0,
+    route: d.route,
     items: (d.activities ?? []).map((a, i) => ({
       id: `${d.dayIndex}-${i}`,
       time: a.time,
       title: a.place?.name ?? a.note ?? "Hoạt động",
       description: a.note || a.place?.address || undefined,
       type: (a.place?.category as ActivityType) ?? "ACTIVITY",
-      costVnd: a.place?.avgPriceVnd ?? 0,
+      costVnd: a.costVnd ?? 0,
+      costIncludedInAccommodation: a.costIncludedInAccommodation,
+      filledByFallback: a.filledBy === "backend_fallback",
       latitude: a.place?.latitude ?? null,
       longitude: a.place?.longitude ?? null,
     })),
@@ -637,6 +756,9 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
   const backendFilled = raw.backendFilled ?? 0;
   const hallucinated = raw.plannerHallucinated ?? 0;
   const semanticHard = raw.plannerSemanticHard ?? 0;
+  const hasRequirementIssues =
+    (itinerary.unmetRequirements?.length ?? 0) > 0 ||
+    (itinerary.validationErrors?.length ?? 0) > 0;
 
   const stats: PlannerStats = {
     plannerTotal,
@@ -645,13 +767,24 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
     plannerDuplicate: raw.plannerDuplicate ?? 0,
     plannerSemanticHard: semanticHard,
     criticCaught: raw.criticCaught ?? 0,
-    llmFilled: Math.max(plannerValid - backendFilled, 0),
+    llmFilled: raw.llmFilled ?? plannerValid,
     backendFilled,
     skippedSlots: raw.skippedSlots ?? 0,
     hallucinations: hallucinated,
     hardCaught: semanticHard,
-    plannerSelectionRate: plannerTotal ? plannerValid / plannerTotal : 0,
+    plannerSelectionRate: plannerTotal ? (raw.llmFilled ?? plannerValid) / plannerTotal : 0,
   };
+
+  // Ước tính trần ngân sách tham khảo theo mức phân loại (VND/người/ngày)
+  const perPersonDaily =
+    intent.budget === "low" ? 500000 : intent.budget === "high" ? 2000000 : 1000000;
+  const targetBudget = perPersonDaily * (intent.people || 2) * (intent.days || 1);
+  const isBudgetIncomplete = itinerary.budgetStatus === "incomplete" || hasRequirementIssues;
+  const isOver = !isBudgetIncomplete && total > targetBudget;
+
+  const visibleEstimatedCost = isBudgetIncomplete
+    ? (itinerary.activitiesCost ?? total)
+    : total;
 
   return {
     title: itinerary.title,
@@ -660,13 +793,19 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
       `tổng chi phí ước tính ${formatVND(total)}. Yêu cầu: “${message.trim()}”.`,
     intent,
     pool,
+    hotel: itinerary.hotel || null,
+    accommodation: itinerary.accommodation || null,
+    activitiesCost: itinerary.activitiesCost,
+    hotelCost: itinerary.hotelCost,
     days,
-    // Pipeline không trả hạn mức ngân sách → để 0 để UI ẩn thẻ ngân sách.
+    budgetStatus: isBudgetIncomplete ? "incomplete" : "confirmed",
+    constraintsSummary: itinerary.constraintsSummary ?? [],
     budgetSummary: {
-      totalBudgetVnd: 0,
-      estimatedTotalCostVnd: total,
-      isOverBudget: false,
-      overBudgetByVnd: 0,
+      totalBudgetVnd: targetBudget,
+      estimatedTotalCostVnd: visibleEstimatedCost,
+      isOverBudget: isOver,
+      overBudgetByVnd: isOver ? total - targetBudget : 0,
+      status: isBudgetIncomplete ? "incomplete" : "complete",
     },
     stats,
     unmetRequirements:
@@ -681,47 +820,48 @@ function buildStats(result: PlannerResult | null): StatItem[] {
   const s = result.stats;
   return [
     {
-      label: "Ứng viên xét",
+      label: "Tổng slot yêu cầu",
       value: s.plannerTotal,
-      hint: "Top-K từ Recommendation",
+      hint: "Khung thời gian lịch trình",
     },
     {
-      label: "Hợp lệ",
-      value: s.plannerValid,
-      hint: `${Math.round(s.plannerSelectionRate * 100)}% tỷ lệ chọn`,
+      label: "LLM tự lập lịch",
+      value: s.llmFilled,
+      hint: `${Math.round(s.plannerSelectionRate * 100)}% slot do LLM chọn`,
       tone: "good",
+    },
+    {
+      label: "Backend bổ trợ",
+      value: s.backendFilled,
+      hint: "Fallback bảo toàn cấu trúc",
+      tone: s.backendFilled > 0 ? "warn" : "good",
     },
     {
       label: "Lỗi Critic bắt được",
       value: s.criticCaught,
-      hint: "LLM #3 rà soát",
+      hint: "Agent 3 rà soát độc lập",
     },
     {
       label: "Bịa đặt bị chặn",
       value: s.hallucinations,
-      hint: "validateAndRepair",
+      hint: "Closed-World Validator",
       tone: s.hallucinations > 0 ? "warn" : "good",
     },
     {
-      label: "Lặp lại",
+      label: "Trùng lặp bị chặn",
       value: s.plannerDuplicate,
-      hint: "chống trùng địa điểm",
+      hint: "Quy tắc chống lặp địa điểm",
     },
     {
-      label: "LLM tự lấp",
-      value: s.llmFilled,
-      hint: "slot được điền",
+      label: "Sai ngữ nghĩa chặn",
+      value: s.plannerSemanticHard,
+      hint: "Lọc quán ăn vặt/sai bữa",
+      tone: s.plannerSemanticHard > 0 ? "warn" : "good",
     },
     {
-      label: "Backend lấp",
-      value: s.backendFilled,
-      hint: "fallback khi LLM bỏ sót",
-      tone: s.backendFilled > 0 ? "warn" : "good",
-    },
-    {
-      label: "Slot bị bỏ trống",
+      label: "Slot bỏ qua",
       value: s.skippedSlots,
-      hint: "không đủ dữ liệu",
+      hint: "Slot tùy chọn không bắt buộc",
       tone: s.skippedSlots > 0 ? "warn" : "good",
     },
   ];

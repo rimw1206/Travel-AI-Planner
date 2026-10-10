@@ -1,14 +1,15 @@
 import { Request, Response, NextFunction } from "express";
 import { prisma } from "../db/prismaClient";
 import { RecommendationEngine } from "../services/recommendationEngine";
-import { generateTripPlan, chatWithContext, PlannerResult } from "../services/plannerService";
+import { generateTripPlan, chatWithContext, PlannerResult, CityDataUnavailableError } from "../services/plannerService";
+import { checkLLMStatus } from "../services/llmService";
 
 // ============================================================
 // POST /api/planner/generate — Pipeline chính (Closed-World RAG)
 // ============================================================
 export const generate = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { message, city, days, people, budget, interests } = req.body;
+    const { message, city, days, people, budget, interests, enableCritic } = req.body;
 
     if (!message) {
       return res.status(400).json({
@@ -17,7 +18,15 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       });
     }
 
-    const result: PlannerResult = await generateTripPlan({ message, city, days, people, budget, interests });
+    const result: PlannerResult = await generateTripPlan({
+      message,
+      city,
+      days,
+      people,
+      budget,
+      interests,
+      enableCritic,
+    });
 
     // Lưu vào DB
     let user = await prisma.user.findFirst();
@@ -33,10 +42,24 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
         people: result.intent.people,
         totalBudgetVnd: result.itinerary.totalCost || null,
         userId: user.id,
+        itineraryDays: {
+          create: result.itinerary.days.map((day) => ({
+            dayIndex: day.dayIndex,
+            estimatedCostVnd: Math.round(day.estimatedCost) || null,
+            items: {
+              create: day.activities.map((act, idx) => ({
+                placeId: act.placeId,
+                order: idx,
+                startTime: act.time,
+                estimatedCostVnd: act.costVnd || null,
+              })),
+            },
+          })),
+        },
       },
     });
 
-    // Response bao gồm cả validation errors và unmet requirements
+    // Response bao gồm cả validation errors, unmet requirements và metadata pipeline
     res.status(201).json({
       data: {
         itineraryId: itinerary.id,
@@ -48,6 +71,35 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
         validationErrors: result.itinerary.validationErrors,
         unmetRequirements: result.itinerary.unmetRequirements,
         hallucinationsDetected: result.itinerary.validationErrors.length,
+        metadata: result.metadata,
+      },
+    });
+  } catch (error) {
+    if (error instanceof CityDataUnavailableError) {
+      return res.status(422).json({ error: error.message, city: error.city });
+    }
+    next(error);
+  }
+};
+
+// ============================================================
+// GET /api/planner/status — Health check & Pipeline configuration
+// ============================================================
+export const getStatus = async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const llmStatus = await checkLLMStatus();
+    const placesCount = await prisma.place.count();
+
+    res.json({
+      status: "ok",
+      llm: llmStatus,
+      database: {
+        connected: true,
+        totalPlaces: placesCount,
+      },
+      pipeline: {
+        architecture: "2-LLM (Intent + Planner with Self-Review) default, Critic optional",
+        stages: 6,
       },
     });
   } catch (error) {

@@ -1,6 +1,6 @@
-import type { BudgetSummary as BudgetSummaryData } from "../lib/types";
+import type { BudgetSummary as BudgetSummaryData, AccommodationInfo } from "../lib/types";
 import { formatVND, formatVndCompact } from "../lib/format";
-import { IconWallet, IconAlert, IconCheck, IconUsers } from "./Icons";
+import { IconWallet, IconAlert, IconCheck, IconUsers, IconBed, IconFood } from "./Icons";
 
 export interface BudgetSummaryProps {
   data: BudgetSummaryData;
@@ -8,26 +8,43 @@ export interface BudgetSummaryProps {
   people?: number;
   /** Số ngày, tính phụ phí trên đêm nếu có. */
   days?: number;
+  hotelCost?: number;
+  activitiesCost?: number;
+  accommodation?: AccommodationInfo | null;
 }
 
 /**
- * Thẻ tóm tắt ngân sách: 3 số liệu chính + tiến độ + cảnh báo vượt ngân sách.
+ * Thẻ tóm tắt ngân sách: 3 số liệu chính + tiến độ + cảnh báo vượt ngân sách + phân bổ phòng/hoạt động.
  * Giữ nguyên interface cũ `{ totalBudgetVnd, estimatedTotalCostVnd, isOverBudget, overBudgetByVnd }`
- * nên trang chủ / trang chia sẻ không cần đổi cách gọi.
+ * nên trang chủ / trang chia sẻ không bị gãy giao diện.
  */
-export default function BudgetSummary({ data, people, days }: BudgetSummaryProps) {
+export default function BudgetSummary({
+  data,
+  people,
+  days,
+  hotelCost,
+  activitiesCost,
+  accommodation,
+}: BudgetSummaryProps) {
   if (!data) return null;
 
-  const { totalBudgetVnd, estimatedTotalCostVnd, isOverBudget, overBudgetByVnd } =
+  const { totalBudgetVnd, estimatedTotalCostVnd, isOverBudget, overBudgetByVnd, status } =
     data;
+  const isIncomplete = status === "incomplete";
 
   const usagePercentage =
-    totalBudgetVnd > 0 ? (estimatedTotalCostVnd / totalBudgetVnd) * 100 : 0;
+    totalBudgetVnd > 0 && !isIncomplete ? (estimatedTotalCostVnd / totalBudgetVnd) * 100 : 0;
   const barWidth = Math.min(Math.max(usagePercentage, 0), 100);
   const remaining = totalBudgetVnd - estimatedTotalCostVnd;
 
   // Ngưỡng màu: xanh ≤ 85%, cam ≤ 100%, đỏ khi vượt
-  const tone = isOverBudget ? "over" : usagePercentage > 85 ? "warn" : "ok";
+  const tone = isIncomplete
+    ? "warn"
+    : isOverBudget
+      ? "over"
+      : usagePercentage > 85
+        ? "warn"
+        : "ok";
 
   const TONE = {
     ok: {
@@ -40,7 +57,7 @@ export default function BudgetSummary({ data, people, days }: BudgetSummaryProps
       bar: "bg-amber-500",
       chip: "bg-amber-50 text-amber-700 border-amber-200",
       Icon: IconAlert,
-      label: "Sắp chạm ngân sách",
+      label: isIncomplete ? "Chưa thể xác nhận" : "Sắp chạm ngân sách",
     },
     over: {
       bar: "bg-rose-500",
@@ -73,11 +90,20 @@ export default function BudgetSummary({ data, people, days }: BudgetSummaryProps
           className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${TONE.chip}`}
         >
           <TONE_ICON size={13} />
-          {TONE.label} · {usagePercentage.toFixed(1)}%
+          {TONE.label}{!isIncomplete ? ` · ${usagePercentage.toFixed(1)}%` : ""}
         </span>
       </div>
 
       <div className="p-5">
+        {isIncomplete && accommodation?.conflictReason && (
+          <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-800">
+            <IconAlert size={16} className="mt-0.5 shrink-0 text-amber-600" />
+            <div>
+              <p className="font-semibold text-amber-900">Chi phí lưu trú chưa thể tính toán</p>
+              <p className="mt-0.5 text-amber-700">{accommodation.conflictReason}</p>
+            </div>
+          </div>
+        )}
         {/* 3 số liệu */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -94,26 +120,28 @@ export default function BudgetSummary({ data, people, days }: BudgetSummaryProps
                 : "border-slate-200 bg-white"
             }`}
           >
-            <p className="eyebrow text-slate-400">Chi phí ước tính</p>
+            <p className="eyebrow text-slate-400">
+              {isIncomplete ? "Chi phí hoạt động" : "Chi phí ước tính"}
+            </p>
             <p
               className={`mt-1.5 text-xl font-bold tracking-tight ${
-                isOverBudget ? "text-rose-700" : "text-slate-900"
+                isIncomplete ? "text-amber-700" : isOverBudget ? "text-rose-700" : "text-slate-900"
               }`}
             >
-              {formatVND(estimatedTotalCostVnd)}
+              {isIncomplete ? formatVND(activitiesCost ?? 0) : formatVND(estimatedTotalCostVnd)}
             </p>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <p className="eyebrow text-slate-400">
-              {isOverBudget ? "Vượt quá" : "Còn lại"}
+              {isIncomplete ? "Khách sạn" : isOverBudget ? "Vượt quá" : "Còn lại"}
             </p>
             <p
               className={`mt-1.5 text-xl font-bold tracking-tight ${
-                isOverBudget ? "text-rose-700" : "text-emerald-600"
+                isIncomplete ? "text-amber-700" : isOverBudget ? "text-rose-700" : "text-emerald-600"
               }`}
             >
-              {formatVND(isOverBudget ? overBudgetByVnd : remaining)}
+              {isIncomplete ? "Chưa xác định" : formatVND(isOverBudget ? overBudgetByVnd : remaining)}
             </p>
           </div>
         </div>
@@ -140,6 +168,58 @@ export default function BudgetSummary({ data, people, days }: BudgetSummaryProps
             </span>
           </div>
         </div>
+
+        {/* Phân bổ chi tiết: Hoạt động & Khách sạn */}
+        {(hotelCost != null || activitiesCost != null) && (
+          <div className="mt-4 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2.5">
+              <span>Cơ cấu chi phí dự kiến</span>
+              {hotelCost != null && estimatedTotalCostVnd > 0 && (
+                <span className="font-normal lowercase text-[11px] text-slate-400">
+                  {Math.round((hotelCost / estimatedTotalCostVnd) * 100)}% phòng · {Math.round(((activitiesCost ?? (estimatedTotalCostVnd - hotelCost)) / estimatedTotalCostVnd) * 100)}% trải nghiệm
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3 shadow-xs">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-md bg-amber-50 text-amber-600 ring-1 ring-amber-200">
+                    <IconFood size={14} />
+                  </span>
+                  <div>
+                    <span className="text-xs font-semibold text-slate-800">Ăn uống & Tham quan</span>
+                    <p className="text-[11px] text-slate-400">
+                      Tất cả các điểm trong {days ? `${days} ngày` : "chuyến đi"}
+                    </p>
+                  </div>
+                </div>
+                <span className="text-sm font-bold text-slate-900 tabular-nums">
+                  {formatVND(activitiesCost ?? (estimatedTotalCostVnd - (hotelCost || 0)))}
+                </span>
+              </div>
+
+              {hotelCost != null && hotelCost > 0 && (
+                <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3 shadow-xs">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-50 text-blue-600 ring-1 ring-blue-200">
+                      <IconBed size={14} />
+                    </span>
+                    <div>
+                      <span className="text-xs font-semibold text-slate-800">Phòng khách sạn</span>
+                      <p className="text-[11px] text-slate-400">
+                        {accommodation?.nights ? `${accommodation.nights} đêm` : "Lưu trú"}
+                        {accommodation?.hotel?.name ? ` · ${accommodation.hotel.name}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-sm font-bold text-slate-900 tabular-nums">
+                    {formatVND(hotelCost)}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Phụ phí theo người / ngày */}
         {(people || days) && estimatedTotalCostVnd > 0 && (

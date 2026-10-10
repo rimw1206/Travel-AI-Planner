@@ -6,6 +6,9 @@ export const plannerRoutes = Router();
 // Pipeline chính: user gửi câu chat tự nhiên → lịch trình hoàn chỉnh
 plannerRoutes.post("/generate", plannerController.generate);
 
+// Trạng thái hệ thống & LLM liveness
+plannerRoutes.get("/status", plannerController.getStatus);
+
 // Chat có context Database
 plannerRoutes.post("/chat", plannerController.chat);
 

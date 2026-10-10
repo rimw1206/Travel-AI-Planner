@@ -7,6 +7,7 @@
  */
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { jsonrepair } from "jsonrepair";
 
 const COLAB_URL = process.env.COLAB_LLM_URL || "";
 const GEMINI_KEY = process.env.GEMINI_API_KEY || "";
@@ -80,15 +81,82 @@ export async function callLLMForJSON<T = any>(prompt: string): Promise<T> {
   if (match) jsonStr = match[1];
   jsonStr = jsonStr.trim();
 
+  // 1. Thử parse nguyên bản
   try {
     return JSON.parse(jsonStr);
   } catch {
-    // LLM có thể trả text lẫn JSON. Tìm dấu { đầu tiên
+    // 2. Thử cắt từ { đầu tiên đến } cuối cùng
     const start = jsonStr.indexOf("{");
     const end = jsonStr.lastIndexOf("}");
     if (start !== -1 && end !== -1 && end > start) {
-      return JSON.parse(jsonStr.slice(start, end + 1));
+      try {
+        return JSON.parse(jsonStr.slice(start, end + 1));
+      } catch {
+        // Tiếp tục thử jsonrepair
+      }
     }
+
+    // 3. Sử dụng jsonrepair để sửa lỗi cú pháp (trailing comma, unquoted key, unclosed quote/array, v.v.)
+    try {
+      const repaired = jsonrepair(jsonStr);
+      return JSON.parse(repaired);
+    } catch {
+      if (start !== -1 && end !== -1 && end > start) {
+        try {
+          const repairedSlice = jsonrepair(jsonStr.slice(start, end + 1));
+          return JSON.parse(repairedSlice);
+        } catch {
+          // Fall through
+        }
+      }
+    }
+
     throw new Error(`LLM trả về không phải JSON hợp lệ:\n${raw.slice(0, 500)}`);
   }
+}
+
+export async function checkLLMStatus(): Promise<{
+  available: boolean;
+  provider: "colab" | "gemini" | "none";
+  colabUrl?: string;
+  geminiConfigured: boolean;
+  message: string;
+}> {
+  const colabUrl = process.env.COLAB_LLM_URL || "";
+  const geminiKey = process.env.GEMINI_API_KEY || "";
+
+  if (colabUrl) {
+    try {
+      const app = await getGradioClient();
+      if (app) {
+        return {
+          available: true,
+          provider: "colab",
+          colabUrl,
+          geminiConfigured: !!geminiKey,
+          message: `Kết nối Colab LLM thành công (${colabUrl})`,
+        };
+      }
+    } catch (err: any) {
+      // Colab connection failed, check Gemini below
+    }
+  }
+
+  if (geminiKey) {
+    return {
+      available: true,
+      provider: "gemini",
+      colabUrl: colabUrl || undefined,
+      geminiConfigured: true,
+      message: "Sử dụng Gemini API fallback",
+    };
+  }
+
+  return {
+    available: false,
+    provider: "none",
+    colabUrl: colabUrl || undefined,
+    geminiConfigured: false,
+    message: "Chưa cấu hình LLM (Colab URL hoặc GEMINI_API_KEY). Hệ thống đang chạy chế độ Heuristic Fallback.",
+  };
 }

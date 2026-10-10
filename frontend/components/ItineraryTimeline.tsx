@@ -106,7 +106,12 @@ export default function ItineraryTimeline({ days }: { days?: DayPlan[] }) {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {day.route && day.route.totalDistanceKm > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700">
+                    🚗 {day.route.totalDistanceKm} km (~{day.route.estimatedTravelMinutes}p)
+                  </span>
+                )}
                 <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-500">
                   {count} hoạt động
                 </span>
@@ -177,7 +182,11 @@ function ActivityRow({
             >
               {style.label}
             </span>
-            {cost > 0 ? (
+            {item.costIncludedInAccommodation ? (
+              <span className="text-[11px] font-medium text-violet-600">
+                Đã tính ở lưu trú
+              </span>
+            ) : cost > 0 ? (
               <span className="text-sm font-semibold tabular-nums text-slate-700">
                 {formatVND(cost)}
               </span>
@@ -203,7 +212,7 @@ function ActivityRow({
                 Backend tự lấp chỗ trống do LLM bỏ sót
               </span>
             )}
-            {cost === 0 && <span>Không phát sinh chi phí</span>}
+            {cost === 0 && !item.costIncludedInAccommodation && <span>Không phát sinh chi phí</span>}
           </div>
         )}
       </div>

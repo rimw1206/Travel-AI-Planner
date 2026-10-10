@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { EditIntent } from "../lib/types";
 import { IconSend, IconSparkles, IconBot, IconUsers, IconAlert } from "./Icons";
+import { apiFetch } from "../lib/auth";
 
 interface ChatMessage {
   role: "user" | "ai";
@@ -22,9 +23,8 @@ const QUICK_ACTIONS: Array<{ label: string; intent: EditIntent; prompt: string }
 /**
  * Khung chat chỉnh sửa lịch trình bằng ngôn ngữ tự nhiên.
  *
- * Hiện tại phản hồi là mock (chưa gọi backend). Khi kết nối, thay phần
- * setTimeout bằng POST `/api/planner/chat` — backend đã có sẵn
- * `chatWithContext(message, history)` trong plannerService.
+ * Gọi POST `/api/planner/chat` để nhận phản hồi dựa trên dữ liệu địa điểm
+ * hiện có. Thay đổi lịch trình được xử lý bởi pipeline tạo lịch trình.
  */
 export default function AIChatSidebar() {
   const [input, setInput] = useState("");
@@ -50,17 +50,28 @@ export default function AIChatSidebar() {
     setInput("");
     setIsTyping(true);
 
-    // Mock phản hồi — thay bằng POST /api/planner/chat khi bật backend.
-    setTimeout(() => {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "ai",
-          text: "Đã ghi nhận yêu cầu. Khi kết nối backend, hệ thống sẽ phân loại ý định (ADD / REMOVE / REPLACE / REOPTIMIZE_ROUTE / ADJUST_BUDGET) rồi cập nhật timeline bên cạnh.",
-        },
-      ]);
-      setIsTyping(false);
-    }, 1200);
+    const history = messages.map((message) => ({
+      role: message.role === "ai" ? "assistant" : "user",
+      content: message.text,
+    }));
+
+    apiFetch<{ data: { response: string } }>("/planner/chat", {
+      method: "POST",
+      json: { message: text, history },
+    })
+      .then((res) => {
+        setMessages((prev) => [...prev, { role: "ai", text: res.data.response }]);
+      })
+      .catch((error) => {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: "ai",
+            text: `Không thể kết nối trợ lý: ${error instanceof Error ? error.message : "lỗi không xác định"}.`,
+          },
+        ]);
+      })
+      .finally(() => setIsTyping(false));
   };
 
   return (
@@ -76,7 +87,7 @@ export default function AIChatSidebar() {
               Trợ lý chỉnh sửa
             </h3>
             <p className="text-[11px] text-slate-500">
-              Hiểu ý định · không tự tính toán
+              Tra cứu dữ liệu địa điểm · phản hồi tức thì
             </p>
           </div>
         </div>
@@ -190,7 +201,7 @@ export default function AIChatSidebar() {
 
         <p className="mt-2 flex items-center gap-1.5 px-1 text-[10.5px] text-slate-400">
           <IconAlert size={11} />
-          Phản hồi đang là bản mẫu — kết nối backend để bật tính năng thật.
+          Trợ lý tư vấn theo dữ liệu hiện có; hãy tạo lại lịch trình để áp dụng thay đổi.
         </p>
       </div>
     </div>

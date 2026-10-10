@@ -15,6 +15,7 @@
 export {
   generateTripPlan,
   chatWithContext,
+  CityDataUnavailableError,
 } from "./planner";
 
 export type {

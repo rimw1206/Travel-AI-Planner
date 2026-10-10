@@ -17,11 +17,18 @@ import {
   textOf,
 } from "./types";
 
-function buildCandidateBlock(label: string, places: Place[], allPrefs: string[]): string {
+function buildCandidateBlock(
+  label: string,
+  places: Place[],
+  allPrefs: string[],
+  mustVisitTerms: string[]
+): string {
   if (places.length === 0) return "";
   const lines = places.map((p) => {
-    const match = allPrefs.some((pref) => textOf(p).includes(pref));
-    const star = match ? " ⭐" : "";
+    const pText = textOf(p);
+    const matchMeal = allPrefs.some((pref) => pText.includes(pref));
+    const matchVisit = mustVisitTerms.some((term) => pText.includes(term));
+    const star = matchVisit ? " ⭐⭐ (BẮT BUỘC/ƯU TIÊN CAO)" : matchMeal ? " ⭐" : "";
     return `    ${p.id}  "${p.name}"  [${p.tags.join(",")}]${star}`;
   });
   return `  ${label} (${places.length} candidates):\n${lines.join("\n")}`;
@@ -39,10 +46,17 @@ export async function runPlanner(
     ...intent.mealPreferences.general,
   ].map((p) => p.toLowerCase());
 
+  const mustVisitTerms = [
+    ...(intent.mustVisitPlaces || []),
+    ...(intent.activityPreferences?.evening || []),
+    ...(intent.activityPreferences?.morning || []),
+    ...(intent.activityPreferences?.afternoon || []),
+  ].map((t) => t.toLowerCase());
+
   const poolBlock = [
-    buildCandidateBlock("MAIN_DINING (cho lunch, dinner)", pool.mainDining, allPrefs),
-    buildCandidateBlock("CAFE_SNACK (cho breakfast, afternoon_snack)", pool.cafeAndSnacks, allPrefs),
-    buildCandidateBlock("ATTRACTIONS (cho morning/afternoon/evening activity)", pool.attractions, allPrefs),
+    buildCandidateBlock("MAIN_DINING (cho lunch, dinner)", pool.mainDining, allPrefs, mustVisitTerms),
+    buildCandidateBlock("CAFE_SNACK (cho breakfast, afternoon_snack)", pool.cafeAndSnacks, allPrefs, mustVisitTerms),
+    buildCandidateBlock("ATTRACTIONS (cho morning/afternoon/evening activity)", pool.attractions, allPrefs, mustVisitTerms),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -52,70 +66,81 @@ export async function runPlanner(
       (t) =>
         `Ngày ${t.dayIndex}:\n` +
         t.slots
-          .map((s) => `    ${s.slot} (${s.time}) ← ${s.source.toUpperCase()}`)
+          .map((s) => `    ${s.slot} (${s.time}) ← ${s.source.toUpperCase()}${s.required ? " [BẮT BUỘC]" : " [Tùy chọn]"}`)
           .join("\n")
     )
     .join("\n");
 
-  const mealNotes: string[] = [];
+  const notes: string[] = [];
   if (intent.mealPreferences.dinner.length > 0)
-    mealNotes.push(`  Dinner PHẢI là: ${intent.mealPreferences.dinner.join(", ")}`);
+    notes.push(`Dinner PHẢI là: ${intent.mealPreferences.dinner.join(", ")}`);
   if (intent.mealPreferences.lunch.length > 0)
-    mealNotes.push(`  Lunch PHẢI là: ${intent.mealPreferences.lunch.join(", ")}`);
+    notes.push(`Lunch PHẢI là: ${intent.mealPreferences.lunch.join(", ")}`);
   if (intent.mealPreferences.breakfast.length > 0)
-    mealNotes.push(`  Breakfast PHẢI là: ${intent.mealPreferences.breakfast.join(", ")}`);
-  if (intent.mealPreferences.general.length > 0)
-    mealNotes.push(`  Ưu tiên chung (không bắt buộc cho slot cụ thể): ${intent.mealPreferences.general.join(", ")}`);
+    notes.push(`Breakfast PHẢI là: ${intent.mealPreferences.breakfast.join(", ")}`);
+  if (intent.activityPreferences?.evening?.length > 0)
+    notes.push(`Buổi tối (evening_activity) PHẢI là: ${intent.activityPreferences.evening.join(", ")}`);
+  if (intent.mustVisitPlaces?.length > 0)
+    notes.push(`Địa điểm BẮT BUỘC ghé thăm: ${intent.mustVisitPlaces.join(", ")}`);
 
-  const prompt = `BẠN LÀ HỆ THỐNG ĐIỀN LỊCH TRÌNH. BẠN KHÔNG CÓ KIẾN THỨC NÀO NGOÀI CANDIDATE POOL.
+  const expectedDaysSkeleton = templates
+    .map((t) => {
+      const slotList = t.slots
+        .map(
+          (s) =>
+            `        {"slot": "${s.slot}", "placeId": "COPY_EXACT_ID_FROM_POOL", "note": "ghi chú ngắn 5 từ"}`
+        )
+        .join(",\n");
+      return `    {\n      "dayIndex": ${t.dayIndex},\n      "theme": "Chủ đề Ngày ${t.dayIndex}",\n      "assignments": [\n${slotList}\n      ]\n    }`;
+    })
+    .join(",\n");
 
-═══ CHUYẾN ĐI ═══
+  const prompt = `BẠN LÀ HỆ THỐNG ĐIỀN LỊCH TRÌNH DU LỊCH. BẠN KHÔNG CÓ KIẾN THỨC NÀO NGOÀI CANDIDATE POOL.
+
+═══ THÔNG TIN CHUYẾN ĐI ═══
 Thành phố: ${intent.city}
-Số ngày: ${intent.days}
+Số ngày: ${intent.days} ngày (BẮT BUỘC PHẢI LẬP ĐỦ CẢ ${intent.days} NGÀY)
 Vibe: ${intent.vibe}
 Focus: ${intent.interests.join(", ") || "không cụ thể"}
-${mealNotes.length > 0 ? "Yêu cầu món ăn:\n" + mealNotes.join("\n") : ""}
+${notes.length > 0 ? "Yêu cầu bắt buộc từ du khách:\n" + notes.map((n) => `  * ${n}`).join("\n") : ""}
 
-═══ CANDIDATE POOL (ĐÂY LÀ NGUỒN DỮ LIỆU DUY NHẤT) ═══
+═══ CANDIDATE POOL (NGUỒN DỮ LIỆU DUY NHẤT ĐƯỢC PHÉP DÙNG) ═══
 ${poolBlock}
 
-═══ KHUNG LỊCH TRÌNH ═══
+═══ KHUNG LỊCH TRÌNH YÊU CẦU ═══
 ${slotDesc}
 
-═══ QUY TẮC CHỐNG TRÙNG LẶP (DUPLICATE PREVENTION) - RẤT QUAN TRỌNG ═══
-Mỗi placeId chỉ được phép sử dụng TỐI ĐA MỘT LẦN trong toàn bộ lịch trình.
-Trước khi chọn một ứng viên cho một khung giờ:
-1. Kiểm tra xem placeId đó đã xuất hiện trong BẤT KỲ khung giờ hoặc ngày nào trước đó hay chưa.
-2. Nếu đã xuất hiện, TUYỆT ĐỐI KHÔNG được chọn lại. Hãy chọn một ứng viên khác.
-3. Nếu không còn ứng viên phù hợp nào chưa được sử dụng, trả về null cho khung giờ đó.
+═══ CÁC QUY TẮC BẮT BUỘC (RẤT QUAN TRỌNG) ═══
+1. ĐẦY ĐỦ ${intent.days} NGÀY: Chuyến đi kéo dài ${intent.days} ngày.
+   Mảng "days" trong JSON BẮT BUỘC PHẢI CÓ ĐỦ ${intent.days} PHẦN TỬ (dayIndex: 1, 2, ..., ${intent.days}).
+   TUYỆT ĐỐI KHÔNG ĐƯỢC CHỈ SINH 1 NGÀY RỒI DỪNG LẠI!
+2. ĐIỀN TẤT CẢ CÁC SLOT: Mỗi ngày phải điền đầy đủ các slot đã chỉ định trong KHUNG LỊCH TRÌNH.
+3. CLOSED WORLD: Chỉ được sao chép chính xác placeId CÓ TRONG CANDIDATE POOL. Tuyệt đối không tự bịa ID.
+4. ĐÚNG NGUỒN CỦA SLOT:
+   - breakfast, afternoon_snack ← lấy từ CAFE_SNACK.
+   - lunch, dinner ← lấy từ MAIN_DINING (Bữa chính no bụng).
+   - morning_activity, afternoon_activity, evening_activity ← lấy từ ATTRACTIONS.
+5. BẢO TOÀN YÊU CẦU CỦA USER:
+   - Không tự thêm một địa điểm cố định vào lịch trình. Chỉ chọn địa điểm có
+     trong yêu cầu của khách hoặc từ candidate pool theo sở thích tổng quát.
+   - Không lặp lại các địa điểm khác trong chuyến đi (mỗi quán ăn/điểm tham quan chỉ đi 1 lần, trừ điểm user yêu cầu lặp lại).
 
-═══ ƯU TIÊN SLOT & NGỮ NGHĨA (SLOT PRIORITY & SEMANTICS) ═══
-- Meal preferences are SLOT-SPECIFIC: Nếu user yêu cầu Dinner = ["lẩu", "nướng"], hãy DÀNH RIÊNG (reserve) các quán lẩu/nướng cho Dinner. TUYỆT ĐỐI KHÔNG dùng quán lẩu/nướng duy nhất cho Lunch.
-- Breakfast: Phải là cafe, tiệm bánh, ăn nhẹ. KHÔNG BAO GIỜ chọn quán Bar, Pub, Nhậu, hoặc BBQ cho bữa sáng.
-
-═══ CÁC QUY TẮC CƠ BẢN KHÁC ═══
-1. CLOSED WORLD: Chỉ được dùng placeId CÓ TRONG CANDIDATE POOL. Không tự bịa ID.
-2. ĐÚNG SOURCE: breakfast/snack ← CAFE_SNACK. lunch/dinner ← MAIN_DINING.
-3. BỎ TRỐNG NẾU THIẾU: Nếu không có candidate phù hợp → KHÔNG điền (return null/bỏ qua slot).
-4. Note: Tối đa 10 từ, mô tả ĐÚNG địa điểm được chọn.
-
-═══ OUTPUT FORMAT (JSON, KHÔNG markdown) ═══
+═══ OUTPUT FORMAT (CHỈ TRẢ VỀ JSON THUẦN, KHÔNG MARKDOWN, ĐỦ ${intent.days} NGÀY) ═══
 {
-  "title": "Tên chuyến đi ngắn gọn",
+  "thoughtProcess": {
+    "intentAnalysis": "Tóm tắt: ${intent.days} ngày, các yêu cầu đặc biệt của khách",
+    "selfReviewNotes": "Tự rà soát: Đã điền đủ ${intent.days} ngày chưa? Các slot bắt buộc đã có đúng ID chưa?"
+  },
+  "title": "Tên chuyến đi hấp dẫn ngắn gọn",
   "days": [
-    {
-      "dayIndex": 1,
-      "theme": "Chủ đề 3 từ",
-      "assignments": [
-        {"slot": "breakfast", "placeId": "COPY_EXACT_ID_FROM_POOL", "note": "10 từ"}
-      ]
-    }
+${expectedDaysSkeleton}
   ]
 }`;
 
   try {
     return await callLLMForJSON<LLMResponse>(prompt);
-  } catch {
+  } catch (err: any) {
+    console.error(`❌ [PlannerAgent] Lỗi gọi LLM hoặc parse JSON: ${err?.message}`);
     return { title: `Chuyến đi ${intent.city}`, days: [] };
   }
 }

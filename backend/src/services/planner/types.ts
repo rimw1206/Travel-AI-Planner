@@ -17,6 +17,7 @@ export interface TripRequest {
   people?: number;
   budget?: string;
   interests?: string[];
+  enableCritic?: boolean; // true = 3-LLM (với Critic riêng), false/undefined = 2-LLM (Planner Self-Review)
 }
 
 export interface StructuredMeals {
@@ -26,6 +27,23 @@ export interface StructuredMeals {
   general: string[];     // chung, không chỉ định bữa (VD: "ăn vặt", "cafe")
 }
 
+export interface StructuredActivities {
+  morning: string[];     // slot-specific: VD: "săn mây"
+  afternoon: string[];   // slot-specific: VD: "vườn dâu"
+  evening: string[];     // slot-specific: VD: "chợ đêm", "acoustic"
+  general: string[];     // hoạt động chung
+}
+
+export interface SpatialConstraints {
+  hotelNear?: string | null;      // VD: "chợ đêm", "hồ xuân hương"
+  /** Location explicitly requested for accommodation; never inferred from trip city. */
+  accommodationLocation?: string | null;
+  /** Location explicitly requested for eating/drinking, only with a location preposition. */
+  diningLocation?: string | null;
+  diningNear?: string | null;
+  activityNear?: string | null;
+}
+
 export interface ExtractedIntent {
   city: string;
   days: number;
@@ -33,6 +51,9 @@ export interface ExtractedIntent {
   budget: "low" | "medium" | "high";
   interests: string[];
   mealPreferences: StructuredMeals;
+  activityPreferences: StructuredActivities;
+  mustVisitPlaces: string[];       // Địa điểm cụ thể được chỉ định: VD: ["chợ đêm", "Langbiang"]
+  spatialConstraints: SpatialConstraints;
   vibe: string;
 }
 
@@ -58,7 +79,8 @@ export type SlotType =
   | "afternoon_activity"
   | "afternoon_snack"
   | "dinner"
-  | "evening_activity";
+  | "evening_activity"
+  | "hotel_stay";
 
 export interface SlotDef {
   slot: SlotType;
@@ -84,6 +106,10 @@ export interface LLMSlotAssignment {
 
 export interface LLMResponse {
   title: string;
+  thoughtProcess?: {
+    intentAnalysis?: string;
+    selfReviewNotes?: string;
+  };
   days: Array<{
     dayIndex: number;
     theme: string;
@@ -128,6 +154,10 @@ export interface FinalActivity {
   placeId: string;
   note: string;
   filledBy: "llm" | "backend_fallback";
+  /** Canonical cost for the entire party. */
+  costVnd: number;
+  /** A hotel marker is already accounted for by accommodation.hotelCost. */
+  costIncludedInAccommodation?: boolean;
   place: {
     id: string;
     name: string;
@@ -140,22 +170,59 @@ export interface FinalActivity {
   };
 }
 
+export interface DayRouteInfo {
+  totalDistanceKm: number;
+  estimatedTravelMinutes: number;
+  segments?: Array<{
+    from: string;
+    to: string;
+    distanceKm: number;
+    estimatedMinutes: number;
+  }>;
+}
+
 export interface FinalDay {
   dayIndex: number;
   theme: string;
   activities: FinalActivity[];
   estimatedCost: number;
+  route?: DayRouteInfo;
 }
 
 export interface PipelineStats {
   plannerTotal: number;
+  plannerAttempted?: number;
   plannerValid: number;
   plannerHallucinated: number;
   plannerDuplicate: number;
   plannerSemanticHard: number;
   criticCaught: number;
+  llmFilled?: number;
   backendFilled: number;
   skippedSlots: number;
+}
+
+export type ConstraintStatus = "satisfied" | "unavailable" | "conflict" | "unverified";
+
+export interface ConstraintItem {
+  id: string;
+  name: string;
+  status: ConstraintStatus;
+  category: "destination" | "meal" | "activity" | "accommodation" | "spatial";
+  detail: string;
+}
+
+export interface AccommodationInfo {
+  required: boolean;
+  status: ConstraintStatus;
+  conflictReason?: string | null;
+  near?: string | null;
+  location?: string | null;
+  hotel: Place | null;
+  distanceToAnchorKm?: number | null;
+  anchorName?: string | null;
+  nights: number;
+  estimatedCostVnd: number | null;
 }
 
 export interface PlannerResult {
@@ -168,13 +235,30 @@ export interface PlannerResult {
   };
   itinerary: {
     title: string;
+    hotel?: Place | null;
+    accommodation?: AccommodationInfo | null;
     days: FinalDay[];
+    activitiesCost: number;
+    hotelCost: number;
     totalCost: number;
+    budgetStatus: "confirmed" | "incomplete";
+    constraintsSummary: ConstraintItem[];
     unmetRequirements: string[];
     validationErrors: string[];
     stats: PipelineStats;
   };
   criticIssues: CriticIssue[];
+  metadata?: {
+    mode: "2-llm" | "3-llm";
+    durationMs: {
+      total: number;
+      intent: number;
+      planner: number;
+      critic?: number;
+      repair: number;
+      route: number;
+    };
+  };
 }
 
 // ============================================================

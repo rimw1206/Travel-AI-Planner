@@ -10,7 +10,8 @@
  */
 
 import { Place } from "@prisma/client";
-import { sortByProximity } from "./routeOptimizer";
+import { sortByProximity, haversineKm } from "./routeOptimizer";
+import { isCafeOrSnackPlace } from "./candidatePool";
 import {
   ExtractedIntent,
   PlacePool,
@@ -21,6 +22,9 @@ import {
   SlotType,
   FinalActivity,
   FinalDay,
+  AccommodationInfo,
+  ConstraintItem,
+  ConstraintStatus,
   PipelineStats,
   textOf,
 } from "./types";
@@ -40,6 +44,8 @@ function checkSemanticSafe(place: Place, slot: SlotType): boolean {
 
   if (slot === "lunch" || slot === "dinner") {
     if (tags.includes("breakfast") || tags.includes("ăn sáng")) return false;
+    // Bữa ăn chính (trưa/tối) PHẢI là bữa ăn no. Tuyệt đối KHÔNG chọn quán ăn vặt, đồ uống, tráng miệng
+    if (isCafeOrSnackPlace(place)) return false;
   }
 
   return true;
@@ -49,12 +55,57 @@ function getSlotSpecificPrefs(intent: ExtractedIntent, slot: SlotType): string[]
   if (slot === "breakfast") return intent.mealPreferences.breakfast;
   if (slot === "lunch") return intent.mealPreferences.lunch;
   if (slot === "dinner") return intent.mealPreferences.dinner;
+  if (slot === "evening_activity") {
+    return intent.activityPreferences?.evening || [];
+  }
+  if (slot === "morning_activity") {
+    return [
+      ...(intent.activityPreferences?.morning || []),
+      ...(intent.mustVisitPlaces.filter((p) => p.toLowerCase().includes("sáng"))),
+    ];
+  }
+  if (slot === "afternoon_activity") {
+    return [
+      ...(intent.activityPreferences?.afternoon || []),
+      ...(intent.mustVisitPlaces.filter((p) => p.toLowerCase().includes("chiều"))),
+    ];
+  }
   return [];
 }
 
 function candidateMatchesAnyPreference(place: Place, preferences: string[]): boolean {
   const normalized = preferences.map((p) => p.toLowerCase());
   return normalized.some((pref) => textOf(place).includes(pref));
+}
+
+function reservedForEvening(place: Place, slot: SlotType, intent: ExtractedIntent): boolean {
+  const hasNightMarketEveningRequest = (intent.activityPreferences?.evening || []).some((preference) =>
+    textOf(place).includes(preference.toLowerCase()) && preference.toLowerCase().includes("chợ")
+  );
+  return hasNightMarketEveningRequest && slot !== "evening_activity";
+}
+
+function isGrilledPlace(place: Place): boolean {
+  const text = textOf(place);
+  return (
+    text.includes("nướng") ||
+    text.includes("bbq") ||
+    text.includes("nhất nướng") ||
+    text.includes("buffet nướng")
+  );
+}
+
+function sanitizeActivityNote(note: string | undefined, place: Place, allPool: Place[]): string {
+  const trimmed = (note || "").trim();
+  if (!trimmed) return `Khám phá ${place.name}`;
+  // Nếu note bị dính tên quán khác trong pool (lỗi swap danh tính của LLM)
+  const otherPlace = allPool.find(
+    (p) => p.id !== place.id && p.name.length > 5 && trimmed.toLowerCase().includes(p.name.toLowerCase())
+  );
+  if (otherPlace) {
+    return `Trải nghiệm ẩm thực tại ${place.name}`;
+  }
+  return trimmed;
 }
 
 // ============================================================
@@ -77,9 +128,17 @@ function sanitizeDraftPlan(
       const slot = assignment.slot as SlotType;
       const place = lookup.get(assignment.placeId);
       if (!place) continue;
-      if (usedIds.has(place.id)) continue;
-      if (!checkSemanticSafe(place, slot)) continue;
+
       const slotPrefs = getSlotSpecificPrefs(intent, slot);
+      // Cho phép lặp lại nếu user chỉ định rõ (VD: "đêm cả 2 ngày đi chợ đêm")
+      const isExplicitRepeatAllowed =
+        slot === "evening_activity" &&
+        slotPrefs.some((pref) => textOf(place).includes(pref.toLowerCase()));
+
+      if (usedIds.has(place.id) && !isExplicitRepeatAllowed) continue;
+      if (!checkSemanticSafe(place, slot)) continue;
+      if (reservedForEvening(place, slot, intent)) continue;
+
       if (slotPrefs.length > 0 && !candidateMatchesAnyPreference(place, slotPrefs)) {
         continue;
       }
@@ -98,6 +157,13 @@ function sanitizeDraftPlan(
 
 export interface RepairResult {
   days: FinalDay[];
+  hotel?: Place | null;
+  accommodation?: AccommodationInfo | null;
+  activitiesCost: number;
+  hotelCost: number;
+  totalCost: number;
+  budgetStatus: "confirmed" | "incomplete";
+  constraintsSummary: ConstraintItem[];
   errors: string[];
   unmetRequirements: string[];
   stats: PipelineStats;
@@ -125,10 +191,12 @@ export function validateAndRepair(
   const usedIds = new Set<string>();
   const errors: string[] = [];
 
+  const totalSlotsInItinerary = templates.reduce((sum, t) => sum + t.slots.length, 0);
+  let plannerAttempted = 0;
   let plannerTotal = 0;
   let plannerValid = 0;
-  let plannerDuplicate = 0;
   let plannerHallucinated = 0;
+  let plannerDuplicate = 0;
   let plannerSemanticHard = 0;
   let criticCaught = 0;
   let backendFilled = 0;
@@ -140,6 +208,7 @@ export function validateAndRepair(
   for (const template of templates) {
     const rawDay = (draft.days || []).find((d) => d.dayIndex === template.dayIndex);
     const activities: FinalActivity[] = [];
+    let hadGrilledMealToday = false;
 
     for (const slotDef of template.slots) {
       const assignment = rawDay?.assignments?.find((a) => a.slot === slotDef.slot);
@@ -157,6 +226,7 @@ export function validateAndRepair(
 
       // === Phase 1: Validate LLM Selection ===
       if (assignment?.placeId) {
+        plannerAttempted++;
         plannerTotal++;
         if (criticFlag) {
           errors.push(
@@ -173,35 +243,62 @@ export function validateAndRepair(
             );
             plannerHallucinated++;
             place = undefined;
-          } else if (usedIds.has(place.id)) {
-            errors.push(
-              `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Trùng lặp ID`
-            );
-            plannerDuplicate++;
-            place = undefined;
-          } else if (!checkSemanticSafe(place, slotDef.slot)) {
-            errors.push(
-              `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Sai ngữ nghĩa cứng (${place.name})`
-            );
-            plannerSemanticHard++;
-            place = undefined;
           } else {
             const slotSpecificPrefs = getSlotSpecificPrefs(intent, slotDef.slot);
-            const hasSpecificRequirement = slotSpecificPrefs.length > 0;
-            const requirementMatches = hasSpecificRequirement
-              ? candidateMatchesAnyPreference(place, slotSpecificPrefs)
-              : true;
-            if (!requirementMatches) {
+            const isExplicitRepeatAllowed =
+              slotDef.slot === "evening_activity" &&
+              slotSpecificPrefs.some((pref) => textOf(place!).includes(pref.toLowerCase()));
+
+            if (usedIds.has(place.id) && !isExplicitRepeatAllowed) {
               errors.push(
-                `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Không khớp yêu cầu slot (${place.name})`
+                `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Trùng lặp ID (${place.name})`
+              );
+              plannerDuplicate++;
+              place = undefined;
+            } else if (!checkSemanticSafe(place, slotDef.slot)) {
+              errors.push(
+                `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Sai ngữ nghĩa cứng (${place.name})`
+              );
+              plannerSemanticHard++;
+              place = undefined;
+            } else if (reservedForEvening(place, slotDef.slot, intent)) {
+              errors.push(
+                `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Địa điểm buổi tối bị xếp sai khung giờ (${place.name})`
               );
               plannerSemanticHard++;
               place = undefined;
             } else {
-              // PASS!
-              usedIds.add(place.id);
-              note = assignment.note || "";
-              plannerValid++;
+              const hasSpecificRequirement = slotSpecificPrefs.length > 0;
+              const requirementMatches = hasSpecificRequirement
+                ? candidateMatchesAnyPreference(place, slotSpecificPrefs)
+                : true;
+              const isGrilled = isGrilledPlace(place);
+              const isDuplicateGrilled =
+                isGrilled &&
+                hadGrilledMealToday &&
+                !slotSpecificPrefs.some((p) => p.toLowerCase().includes("nướng"));
+
+              if (!requirementMatches) {
+                errors.push(
+                  `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Không khớp yêu cầu slot (${place.name})`
+                );
+                plannerSemanticHard++;
+                place = undefined;
+              } else if (isDuplicateGrilled) {
+                errors.push(
+                  `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Tránh ăn nướng 2 bữa liên tiếp trong ngày (${place.name})`
+                );
+                plannerSemanticHard++;
+                place = undefined;
+              } else {
+                // PASS!
+                usedIds.add(place.id);
+                note = sanitizeActivityNote(assignment.note, place, allPool);
+                plannerValid++;
+                if (isGrilled && (slotDef.slot === "lunch" || slotDef.slot === "dinner")) {
+                  hadGrilledMealToday = true;
+                }
+              }
             }
           }
         }
@@ -218,13 +315,23 @@ export function validateAndRepair(
               ? pool.cafeAndSnacks
               : pool.attractions;
 
-        const available = sourcePlaces.filter(
-          (c) => !usedIds.has(c.id) && checkSemanticSafe(c, slotDef.slot)
-        );
-
-        // Xác định slot-specific preferences (CHỈ cho đúng slot này)
         const slotSpecificPrefs = getSlotSpecificPrefs(intent, slotDef.slot);
         const hasSlotSpecificPref = slotSpecificPrefs.length > 0;
+        const isRepeatEvening = slotDef.slot === "evening_activity" && hasSlotSpecificPref;
+
+        const available = sourcePlaces.filter(
+          (c) =>
+            (!usedIds.has(c.id) || isRepeatEvening) &&
+            checkSemanticSafe(c, slotDef.slot) &&
+            !reservedForEvening(c, slotDef.slot, intent) &&
+            !(
+              (slotDef.slot === "lunch" || slotDef.slot === "dinner") &&
+              hadGrilledMealToday &&
+              !slotSpecificPrefs.some((p) => p.toLowerCase().includes("nướng")) &&
+              isGrilledPlace(c)
+            )
+        );
+
         const prefsLower = slotSpecificPrefs.map((p) => p.toLowerCase());
 
         // Distance-aware: lấy tọa độ của activity trước đó làm tham chiếu
@@ -258,6 +365,9 @@ export function validateAndRepair(
           place = fallback;
           usedIds.add(place.id);
           backendFilled++;
+          if (isGrilledPlace(place) && (slotDef.slot === "lunch" || slotDef.slot === "dinner")) {
+            hadGrilledMealToday = true;
+          }
         } else {
           skippedSlots++;
           const reason = hasSlotSpecificPref
@@ -277,8 +387,9 @@ export function validateAndRepair(
           time: slotDef.time,
           slot: slotDef.slot,
           placeId: place.id,
-          note,
+          note: sanitizeActivityNote(note, place, allPool),
           filledBy,
+          costVnd: (place.avgPriceVnd || 0) * intent.people,
           place: {
             id: place.id,
             name: place.name,
@@ -304,17 +415,267 @@ export function validateAndRepair(
     });
   }
 
+  // ============================================================
+  // Accommodation & Cost Breakdown Calculation
+  // ============================================================
+  const hotelNearRequested = !!intent.spatialConstraints?.hotelNear;
+  const accommodationLocation = intent.spatialConstraints?.accommodationLocation || null;
+  const nights = Math.max(0, intent.days - 1);
+
+  // Check geographic conflict (e.g. trip in Đà Lạt but hotel requested in Đà Nẵng)
+  const otherCities = [
+    "hà nội",
+    "đà nẵng",
+    "sài gòn",
+    "hồ chí minh",
+    "nha trang",
+    "huế",
+    "quy nhơn",
+    "vũng tàu",
+    "cần thơ",
+    "hạ long",
+    "phú quốc",
+  ];
+  const hotelNearLower = (intent.spatialConstraints?.hotelNear || "").toLowerCase();
+  const conflictCity =
+    (accommodationLocation &&
+    accommodationLocation.toLowerCase() !== intent.city.toLowerCase()
+      ? accommodationLocation
+      : null) ||
+    (otherCities.find(
+      (c) => hotelNearLower.includes(c) && !intent.city.toLowerCase().includes(c)
+    )
+      ? intent.spatialConstraints?.hotelNear
+      : null);
+
+  const isGeoConflict = !!conflictCity;
+
+  let accommodationStatus: ConstraintStatus = "satisfied";
+  let conflictReason: string | null = null;
+  let selectedHotel: Place | null = null;
+  let hotelPricePerNight = 800000;
+  let hotelCost = 0;
+  let distanceToAnchorKm: number | null = null;
+  let anchorName: string | null = null;
+
+  if (isGeoConflict) {
+    accommodationStatus = "conflict";
+    conflictReason = `Bạn yêu cầu khách sạn ở ${conflictCity}, nhưng chuyến đi diễn ra tại ${intent.city}. Hệ thống phát hiện xung đột vị trí địa lý và không tự ý gán khách sạn.`;
+    errors.push(conflictReason);
+    unmetRequirements.add(
+      `Xung đột địa lý: bạn yêu cầu ở ${conflictCity}, nhưng hành trình ở ${intent.city}.`
+    );
+  } else if (hotelNearRequested || nights > 0) {
+    if (nights > 0) {
+      selectedHotel = pool.hotels[0] || null;
+      hotelPricePerNight = selectedHotel?.avgPriceVnd || 800000;
+      hotelCost = selectedHotel ? hotelPricePerNight * nights : 0;
+    }
+
+    if (intent.spatialConstraints?.hotelNear && selectedHotel?.latitude && selectedHotel?.longitude) {
+      const anchorQuery = intent.spatialConstraints.hotelNear.toLowerCase();
+      const anchor = allPool.find((p) => textOf(p).includes(anchorQuery));
+      if (anchor && anchor.latitude && anchor.longitude) {
+        anchorName = anchor.name;
+        distanceToAnchorKm =
+          Math.round(haversineKm(selectedHotel.latitude, selectedHotel.longitude, anchor.latitude, anchor.longitude) * 100) / 100;
+        if (distanceToAnchorKm > 2.0) {
+          accommodationStatus = "unverified";
+          errors.push(`Khách sạn ${selectedHotel.name} cách ${anchor.name} ${distanceToAnchorKm}km (vượt ngưỡng 2.0km).`);
+        } else {
+          accommodationStatus = "satisfied";
+        }
+      } else {
+        accommodationStatus = "unverified";
+        errors.push(`Không tìm thấy tọa độ của điểm neo "${intent.spatialConstraints.hotelNear}".`);
+      }
+    } else if (hotelNearRequested && !selectedHotel) {
+      accommodationStatus = "unavailable";
+      unmetRequirements.add(`Không tìm thấy khách sạn phù hợp gần ${intent.spatialConstraints?.hotelNear || "điểm yêu cầu"}.`);
+    } else if (selectedHotel) {
+      accommodationStatus = "satisfied";
+    }
+  }
+
+  // Insert overnight stay only if selectedHotel is valid and no conflict
+  if (selectedHotel && nights > 0 && !isGeoConflict) {
+    for (let i = 0; i < Math.min(nights, finalDays.length); i++) {
+      const day = finalDays[i];
+      const hotelStayActivity: FinalActivity = {
+        time: "22:00",
+        slot: "hotel_stay",
+        placeId: selectedHotel.id,
+        note: `Nghỉ đêm tại khách sạn${distanceToAnchorKm != null ? ` (Cách ${anchorName || "điểm neo"} ${distanceToAnchorKm} km)` : ""}`,
+        filledBy: "backend_fallback",
+        costVnd: 0,
+        costIncludedInAccommodation: true,
+        place: {
+          id: selectedHotel.id,
+          name: selectedHotel.name,
+          category: "HOTEL",
+          tags: selectedHotel.tags,
+          address: selectedHotel.address,
+          avgPriceVnd: hotelPricePerNight,
+          latitude: selectedHotel.latitude,
+          longitude: selectedHotel.longitude,
+        },
+      };
+      day.activities.push(hotelStayActivity);
+    }
+  }
+
+  const accommodation: AccommodationInfo | null = (hotelNearRequested || accommodationLocation || (selectedHotel && nights > 0))
+    ? {
+        required: hotelNearRequested || !!accommodationLocation,
+        status: accommodationStatus,
+        conflictReason,
+        near: intent.spatialConstraints?.hotelNear || null,
+        location: accommodationLocation,
+        hotel: isGeoConflict ? null : selectedHotel,
+        distanceToAnchorKm,
+        anchorName,
+        nights,
+        estimatedCostVnd: isGeoConflict ? null : hotelCost,
+      }
+    : null;
+
+  const activitiesCost = finalDays.reduce((sum, d) => sum + d.estimatedCost, 0);
+  const totalCost = activitiesCost + hotelCost;
+
+  // Final, deterministic checks run on the rendered itinerary
+  const eveningRequirements = getSlotSpecificPrefs(intent, "evening_activity");
+  if (eveningRequirements.length > 0) {
+    for (const day of finalDays) {
+      const evening = day.activities.find((activity) => activity.slot === "evening_activity");
+      if (!evening || !candidateMatchesAnyPreference(evening.place as Place, eveningRequirements)) {
+        unmetRequirements.add(
+          `Day ${day.dayIndex}: evening requirement (${eveningRequirements.join("/")}) was not satisfied.`
+        );
+      }
+    }
+  }
+
+  const renderedActivities = finalDays.flatMap((day) => day.activities);
+  for (const requestedPlace of intent.mustVisitPlaces) {
+    const included = renderedActivities.some((activity) =>
+      candidateMatchesAnyPreference(activity.place as Place, [requestedPlace])
+    );
+    if (!included) {
+      unmetRequirements.add(`Required place "${requestedPlace}" was not included in the itinerary.`);
+    }
+  }
+
+  if (hotelNearRequested && (!selectedHotel || distanceToAnchorKm == null) && !isGeoConflict) {
+    unmetRequirements.add("Hotel proximity requirement could not be verified from canonical place coordinates.");
+  }
+
+  const visibleActivityCost = finalDays.reduce(
+    (sum, day) => sum + day.activities.reduce((daySum, activity) => daySum + activity.costVnd, 0),
+    0
+  );
+  if (visibleActivityCost !== activitiesCost) {
+    errors.push("Cost consistency check failed: daily activity totals do not match activitiesCost.");
+  }
+
+  // ============================================================
+  // Constraints Summary & Budget Status
+  // ============================================================
+  const constraintsSummary: ConstraintItem[] = [];
+
+  // 1. Destination
+  constraintsSummary.push({
+    id: "dest-city",
+    name: `Điểm đến: ${intent.city}`,
+    status: "satisfied",
+    category: "destination",
+    detail: `${intent.days} ngày ${nights > 0 ? `${nights} đêm` : "(trong ngày)"} cho ${intent.people} người`,
+  });
+
+  // 2. Accommodation
+  if (accommodation) {
+    constraintsSummary.push({
+      id: "hotel-req",
+      name: `Chỗ ở / Khách sạn${accommodation.near ? ` (gần ${accommodation.near})` : ""}${accommodation.location ? ` (tại ${accommodation.location})` : ""}`,
+      status: accommodation.status,
+      category: "accommodation",
+      detail:
+        accommodation.status === "conflict"
+          ? (accommodation.conflictReason || "Xung đột địa lý với điểm đến")
+          : accommodation.status === "satisfied"
+            ? (accommodation.hotel ? `${accommodation.hotel.name}${accommodation.distanceToAnchorKm != null ? ` (~${accommodation.distanceToAnchorKm}km)` : ""}` : "Đã chọn khách sạn")
+            : accommodation.status === "unverified"
+              ? "Vị trí khách sạn chưa đạt tiêu chí khoảng cách tối ưu"
+              : "Không tìm thấy khách sạn phù hợp trong dữ liệu",
+    });
+  }
+
+  // 3. Must visit places
+  for (const placeName of intent.mustVisitPlaces) {
+    const matched = renderedActivities.some((a) => candidateMatchesAnyPreference(a.place as Place, [placeName]));
+    const inPool = allPool.some((p) => candidateMatchesAnyPreference(p, [placeName]));
+    constraintsSummary.push({
+      id: `must-visit-${placeName}`,
+      name: `Điểm tham quan: ${placeName}`,
+      status: matched ? "satisfied" : inPool ? "unverified" : "unavailable",
+      category: "activity",
+      detail: matched
+        ? "Đã xếp vào lịch trình"
+        : inPool
+          ? "Có trong cơ sở dữ liệu nhưng chưa xếp vào lịch trình"
+          : `Không tìm thấy địa điểm "${placeName}" tại ${intent.city}`,
+    });
+  }
+
+  // 4. Meal preferences
+  const allMealPrefs = [
+    ...intent.mealPreferences.breakfast.map((m) => ({ name: m, type: "Sáng" })),
+    ...intent.mealPreferences.lunch.map((m) => ({ name: m, type: "Trưa" })),
+    ...intent.mealPreferences.dinner.map((m) => ({ name: m, type: "Tối" })),
+    ...intent.mealPreferences.general.map((m) => ({ name: m, type: "Ẩm thực" })),
+  ];
+  for (const meal of allMealPrefs) {
+    const matched = renderedActivities.some((a) => candidateMatchesAnyPreference(a.place as Place, [meal.name]));
+    const inPool = allPool.some((p) => candidateMatchesAnyPreference(p, [meal.name]));
+    constraintsSummary.push({
+      id: `meal-${meal.type}-${meal.name}`,
+      name: `${meal.type}: ${meal.name}`,
+      status: matched ? "satisfied" : inPool ? "unverified" : "unavailable",
+      category: "meal",
+      detail: matched
+        ? "Đã có quán phục vụ trong lịch trình"
+        : inPool
+          ? "Có quán trong hệ thống nhưng chưa được xếp"
+          : `Không tìm thấy quán phù hợp với món "${meal.name}" tại ${intent.city}`,
+    });
+  }
+
+  // Determine Budget Status
+  const hasConflict = constraintsSummary.some((c) => c.status === "conflict");
+  const budgetStatus: "confirmed" | "incomplete" =
+    hasConflict || (accommodation?.required && accommodation.status !== "satisfied")
+      ? "incomplete"
+      : "confirmed";
+
   return {
     days: finalDays,
+    hotel: isGeoConflict ? null : selectedHotel,
+    accommodation,
+    activitiesCost,
+    hotelCost: isGeoConflict ? 0 : hotelCost,
+    totalCost: isGeoConflict ? activitiesCost : totalCost,
+    budgetStatus,
+    constraintsSummary,
     errors,
     unmetRequirements: Array.from(unmetRequirements),
     stats: {
-      plannerTotal,
+      plannerTotal: totalSlotsInItinerary,
+      plannerAttempted,
       plannerValid,
       plannerHallucinated,
       plannerDuplicate,
       plannerSemanticHard,
       criticCaught,
+      llmFilled: plannerValid,
       backendFilled,
       skippedSlots,
     },

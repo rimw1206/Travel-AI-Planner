@@ -57,10 +57,23 @@ export interface Activity {
   description?: string;
   type: ActivityType;
   costVnd?: number;
+  /** Timeline marker already accounted for in the accommodation summary. */
+  costIncludedInAccommodation?: boolean;
   /** true nếu backend tự lấp chỗ trống do LLM bỏ sót (xem validateAndRepair) */
   filledByFallback?: boolean;
   latitude?: number | null;
   longitude?: number | null;
+}
+
+export interface DayRouteInfo {
+  totalDistanceKm: number;
+  estimatedTravelMinutes: number;
+  segments?: Array<{
+    from: string;
+    to: string;
+    distanceKm: number;
+    estimatedMinutes: number;
+  }>;
 }
 
 export interface DayPlan {
@@ -68,6 +81,7 @@ export interface DayPlan {
   theme?: string;
   estimatedCostVnd: number;
   items: Activity[];
+  route?: DayRouteInfo;
 }
 
 export interface BudgetSummary {
@@ -75,6 +89,7 @@ export interface BudgetSummary {
   estimatedTotalCostVnd: number;
   isOverBudget: boolean;
   overBudgetByVnd: number;
+  status?: "complete" | "incomplete" | "partial";
 }
 
 /** Khớp `PlannerResult.itinerary.stats` — số liệu pipeline, hiển thị ở "engine panel". */
@@ -93,6 +108,29 @@ export interface PlannerStats {
   plannerSelectionRate: number;
 }
 
+export type ConstraintStatus = "satisfied" | "unavailable" | "conflict" | "unverified";
+
+export interface ConstraintItem {
+  id: string;
+  name: string;
+  status: ConstraintStatus;
+  category: "destination" | "meal" | "activity" | "accommodation" | "spatial";
+  detail: string;
+}
+
+export interface AccommodationInfo {
+  required: boolean;
+  status?: ConstraintStatus;
+  conflictReason?: string | null;
+  location?: string | null;
+  near?: string | null;
+  hotel: Place | null;
+  distanceToAnchorKm?: number | null;
+  anchorName?: string | null;
+  nights: number;
+  estimatedCostVnd: number | null;
+}
+
 export interface PlannerResult {
   title: string;
   explanation: string;
@@ -103,8 +141,14 @@ export interface PlannerResult {
     cafeAndSnacks: number;
     attractions: number;
   };
+  hotel?: Place | null;
+  accommodation?: AccommodationInfo | null;
+  activitiesCost?: number;
+  hotelCost?: number;
   days: DayPlan[];
   budgetSummary: BudgetSummary;
+  budgetStatus?: "confirmed" | "incomplete";
+  constraintsSummary?: ConstraintItem[];
   stats?: PlannerStats;
   unmetRequirements?: string[];
   validationErrors?: string[];
