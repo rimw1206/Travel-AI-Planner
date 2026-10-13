@@ -77,14 +77,14 @@ export default function AdminSettingsPage() {
             Cấu hình
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Tham số mặc định cho planner &amp; recommendation engine
+            Tham số mặc định cho lập lịch trình và gợi ý
           </p>
         </div>
 
         <button
           onClick={() =>
             flash(
-              "Không thể lưu: backend chưa có API/bảng lưu cấu hình. Thay đổi chỉ có tác dụng trong phiên trình duyệt này.",
+              "Chưa thể lưu vĩnh viễn — thay đổi chỉ có tác dụng trong phiên làm việc này.",
             )
           }
           className="btn btn-primary"
@@ -94,7 +94,6 @@ export default function AdminSettingsPage() {
         </button>
       </div>
 
-      {/* Cảnh báo chưa hỗ trợ — nói thật thay vì "đã lưu" giả */}
       <div
         role="note"
         className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3"
@@ -104,20 +103,11 @@ export default function AdminSettingsPage() {
         </span>
         <div className="min-w-0">
           <p className="text-sm font-semibold text-amber-900">
-            Trang cấu hình chưa có API lưu (chưa hỗ trợ)
+            Chưa lưu vĩnh viễn
           </p>
           <p className="mt-0.5 text-[13px] leading-relaxed text-amber-800">
-            Schema Prisma không có model{" "}
-            <code className="rounded bg-white/70 px-1 py-0.5 font-mono text-[11px]">
-              Setting
-            </code>{" "}
-            và backend chưa có endpoint ghi cấu hình. Các thay đổi bên dưới chỉ
-            giữ trong phiên trình duyệt và sẽ mất khi tải lại trang. Trọng số
-            scoring đang dùng thật là các preset ở{" "}
-            <code className="rounded bg-white/70 px-1 py-0.5 font-mono text-[11px]">
-              GET /api/planner/presets
-            </code>
-            .
+            Các thay đổi chỉ có tác dụng trong phiên làm việc này và sẽ mất khi
+            tải lại trang.
           </p>
         </div>
       </div>
@@ -179,7 +169,7 @@ export default function AdminSettingsPage() {
               onChange={(v) =>
                 setSettings((s) => ({ ...s, priceFreshnessDays: v }))
               }
-              hint="Verify lại nếu priceUpdatedAt quá hạn — architecture.md mục 8"
+              hint="Giá quá hạn sẽ được xác minh lại"
             />
           </div>
         </section>
@@ -200,8 +190,7 @@ export default function AdminSettingsPage() {
 
           <div className="p-5">
             <p className="text-[13px] leading-relaxed text-slate-600">
-              Tỉ lệ phân bổ tổng ngân sách cho từng hạng mục — khớp mục 4.3
-              trong architecture.md.
+            Tỉ lệ phân bổ tổng ngân sách cho từng hạng mục.
             </p>
 
             <div className="mt-4 space-y-4">
@@ -269,7 +258,7 @@ export default function AdminSettingsPage() {
               <span className="text-brand-600">
                 <IconSettings size={16} />
               </span>
-              Trọng số Recommendation Engine
+              Trọng số xếp hạng gợi ý
             </h2>
 
             <button
@@ -287,11 +276,7 @@ export default function AdminSettingsPage() {
 
           <div className="p-5">
             <p className="text-[13px] leading-relaxed text-slate-600">
-              Trọng số weighted scoring. Backend đã có preset sẵn ở{" "}
-              <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">
-                GET /api/planner/presets
-              </code>{" "}
-              (Tiết kiệm / Ẩm thực / Khám phá / Cân bằng).
+            Điều chỉnh mức độ ưu tiên của từng tiêu chí khi xếp hạng gợi ý.
             </p>
 
             <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">

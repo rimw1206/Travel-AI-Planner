@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { DayPlan } from "../lib/types";
 import { TYPE_STYLE, DEFAULT_TYPE_STYLE } from "./ItineraryTimeline";
-import { IconMap, IconPin, IconInfo, IconRoute } from "./Icons";
+import { IconMap, IconPin } from "./Icons";
 
 /**
  * Bản đồ tổng quan hành trình.
@@ -171,27 +171,6 @@ export default function MapView({ days }: { days?: DayPlan[] }) {
         </div>
       </div>
 
-      {/* Ghi chú tích hợp */}
-      <div className="flex items-start gap-2.5 border-t border-slate-100 bg-slate-50/50 px-5 py-3.5">
-        <span className="mt-0.5 shrink-0 text-slate-400">
-          <IconInfo size={15} />
-        </span>
-        <p className="text-xs leading-relaxed text-slate-500">
-          Sơ đồ minh hoạ lộ trình theo thứ tự. Backend đã sẵn sàng endpoint{" "}
-          <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[11px] text-slate-700">
-            /api/map/directions
-          </code>{" "}
-          và{" "}
-          <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[11px] text-slate-700">
-            /api/map/distance-matrix
-          </code>{" "}
-          để thay bằng toạ độ thật — xem{" "}
-          <span className="inline-flex items-center gap-1 font-medium text-brand-600">
-            <IconRoute size={12} /> vietmapService
-          </span>
-          .
-        </p>
-      </div>
     </div>
   );
 }

@@ -168,7 +168,7 @@ export default function AdminItinerariesPage() {
         </div>
 
         <button
-          onClick={() => flash("Tạo lịch trình chạy từ trang chính (pipeline AI).")}
+          onClick={() => flash("Tạo lịch trình mới từ trang chính.")}
           className="btn btn-primary"
         >
           <IconPlus size={16} />
@@ -238,19 +238,6 @@ export default function AdminItinerariesPage() {
         emptyTitle={loading ? "Đang tải…" : "Chưa có lịch trình"}
         emptyDesc="Không có hành trình khớp với tìm kiếm."
         onDelete={handleDelete}
-        footer={
-          <span className="flex items-center gap-1.5">
-            <IconRoute size={12} />
-            GET{" "}
-            <code className="rounded bg-slate-200/70 px-1 font-mono text-[11px]">
-              /api/admin/trips
-            </code>{" "}
-            · DELETE{" "}
-            <code className="rounded bg-slate-200/70 px-1 font-mono text-[11px]">
-              /api/trips/:id
-            </code>
-          </span>
-        }
       />
     </div>
   );

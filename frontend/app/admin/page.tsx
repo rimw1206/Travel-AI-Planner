@@ -8,10 +8,8 @@ import {
   IconStarFilled,
   IconUser,
   IconAlert,
-  IconShield,
   IconWallet,
   IconChart,
-  IconCheck,
 } from "../../components/Icons";
 import { apiFetch } from "../../lib/auth";
 import { formatVND, formatDateVN } from "../../lib/format";
@@ -186,60 +184,6 @@ export default function AdminDashboard() {
               </li>
             )}
 
-            {/* Trạng thái bảo mật — đã có middleware thật */}
-            <li className="flex items-start gap-3 bg-emerald-50/50 px-5 py-4">
-              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-emerald-600 ring-1 ring-emerald-200">
-                <IconShield size={15} />
-              </span>
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-900">
-                  Khu vực quản trị đã được bảo vệ
-                </p>
-                <p className="mt-0.5 text-[13px] leading-relaxed text-slate-600">
-                  Mọi endpoint{" "}
-                  <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px]">
-                    /api/admin/*
-                  </code>{" "}
-                  đều đi qua{" "}
-                  <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px]">
-                    requireAdmin
-                  </code>{" "}
-                  (401 nếu chưa đăng nhập, 403 nếu không phải ADMIN) — xem
-                  backend/src/middleware/auth.ts.
-                </p>
-              </div>
-            </li>
-
-            {/* Trạng thái tích hợp Review & Post */}
-            <li className="flex items-start gap-3 bg-slate-50 px-5 py-4">
-              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-emerald-600 ring-1 ring-slate-200">
-                <IconCheck size={15} />
-              </span>
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-900">
-                  Review &amp; Post đã có API thật
-                </p>
-                <p className="mt-0.5 text-[13px] leading-relaxed text-slate-600">
-                  Đánh giá:{" "}
-                  <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px]">
-                    GET /api/admin/reviews
-                  </code>{" "}
-                  ·{" "}
-                  <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px]">
-                    PATCH /api/admin/reviews/:id/status
-                  </code>
-                  . Bài viết:{" "}
-                  <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px]">
-                    /api/posts
-                  </code>{" "}
-                  kèm bình luận trong bảng{" "}
-                  <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px]">
-                    Comment
-                  </code>
-                  .
-                </p>
-              </div>
-            </li>
           </ul>
         </section>
 

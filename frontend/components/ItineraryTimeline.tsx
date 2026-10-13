@@ -4,7 +4,6 @@ import {
   activityIcon,
   IconClock,
   IconPin,
-  IconSparkles,
 } from "./Icons";
 
 export type { Activity, DayPlan };
@@ -203,16 +202,10 @@ function ActivityRow({
           </p>
         )}
 
-        {/* Ghi chú / nguồn lấp chỗ */}
-        {(item.filledByFallback || (item.description && cost === 0)) && (
+        {/* Ghi chú chi phí */}
+        {item.description && cost === 0 && !item.costIncludedInAccommodation && (
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 pt-2.5 text-[11px] text-slate-400">
-            {item.filledByFallback && (
-              <span className="flex items-center gap-1 text-amber-600">
-                <IconSparkles size={12} />
-                Backend tự lấp chỗ trống do LLM bỏ sót
-              </span>
-            )}
-            {cost === 0 && !item.costIncludedInAccommodation && <span>Không phát sinh chi phí</span>}
+            <span>Không phát sinh chi phí</span>
           </div>
         )}
       </div>

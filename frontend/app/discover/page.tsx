@@ -10,7 +10,6 @@ import {
   IconList,
   IconPin,
   IconStarFilled,
-  IconTrend,
   IconAlert,
 } from "../../components/Icons";
 import { CITIES, CATEGORIES } from "../../lib/mockPlaces";
@@ -128,11 +127,7 @@ export default function DiscoverPage() {
             Địa điểm theo thành phố
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-            Dữ liệu từ PostgreSQL qua{" "}
-            <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[11px] text-slate-700">
-              GET /api/destinations
-            </code>{" "}
-            — lọc theo danh mục, thành phố, đánh giá và ngân sách.
+            Lọc theo danh mục, thành phố, đánh giá và ngân sách.
           </p>
         </div>
 
@@ -438,25 +433,6 @@ export default function DiscoverPage() {
           </div>
         )}
 
-        {/* Ghi chú kỹ thuật */}
-        <div className="mt-10 rounded-xl border border-slate-200 bg-white p-5">
-          <p className="eyebrow flex items-center gap-1.5 text-slate-400">
-            <IconTrend size={12} /> Nguồn dữ liệu
-          </p>
-          <p className="mt-2 text-[13px] leading-relaxed text-slate-600">
-            Địa điểm đọc trực tiếp từ bảng{" "}
-            <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">
-              Place
-            </code>{" "}
-            trong PostgreSQL ({result.pagination.total} bản ghi khớp bộ lọc hiện
-            tại). Giá hiển thị kèm{" "}
-            <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">
-              priceSource
-            </code>{" "}
-            để phân biệt giá đã xác minh bằng grounding với giá ước lượng offline
-            — đúng nguyên tắc trong architecture.md mục 5.
-          </p>
-        </div>
       </main>
     </div>
   );

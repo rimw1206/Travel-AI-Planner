@@ -65,8 +65,11 @@ export default function HomePage() {
       setResult(adaptPlan(res, message));
       setSource("live");
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : "lỗi không xác định";
-      const missingDestinationData = errorMessage.includes("Chưa có dữ liệu địa điểm");
+      const errorMessage =
+        err instanceof Error ? err.message : "lỗi không xác định";
+      const missingDestinationData = errorMessage.includes(
+        "Chưa có dữ liệu địa điểm",
+      );
       setResult(missingDestinationData ? null : MOCK_PLANNER_RESULT);
       setSource(missingDestinationData ? "live" : "sample");
       setNotice(
@@ -125,9 +128,8 @@ export default function HomePage() {
             </h1>
 
             <p className="mx-auto mt-4 max-w-2xl text-[15px] leading-relaxed text-slate-600 sm:text-base">
-              Nhập ngôn ngữ tự nhiên — Hệ thống kết hợp Agent Intent, Closed-World RAG,
-              Planner Self-Review, Backend Repair tất định và Tối ưu hoá cung đường di chuyển.
-              Không bịa đặt địa điểm, bám sát yêu cầu.
+              Nhập ngôn ngữ tự nhiên — Hệ thống kết hợp Agent Intent Tối ưu hoá
+              cung đường di chuyển. Không bịa đặt địa điểm, bám sát yêu cầu.
             </p>
           </div>
 
@@ -212,13 +214,23 @@ export default function HomePage() {
       {/* ============ Kết quả ============ */}
       {phase === "done" && !result && notice && (
         <section className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
-          <div role="alert" className="card border-amber-200 bg-amber-50 p-6 text-center">
+          <div
+            role="alert"
+            className="card border-amber-200 bg-amber-50 p-6 text-center"
+          >
             <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-amber-700">
               <IconShield size={19} />
             </span>
-            <h2 className="mt-3 text-base font-semibold text-slate-900">Chưa thể tạo lịch trình</h2>
-            <p className="mt-2 text-sm leading-relaxed text-amber-900">{notice}</p>
-            <button onClick={reset} className="mt-5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">
+            <h2 className="mt-3 text-base font-semibold text-slate-900">
+              Chưa thể tạo lịch trình
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-amber-900">
+              {notice}
+            </p>
+            <button
+              onClick={reset}
+              className="mt-5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700"
+            >
               Chọn điểm đến khác
             </button>
           </div>
@@ -266,7 +278,9 @@ export default function HomePage() {
                         </span>
                         {result.accommodation?.distanceToAnchorKm != null && (
                           <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                            📍 Cách {result.accommodation.anchorName || "điểm neo"} {result.accommodation.distanceToAnchorKm} km
+                            📍 Cách{" "}
+                            {result.accommodation.anchorName || "điểm neo"}{" "}
+                            {result.accommodation.distanceToAnchorKm} km
                           </span>
                         )}
                       </div>
@@ -518,22 +532,28 @@ function ResultHeader({
       {/* Trạng thái ràng buộc & yêu cầu */}
       {result.constraintsSummary && result.constraintsSummary.length > 0 && (
         <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
-          <p className="eyebrow text-slate-500 mb-2.5">Kiểm định ràng buộc yêu cầu (4-State Constraints)</p>
+          <p className="eyebrow text-slate-500 mb-2.5">
+            Kiểm định ràng buộc yêu cầu (4-State Constraints)
+          </p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {result.constraintsSummary.map((c) => {
-              const badgeStyle = {
-                satisfied: "bg-emerald-50 text-emerald-700 border-emerald-200",
-                unavailable: "bg-amber-50 text-amber-700 border-amber-200",
-                conflict: "bg-rose-50 text-rose-700 border-rose-200 font-bold",
-                unverified: "bg-purple-50 text-purple-700 border-purple-200",
-              }[c.status] || "bg-slate-50 text-slate-700 border-slate-200";
+              const badgeStyle =
+                {
+                  satisfied:
+                    "bg-emerald-50 text-emerald-700 border-emerald-200",
+                  unavailable: "bg-amber-50 text-amber-700 border-amber-200",
+                  conflict:
+                    "bg-rose-50 text-rose-700 border-rose-200 font-bold",
+                  unverified: "bg-purple-50 text-purple-700 border-purple-200",
+                }[c.status] || "bg-slate-50 text-slate-700 border-slate-200";
 
-              const statusText = {
-                satisfied: "Đáp ứng",
-                unavailable: "Chưa có tại điểm đến",
-                conflict: "Xung đột địa lý",
-                unverified: "Chưa tối ưu",
-              }[c.status] || c.status;
+              const statusText =
+                {
+                  satisfied: "Đáp ứng",
+                  unavailable: "Chưa có tại điểm đến",
+                  conflict: "Xung đột địa lý",
+                  unverified: "Chưa tối ưu",
+                }[c.status] || c.status;
 
               return (
                 <div
@@ -541,10 +561,16 @@ function ResultHeader({
                   className="flex items-start justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/60 p-2.5 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-semibold text-slate-800 truncate">{c.name}</p>
-                    <p className="mt-0.5 text-[11px] text-slate-500">{c.detail}</p>
+                    <p className="font-semibold text-slate-800 truncate">
+                      {c.name}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      {c.detail}
+                    </p>
                   </div>
-                  <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${badgeStyle}`}>
+                  <span
+                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${badgeStyle}`}
+                  >
                     {statusText}
                   </span>
                 </div>
@@ -607,7 +633,7 @@ function EnginePanel({
         ))}
       </div>
 
-      {hasIssues && (
+      {/* {hasIssues && (
         <div className="border-t border-slate-100 p-5">
           <div className="flex items-start gap-2.5">
             <span className="mt-0.5 shrink-0 text-amber-500">
@@ -638,7 +664,7 @@ function EnginePanel({
             </div>
           </div>
         </div>
-      )}
+      )} */}
     </section>
   );
 }
@@ -660,7 +686,10 @@ function Footer() {
           <a href="#result" className="transition-colors hover:text-brand-600">
             Lịch trình
           </a>
-          <a href="/my-trips" className="transition-colors hover:text-brand-600">
+          <a
+            href="/my-trips"
+            className="transition-colors hover:text-brand-600"
+          >
             Chuyến đi của tôi
           </a>
           <a href="/shared" className="transition-colors hover:text-brand-600">
@@ -772,14 +801,22 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
     skippedSlots: raw.skippedSlots ?? 0,
     hallucinations: hallucinated,
     hardCaught: semanticHard,
-    plannerSelectionRate: plannerTotal ? (raw.llmFilled ?? plannerValid) / plannerTotal : 0,
+    plannerSelectionRate: plannerTotal
+      ? (raw.llmFilled ?? plannerValid) / plannerTotal
+      : 0,
   };
 
   // Ước tính trần ngân sách tham khảo theo mức phân loại (VND/người/ngày)
   const perPersonDaily =
-    intent.budget === "low" ? 500000 : intent.budget === "high" ? 2000000 : 1000000;
-  const targetBudget = perPersonDaily * (intent.people || 2) * (intent.days || 1);
-  const isBudgetIncomplete = itinerary.budgetStatus === "incomplete" || hasRequirementIssues;
+    intent.budget === "low"
+      ? 500000
+      : intent.budget === "high"
+        ? 2000000
+        : 1000000;
+  const targetBudget =
+    perPersonDaily * (intent.people || 2) * (intent.days || 1);
+  const isBudgetIncomplete =
+    itinerary.budgetStatus === "incomplete" || hasRequirementIssues;
   const isOver = !isBudgetIncomplete && total > targetBudget;
 
   const visibleEstimatedCost = isBudgetIncomplete
@@ -810,7 +847,8 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
     stats,
     unmetRequirements:
       itinerary.unmetRequirements ?? res.meta?.unmetRequirements ?? [],
-    validationErrors: itinerary.validationErrors ?? res.meta?.validationErrors ?? [],
+    validationErrors:
+      itinerary.validationErrors ?? res.meta?.validationErrors ?? [],
   };
 }
 

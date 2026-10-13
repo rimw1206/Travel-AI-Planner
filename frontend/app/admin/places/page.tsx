@@ -5,10 +5,8 @@ import Link from "next/link";
 import AdminTable, { type Column } from "../../../components/AdminTable";
 import {
   IconPlus,
-  IconDatabase,
   IconUpload,
   IconShield,
-  IconEdit,
 } from "../../../components/Icons";
 import { CITIES } from "../../../lib/mockPlaces";
 import { apiFetch } from "../../../lib/auth";
@@ -199,10 +197,7 @@ export default function AdminPlacesPage() {
             Địa điểm
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            {loading ? "Đang tải…" : `${places.length} bản ghi`} · model{" "}
-            <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[11px]">
-              Place
-            </code>
+            {loading ? "Đang tải…" : `${places.length} bản ghi`}
           </p>
         </div>
 
@@ -210,7 +205,7 @@ export default function AdminPlacesPage() {
           <button
             onClick={() =>
               flash(
-                "Nạp CSV bằng script backend: `npm run import:places` (không chạy từ trình duyệt).",
+                "Nhập CSV được thực hiện ở phía máy chủ.",
               )
             }
             className="btn btn-secondary"
@@ -260,34 +255,7 @@ export default function AdminPlacesPage() {
         emptyDesc="Thử từ khóa khác hoặc thêm địa điểm mới."
         onEdit={(p) => setEditing(p)}
         onDelete={handleDelete}
-        footer={
-          <span className="flex items-center gap-1.5">
-            <IconDatabase size={12} />
-            GET / POST / PUT / DELETE{" "}
-            <code className="rounded bg-slate-200/70 px-1 font-mono text-[11px]">
-              /api/destinations
-            </code>
-          </span>
-        }
       />
-
-      {/* Ghi chú */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <p className="eyebrow flex items-center gap-1.5 text-slate-400">
-          <IconEdit size={12} /> Về script nạp dữ liệu
-        </p>
-        <p className="mt-2 text-[13px] leading-relaxed text-slate-600">
-          Nút Import CSV không upload file từ trình duyệt. Backend có sẵn{" "}
-          <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">
-            npm run import:places
-          </code>{" "}
-          (CSV) và{" "}
-          <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">
-            npm run import:google
-          </code>{" "}
-          (Google Places) — chạy từ thư mục backend.
-        </p>
-      </div>
 
       {/* Modal tạo/sửa */}
       {(creating || editing) && (

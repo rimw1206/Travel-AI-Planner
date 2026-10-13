@@ -8,7 +8,6 @@ import CommentThread from "../../components/CommentThread";
 import { apiFetch, useAuth } from "../../lib/auth";
 import {
   IconHeart,
-  IconComment,
   IconTrend,
   IconPin,
   IconCalendar,
@@ -342,22 +341,7 @@ export default function CommunityPage() {
                 </Link>
               ))}
           </div>
-        </section>
-
-        {/* Ghi chú kỹ thuật */}
-        <div className="mt-10 rounded-xl border border-slate-200 bg-white p-5">
-          <p className="eyebrow flex items-center gap-1.5 text-slate-400">
-            <IconComment size={12} /> Trạng thái tích hợp
-          </p>
-          <p className="mt-2 text-[13px] leading-relaxed text-slate-600">
-            Bảng tin lấy thật từ{" "}
-            <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">GET /api/posts</code>;
-            mỗi user chỉ thích1 lần (bảng <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">PostLike</code>);
-            bình luận lưu thật trong <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">Comment</code>;
-            đăng bài / thích / bình luận đều cần đăng nhập.
-          </p>
-        </div>
-      </main>
+        </section>      </main>
     </div>
   );
 }

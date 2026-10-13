@@ -120,10 +120,8 @@ export default function AdminLayout({
                 <span className="mt-0.5 shrink-0 text-emerald-600">
                   <IconShield size={14} />
                 </span>
-                <p className="text-[11.5px] leading-relaxed text-emerald-800">
-                  Đang đăng nhập: {""}
-                  <strong className="font-semibold">{user.email}</strong> — API
-                  quản trị được bảo vệ bằng <code className="rounded bg-white/60 px-1 font-mono text-[10.5px]">requireAdmin</code>.
+                <p className="text-[11.5px] leading-relaxed text-emerald-800">                  Đang đăng nhập: {" "}
+                  <strong className="font-semibold">{user.email}</strong>
                 </p>
               </div>
 

@@ -105,7 +105,7 @@ export default function BudgetSummary({
           </div>
         )}
         {/* 3 số liệu */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {/* <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <p className="eyebrow text-slate-400">Ngân sách</p>
             <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
@@ -144,7 +144,7 @@ export default function BudgetSummary({
               {isIncomplete ? "Chưa xác định" : formatVND(isOverBudget ? overBudgetByVnd : remaining)}
             </p>
           </div>
-        </div>
+        </div> */}
 
         {/* Thanh tiến độ */}
         <div className="mt-5">

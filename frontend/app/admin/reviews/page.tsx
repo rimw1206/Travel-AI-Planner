@@ -5,7 +5,6 @@ import Link from "next/link";
 import AdminTable, { type Column } from "../../../components/AdminTable";
 import { apiFetch } from "../../../lib/auth";
 import {
-  IconStarFilled,
   IconShield,
   IconCheck,
   IconAlert,
@@ -300,13 +299,6 @@ export default function AdminReviewsPage() {
               {filtered.filter((r) => r.status === "pending").length} cần duyệt
             </span>
           ) : null
-        }
-        footer={
-          <span className="flex items-center gap-1.5">
-            <IconStarFilled size={12} />
-            Dữ liệu thật từ GET /api/admin/reviews — trạng thái ghi qua PATCH
-            /api/admin/reviews/:id/status
-          </span>
         }
       />
 

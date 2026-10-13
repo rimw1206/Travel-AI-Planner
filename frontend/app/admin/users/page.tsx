@@ -258,12 +258,12 @@ export default function AdminUsersPage() {
         </span>
         <div>
           <p className="text-sm font-semibold text-slate-900">
-            Đã có phân quyền thật
+            Quản lý tài khoản
           </p>
           <p className="mt-1 text-[13px] leading-relaxed text-slate-700">
-            Toàn bộ endpoint quản trị yêu cầu <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px]">role=ADMIN</code>;
-            đổi vai trò và khóa tài khoản ghi thẳng vào database.
-            Không hỗ trợ xóa tài khoản — dùng <strong>Khóa</strong> để chặn đăng nhập mà giữ dữ liệu.
+            Đổi vai trò và khóa tài khoản được lưu vĩnh viễn. Trang không có
+            chức năng xóa — dùng <strong>Khóa</strong> để chặn đăng nhập mà giữ
+            dữ liệu.
           </p>
         </div>
       </div>
@@ -304,13 +304,6 @@ export default function AdminUsersPage() {
         }
         emptyTitle={loading ? "Đang tải…" : "Không tìm thấy người dùng"}
         emptyDesc="Thử từ khóa khác."
-        footer={
-          <span className="flex items-center gap-1.5">
-            <IconUser size={12} />
-            Dữ liệu thật từ GET /api/admin/users — đổi vai trò / khóa qua
-            PATCH /api/admin/users/:id
-          </span>
-        }
       />
     </div>
   );
