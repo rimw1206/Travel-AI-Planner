@@ -99,6 +99,9 @@ export interface PlannerStats {
   plannerHallucinated: number;
   plannerDuplicate: number;
   plannerSemanticHard: number;
+  canonicalMismatchCount?: number;
+  slotCategoryMismatchCount?: number;
+  hardConstraintSatisfactionRate?: number;
   criticCaught: number;
   llmFilled: number;
   backendFilled: number;

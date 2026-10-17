@@ -39,17 +39,9 @@ export async function buildPlacePool(intent: ExtractedIntent): Promise<PlacePool
   // explicitly requested a hotel in another city.
   if (
     intent.spatialConstraints?.accommodationLocation &&
-    intent.spatialConstraints.accommodationLocation !== intent.city
+    intent.spatialConstraints.accommodationLocation.toLowerCase() !== intent.city.toLowerCase()
   ) {
     hotels = [];
-  }
-  if (
-    intent.spatialConstraints?.diningLocation &&
-    intent.spatialConstraints.diningLocation !== intent.city
-  ) {
-    // Preserve the requested food/drink location; never replace it with a
-    // restaurant in the itinerary city.
-    restaurants = [];
   }
 
   // ============================================================

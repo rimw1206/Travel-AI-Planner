@@ -1,0 +1,69 @@
+name,category,city,address,latitude,longitude,priceLevel,avgPriceVnd,description
+Cầu Rồng,attraction,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0609,108.227,1,60000,Cầu Rồng - attraction tại Đà Nẵng.
+Bà Nà Hills,attraction,Đà Nẵng,"Xã Bà Nà, Thành phố Đà Nẵng",15.9974,107.9892,1,60000,Bà Nà Hills - attraction tại Đà Nẵng.
+Bãi Biển Mỹ Khê,attraction,Đà Nẵng,"Phường Mỹ An, Thành phố Đà Nẵng",16.0565,108.2475,1,0,Bãi Biển Mỹ Khê - attraction tại Đà Nẵng.
+Ngũ Hành Sơn,attraction,Đà Nẵng,"Phường Hòa Hải, Thành phố Đà Nẵng",15.9734,108.2649,1,40000,Ngũ Hành Sơn - attraction tại Đà Nẵng.
+Bán Đảo Sơn Trà,attraction,Đà Nẵng,"Phường Sơn Trà, Thành phố Đà Nẵng",16.106,108.2763,1,0,Bán Đảo Sơn Trà - attraction tại Đà Nẵng.
+Công Viên Apec,attraction,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0581055,108.2232435,1,0,Công Viên Apec - attraction tại Đà Nẵng.
+Công Viên K20,attraction,Đà Nẵng,"Phường Ngũ Hành Sơn, Thành phố Đà Nẵng",16.0225666,108.2430453,1,0,Công Viên K20 - attraction tại Đà Nẵng.
+Chùa Linh Ứng Sơn Trà,historical,Đà Nẵng,"Phường Sơn Trà, Thành phố Đà Nẵng",16.1036,108.2791,1,0,Chùa Linh Ứng Sơn Trà - historical tại Đà Nẵng.
+Bảo Tàng Chăm,cultural,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0612,108.2232,1,0,Bảo Tàng Chăm - cultural tại Đà Nẵng.
+Bảo Tàng Đà Nẵng,cultural,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0764462,108.2214867,1,0,Bảo Tàng Đà Nẵng - cultural tại Đà Nẵng.
+Bảo Tàng Hồ Chí Minh,cultural,Đà Nẵng,"Phường Hòa Cường, Thành phố Đà Nẵng",16.049034850103002,108.21751939364765,1,0,Bảo Tàng Hồ Chí Minh - cultural tại Đà Nẵng.
+Bảo Tàng Quân Khu 5,cultural,Đà Nẵng,"Phường Hòa Cường, Thành phố Đà Nẵng",16.04870371100003,108.21766785700004,1,0,Bảo Tàng Quân Khu 5 - cultural tại Đà Nẵng.
+Chợ Hàn,cultural,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0724,108.2239,1,0,Chợ Hàn - cultural tại Đà Nẵng.
+Chợ Cồn,cultural,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0694,108.212,1,0,Chợ Cồn - cultural tại Đà Nẵng.
+Chợ Đêm Helio,cultural,Đà Nẵng,"Phường Hòa Cường, Thành phố Đà Nẵng",16.0372437,108.2244814,1,0,Chợ Đêm Helio - cultural tại Đà Nẵng.
+Nem Lụi Bé Na,restaurant,Đà Nẵng,"Phường Thanh Khê, Thành phố Đà Nẵng",16.0698871275839,108.206890257531,2,144000,Nem Lụi Bé Na - restaurant tại Đà Nẵng.
+Nem Lụi Dư Học Chợ,restaurant,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0680853333333,108.223502666667,2,144000,Nem Lụi Dư Học Chợ - restaurant tại Đà Nẵng.
+Nem Lụi Điện Biên Phủ,restaurant,Đà Nẵng,"Phường Thanh Khê, Thành phố Đà Nẵng",16.06598761,108.2063948,2,144000,Nem Lụi Điện Biên Phủ - restaurant tại Đà Nẵng.
+Bánh Xèo Phượng,restaurant,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0785556,108.230256,2,144000,Bánh Xèo Phượng - restaurant tại Đà Nẵng.
+Lẩu Nướng Ikun,restaurant,Đà Nẵng,"Phường Cẩm Lệ, Thành phố Đà Nẵng",16.0317815,108.2117447,2,144000,Lẩu Nướng Ikun - restaurant tại Đà Nẵng.
+Lẩu Nướng Busan,restaurant,Đà Nẵng,"Phường Hòa Cường, Thành phố Đà Nẵng",16.036861,108.2114285,2,144000,Lẩu Nướng Busan - restaurant tại Đà Nẵng.
+Quán Bún Phở Bà Bông,restaurant,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0648122,108.2324325,2,100000,Quán Bún Phở Bà Bông - restaurant tại Đà Nẵng.
+Phở Bụt Vegan - Quán Chay Da Nang,restaurant,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0566024,108.2412661,2,100000,Phở Bụt Vegan - Quán Chay Da Nang - restaurant tại Đà Nẵng.
+Quán Chay Phượng Hồng,restaurant,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.05665695,108.2373436,2,80000,Quán Chay Phượng Hồng - restaurant tại Đà Nẵng.
+Quán Chay Tịnh Lạc,restaurant,Đà Nẵng,"Phường An Khê, Thành phố Đà Nẵng",16.057986,108.183006,2,80000,Quán Chay Tịnh Lạc - restaurant tại Đà Nẵng.
+Quán Cơm Phượng,restaurant,Đà Nẵng,"Phường Sơn Trà, Thành phố Đà Nẵng",16.0937242990525,108.246819748409,2,80000,Quán Cơm Phượng - restaurant tại Đà Nẵng.
+Quán Cơm Phương,restaurant,Đà Nẵng,"Phường Liên Chiểu, Thành phố Đà Nẵng",16.0787910589422,108.124102553791,2,80000,Quán Cơm Phương - restaurant tại Đà Nẵng.
+Cơm Gà Wow Cơm Gà,restaurant,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0651367,108.2305542,2,80000,Cơm Gà Wow Cơm Gà - restaurant tại Đà Nẵng.
+Quán Ăn Ngon Thị Hoa,restaurant,Đà Nẵng,"Phường Ngũ Hành Sơn, Thành phố Đà Nẵng",16.048467,108.246004,2,80000,Quán Ăn Ngon Thị Hoa - restaurant tại Đà Nẵng.
+Lò Bánh Mỳ HeraBakery,bakery,Đà Nẵng,"Phường Hòa Khánh, Thành phố Đà Nẵng",16.0604478805008,108.167103230953,1,50000,Lò Bánh Mỳ HeraBakery - bakery tại Đà Nẵng.
+Miu Tiệm Bánh Ngọt,bakery,Đà Nẵng,"Phường Cẩm Lệ, Thành phố Đà Nẵng",16.023713,108.2109821,1,50000,Miu Tiệm Bánh Ngọt - bakery tại Đà Nẵng.
+Quán Cafe Phương,cafe,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.06496,108.2325,2,50000,Quán Cafe Phương - cafe tại Đà Nẵng.
+Quán Nhậu Phương,bar,Đà Nẵng,"Phường Hòa Khánh, Thành phố Đà Nẵng",16.0668174169243,108.151835672728,3,240000,Quán Nhậu Phương - bar tại Đà Nẵng.
+Quán Nhậu Quân,bar,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0660026,108.2319055,3,240000,Quán Nhậu Quân - bar tại Đà Nẵng.
+Number1 Rooftop Bar,bar,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0605416,108.2309435,3,200000,Number1 Rooftop Bar - bar tại Đà Nẵng.
+Hair Of The Dog Bar Da Nang,bar,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.06612908300002,108.22399867800004,3,200000,Hair Of The Dog Bar Da Nang - bar tại Đà Nẵng.
+Da Nang Rooftop-An Thượng Bar,bar,Đà Nẵng,"Phường Ngũ Hành Sơn, Thành phố Đà Nẵng",16.0493728741809,108.246909370414,3,200000,Da Nang Rooftop-An Thượng Bar - bar tại Đà Nẵng.
+Blackout Rooftop Bar,bar,Đà Nẵng,"Phường Sơn Trà, Thành phố Đà Nẵng",16.0807577,108.246822,3,200000,Blackout Rooftop Bar - bar tại Đà Nẵng.
+Canvas Sailing Rooftop Bar,bar,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0663629,108.2450154,3,200000,Canvas Sailing Rooftop Bar - bar tại Đà Nẵng.
+Flower Hotel Đà Nẵng,hotel,Đà Nẵng,"Phường Ngũ Hành Sơn, Thành phố Đà Nẵng",16.0518161,108.2456525,3,960000,Flower Hotel Đà Nẵng - hotel tại Đà Nẵng.
+Sen Boutique Hotel Da Nang,hotel,Đà Nẵng,"Phường Ngũ Hành Sơn, Thành phố Đà Nẵng",16.05542919800007,108.24522204400006,3,960000,Sen Boutique Hotel Da Nang - hotel tại Đà Nẵng.
+Khách Sạn 4 Sao Ma Belle,hotel,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0773419,108.243621,3,960000,Khách Sạn 4 Sao Ma Belle - hotel tại Đà Nẵng.
+Central Boutique Hotel,hotel,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0574008,108.2222063,3,960000,Central Boutique Hotel - hotel tại Đà Nẵng.
+Danang Boutique Hotel,hotel,Đà Nẵng,"Phường Thanh Khê, Thành phố Đà Nẵng",16.0604511,108.2135862,3,960000,Danang Boutique Hotel - hotel tại Đà Nẵng.
+Homestay Đà Nẵng Mint,homestay,Đà Nẵng,"Phường Ngũ Hành Sơn, Thành phố Đà Nẵng",16.048938,108.239078,1,420000,Homestay Đà Nẵng Mint - homestay tại Đà Nẵng.
+Homestay Đà Nẵng Mai,homestay,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.058391,108.244,1,420000,Homestay Đà Nẵng Mai - homestay tại Đà Nẵng.
+Homestay Đà Nẵng Loving,homestay,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0759624,108.241591,1,420000,Homestay Đà Nẵng Loving - homestay tại Đà Nẵng.
+Nhà Nghỉ Đà Nẵng Hostel,homestay,Đà Nẵng,"Phường Ngũ Hành Sơn, Thành phố Đà Nẵng",16.038844,108.2463299,1,420000,Nhà Nghỉ Đà Nẵng Hostel - homestay tại Đà Nẵng.
+Nhà Nghỉ Đà Nẵng Backpackers,homestay,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.069730271000026,108.22110516600009,1,420000,Nhà Nghỉ Đà Nẵng Backpackers - homestay tại Đà Nẵng.
+Villa Resort Đà Nẵng Abogo,resort,Đà Nẵng,"Phường Ngũ Hành Sơn, Thành phố Đà Nẵng",16.0484553,108.2465767,4,1800000,Villa Resort Đà Nẵng Abogo - resort tại Đà Nẵng.
+Villa Biển Đà Nẵng,resort,Đà Nẵng,"Phường Hòa Khánh, Thành phố Đà Nẵng",16.0825696,108.1571606,4,1800000,Villa Biển Đà Nẵng - resort tại Đà Nẵng.
+Luxury Tropical Forama Resort Đà Nẵng,resort,Đà Nẵng,"Phường Ngũ Hành Sơn, Thành phố Đà Nẵng",16.038054,108.251678,4,1800000,Luxury Tropical Forama Resort Đà Nẵng - resort tại Đà Nẵng.
+Khu Nghỉ Dưỡng Biển Đông,resort,Đà Nẵng,"Phường Sơn Trà, Thành phố Đà Nẵng",16.103757853000047,108.28477128800006,4,1800000,Khu Nghỉ Dưỡng Biển Đông - resort tại Đà Nẵng.
+Cầu Vàng Bà Nà Hills,attraction,Đà Nẵng,"Xã Bà Nà, Thành phố Đà Nẵng",15.9996,107.9903,1,800000,Cầu Vàng Bà Nà Hills - attraction tại Đà Nẵng.
+Chợ Đêm Đà Nẵng,cultural,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0676,108.2226,1,0,Chợ Đêm Đà Nẵng - cultural tại Đà Nẵng.
+Mì Quảng Bà Mua,restaurant,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0731,108.2193,2,50000,Mì Quảng Bà Mua - restaurant tại Đà Nẵng.
+Mì Quảng 1A,restaurant,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0713,108.2224,2,50000,Mì Quảng 1A - restaurant tại Đà Nẵng.
+Bún Chả Cá Nguyễn Thị Thập,restaurant,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0614,108.2284,2,50000,Bún Chả Cá Nguyễn Thị Thập - restaurant tại Đà Nẵng.
+Bún Chả Cá Mụ Rú,restaurant,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0703,108.2199,2,50000,Bún Chả Cá Mụ Rú - restaurant tại Đà Nẵng.
+Bánh Mì Bà Lan,restaurant,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0688,108.2213,1,25000,Bánh Mì Bà Lan - restaurant tại Đà Nẵng.
+Cà Phê Bà Lan,cafe,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0671,108.2165,2,40000,Cà Phê Bà Lan - cafe tại Đà Nẵng.
+Cà Phê Mê Trang,cafe,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0694,108.2254,2,40000,Cà Phê Mê Trang - cafe tại Đà Nẵng.
+The Coffee House Đà Nẵng,cafe,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0598,108.2311,2,55000,The Coffee House Đà Nẵng - cafe tại Đà Nẵng.
+Highlands Coffee Đà Nẵng,cafe,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0729,108.2197,2,65000,Highlands Coffee Đà Nẵng - cafe tại Đà Nẵng.
+Trà Sữa TocoToco Đà Nẵng,cafe,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0632,108.2341,2,45000,Trà Sữa TocoToco Đà Nẵng - cafe tại Đà Nẵng.
+Kem Bơ Đà Lạt Đà Nẵng,dessert,Đà Nẵng,"Phường An Hải, Thành phố Đà Nẵng",16.0641,108.2358,1,40000,Kem Bơ Đà Lạt Đà Nẵng - dessert tại Đà Nẵng.
+Chè Bà Châu,dessert,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0714,108.2213,1,30000,Chè Bà Châu - dessert tại Đà Nẵng.
+Khách Sạn Mường Thanh Đà Nẵng,hotel,Đà Nẵng,"Phường Mỹ An, Thành phố Đà Nẵng",16.0542,108.2493,3,960000,Khách Sạn Mường Thanh Đà Nẵng - hotel tại Đà Nẵng.

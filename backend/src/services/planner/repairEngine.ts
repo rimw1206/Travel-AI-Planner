@@ -37,15 +37,35 @@ function checkSemanticSafe(place: Place, slot: SlotType): boolean {
   const tags = place.tags.map((t) => t.toLowerCase());
   const name = place.name.toLowerCase();
 
+  // Khách sạn không được đưa vào slot hoạt động/ăn uống trong ngày
+  if (place.category === "HOTEL") return false;
+
+  if (slot === "lunch" || slot === "dinner") {
+    // Bữa ăn chính BẮT BUỘC phải là nhà hàng/quán ăn (RESTAURANT)
+    if (place.category !== "RESTAURANT") return false;
+    if (tags.includes("breakfast") || tags.includes("ăn sáng")) return false;
+    // Bữa ăn chính PHẢI là bữa ăn no. Tuyệt đối KHÔNG chọn quán ăn vặt, đồ uống, tráng miệng
+    if (isCafeOrSnackPlace(place)) return false;
+  }
+
   if (slot === "breakfast") {
+    // Bữa sáng phải là quán ăn hoặc cafe/bánh ngọt
+    if (place.category !== "RESTAURANT") return false;
     const blocked = ["nhậu", "bar", "pub", "beer", "nightlife", "bbq", "nướng", "hải sản", "lẩu"];
     if (blocked.some((b) => tags.includes(b) || name.includes(b))) return false;
   }
 
-  if (slot === "lunch" || slot === "dinner") {
-    if (tags.includes("breakfast") || tags.includes("ăn sáng")) return false;
-    // Bữa ăn chính (trưa/tối) PHẢI là bữa ăn no. Tuyệt đối KHÔNG chọn quán ăn vặt, đồ uống, tráng miệng
-    if (isCafeOrSnackPlace(place)) return false;
+  if (slot === "afternoon_snack") {
+    // Ăn xế phải là quán cafe, ăn vặt, đồ uống
+    if (place.category !== "RESTAURANT") return false;
+  }
+
+  if (slot === "morning_activity" || slot === "afternoon_activity" || slot === "evening_activity") {
+    // Hoạt động tham quan: không chọn quán ăn đơn thuần làm điểm tham quan
+    if (place.category === "RESTAURANT") {
+      const isNightMarket = tags.includes("market") || tags.includes("chợ") || name.includes("chợ");
+      if (!isNightMarket || slot !== "evening_activity") return false;
+    }
   }
 
   return true;
@@ -95,17 +115,60 @@ function isGrilledPlace(place: Place): boolean {
   );
 }
 
-function sanitizeActivityNote(note: string | undefined, place: Place, allPool: Place[]): string {
+function sanitizeActivityNote(
+  note: string | undefined,
+  place: Place,
+  allPool: Place[]
+): { sanitizedNote: string; hadMismatch: boolean } {
   const trimmed = (note || "").trim();
-  if (!trimmed) return `Khám phá ${place.name}`;
-  // Nếu note bị dính tên quán khác trong pool (lỗi swap danh tính của LLM)
+  const lower = trimmed.toLowerCase();
+
+  // 1. Nếu rỗng, dùng mô tả canonical hoặc tên địa điểm
+  if (!trimmed) {
+    return {
+      sanitizedNote: place.description || `Khám phá ${place.name}`,
+      hadMismatch: false,
+    };
+  }
+
+  // 2. Kiểm tra mismatch chéo category
+  if (place.category === "ATTRACTION" || place.category === "ACTIVITY") {
+    const foodKeywords = [
+      "bún bò", "phở", "bánh mì", "lẩu", "nướng", "cơm", "buffet",
+      "ăn trưa", "ăn tối", "uống trà", "cà phê", "nước ép"
+    ];
+    if (foodKeywords.some((f) => lower.includes(f))) {
+      return {
+        sanitizedNote: place.description || `Tham quan ${place.name}`,
+        hadMismatch: true,
+      };
+    }
+  }
+
+  if (place.category === "RESTAURANT") {
+    const attractionKeywords = [
+      "bảo tàng", "vườn hoa", "thác nước", "công viên", "thung lũng", "đồi mộng mơ"
+    ];
+    if (attractionKeywords.some((a) => lower.includes(a))) {
+      return {
+        sanitizedNote: place.description || `Thưởng thức ẩm thực tại ${place.name}`,
+        hadMismatch: true,
+      };
+    }
+  }
+
+  // 3. Nếu note bị dính tên quán khác trong pool (lỗi swap danh tính của LLM)
   const otherPlace = allPool.find(
-    (p) => p.id !== place.id && p.name.length > 5 && trimmed.toLowerCase().includes(p.name.toLowerCase())
+    (p) => p.id !== place.id && p.name.length > 4 && lower.includes(p.name.toLowerCase())
   );
   if (otherPlace) {
-    return `Trải nghiệm ẩm thực tại ${place.name}`;
+    return {
+      sanitizedNote: place.description || `Trải nghiệm tại ${place.name}`,
+      hadMismatch: true,
+    };
   }
-  return trimmed;
+
+  return { sanitizedNote: trimmed, hadMismatch: false };
 }
 
 // ============================================================
@@ -198,6 +261,8 @@ export function validateAndRepair(
   let plannerHallucinated = 0;
   let plannerDuplicate = 0;
   let plannerSemanticHard = 0;
+  let canonicalMismatchCount = 0;
+  let slotCategoryMismatchCount = 0;
   let criticCaught = 0;
   let backendFilled = 0;
   let skippedSlots = 0;
@@ -293,7 +358,9 @@ export function validateAndRepair(
               } else {
                 // PASS!
                 usedIds.add(place.id);
-                note = sanitizeActivityNote(assignment.note, place, allPool);
+                const { sanitizedNote: sn1, hadMismatch: hm1 } = sanitizeActivityNote(assignment.note, place, allPool);
+                note = sn1;
+                if (hm1) canonicalMismatchCount++;
                 plannerValid++;
                 if (isGrilled && (slotDef.slot === "lunch" || slotDef.slot === "dinner")) {
                   hadGrilledMealToday = true;
@@ -319,6 +386,11 @@ export function validateAndRepair(
         const hasSlotSpecificPref = slotSpecificPrefs.length > 0;
         const isRepeatEvening = slotDef.slot === "evening_activity" && hasSlotSpecificPref;
 
+        // Check if this slot is trying to satisfy a mustVisit place
+        const isMustVisitSlot = intent.mustVisitPlaces.some((mvp) =>
+          sourcePlaces.some((p) => candidateMatchesAnyPreference(p, [mvp]))
+        );
+
         const available = sourcePlaces.filter(
           (c) =>
             (!usedIds.has(c.id) || isRepeatEvening) &&
@@ -341,7 +413,14 @@ export function validateAndRepair(
 
         let fallback: Place | undefined;
 
-        if (hasSlotSpecificPref) {
+        // Level 0: mustVisit fallback — ưu tiên cao nhất
+        const mustVisitMatch = available.find((c) =>
+          intent.mustVisitPlaces.some((mvp) => candidateMatchesAnyPreference(c, [mvp]))
+        );
+        if (mustVisitMatch) {
+          fallback = mustVisitMatch;
+          note = "Backend bổ sung (Điểm bắt buộc)";
+        } else if (hasSlotSpecificPref) {
           // Level 1: Exact match với slot-specific requirement, ưu tiên gần nhất
           let exact = available.filter((c) =>
             prefsLower.some((pref) => textOf(c).includes(pref))
@@ -349,7 +428,15 @@ export function validateAndRepair(
           exact = sortByProximity(exact, refLat, refLng);
           if (exact.length > 0) {
             fallback = exact[0];
-            note = "Backend sửa (Khớp món ưu tiên)";
+            // Không nhận là "Khớp món ưu tiên" nếu là chợ/market cho evening (tránh hiểu sai)
+            const isMarket =
+              exact[0].tags.map((t) => t.toLowerCase()).includes("market") ||
+              exact[0].tags.map((t) => t.toLowerCase()).includes("chợ") ||
+              exact[0].name.toLowerCase().includes("chợ");
+            note =
+              slotDef.slot === "evening_activity" && isMarket
+                ? "Backend thay thế (Điểm tối bắt buộc)"
+                : "Backend thay thế (Khớp yêu cầu)";
           }
           // NẾU user yêu cầu cụ thể cho slot này mà không tìm thấy → UNMET
         } else {
@@ -357,7 +444,7 @@ export function validateAndRepair(
           const sorted = sortByProximity(available, refLat, refLng);
           if (sorted.length > 0) {
             fallback = sorted[0];
-            note = "Backend sửa (An toàn)";
+            note = "Backend thay thế (An toàn)";
           }
         }
 
@@ -383,11 +470,13 @@ export function validateAndRepair(
       }
 
       if (place) {
+        const { sanitizedNote: finalNote, hadMismatch: hm2 } = sanitizeActivityNote(note, place, allPool);
+        if (hm2) canonicalMismatchCount++;
         activities.push({
           time: slotDef.time,
           slot: slotDef.slot,
           placeId: place.id,
-          note: sanitizeActivityNote(note, place, allPool),
+          note: finalNote,
           filledBy,
           costVnd: (place.avgPriceVnd || 0) * intent.people,
           place: {
@@ -674,6 +763,16 @@ export function validateAndRepair(
       plannerHallucinated,
       plannerDuplicate,
       plannerSemanticHard,
+      canonicalMismatchCount,
+      slotCategoryMismatchCount,
+      hardConstraintSatisfactionRate:
+        constraintsSummary.length > 0
+          ? Math.round(
+              (constraintsSummary.filter((c) => c.status === "satisfied").length /
+                constraintsSummary.length) *
+                100
+            )
+          : 100,
       criticCaught,
       llmFilled: plannerValid,
       backendFilled,
