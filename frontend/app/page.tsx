@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import SiteHeader from "../components/SiteHeader";
 import PipelinePanel from "../components/PipelinePanel";
 import ItineraryTimeline, {
@@ -38,6 +38,114 @@ type Tab = "timeline" | "map";
 type Phase = "idle" | "loading" | "done";
 
 /**
+ * Chốt chặn số ngày — GIỐNG hệt backend (plannerController.DAY_COUNT_RE)
+ * "Đi Hội An", "4 người", "tháng 12" → chặn; "2 ngày", "2 đêm", "3N" → qua.
+ */
+const DAY_COUNT_RE = /\d+\s*(?:ngày|ngay|đêm|dem|n\b)/i;
+
+/** Key lưu id lịch trình vừa tạo để khôi phục sau refresh. */
+const LAST_TRIP_KEY = "tap_last_trip_id";
+
+/** Shape GET /api/trips/:id (đã include days/items/place). */
+interface ApiTrip {
+  id: string;
+  title: string;
+  city: string;
+  days: number;
+  people: number;
+  totalBudgetVnd: number | null;
+  budgetCapVnd?: number | null;
+  itineraryDays: Array<{
+    dayIndex: number;
+    estimatedCostVnd: number | null;
+    items: Array<{
+      order: number;
+      startTime: string | null;
+      estimatedCostVnd: number | null;
+      title: string | null;
+      description: string | null;
+      category: string | null;
+      includedInPackage: boolean;
+      placeId: string | null;
+      place?: {
+        id: string;
+        name: string;
+        category: string;
+        address: string | null;
+        latitude: number | null;
+        longitude: number | null;
+      } | null;
+    }>;
+  }>;
+}
+
+/** DB trip → shape UI PlannerResult (dùng cho hydrate sau refresh & chat edit). */
+function hydrateFromTrip(trip: ApiTrip): PlannerResult {
+  const days = trip.itineraryDays.map((d) => ({
+    dayIndex: d.dayIndex,
+    estimatedCostVnd: d.estimatedCostVnd ?? 0,
+    items: d.items.map((it, i) => ({
+      id: `${d.dayIndex}-${i}`,
+      placeId: it.placeId,
+      time: it.startTime ?? "",
+      title: it.title || it.place?.name || "Hoạt động",
+      description: it.description ?? it.place?.address ?? undefined,
+      type:
+        ((it.category as ActivityType) ||
+          (it.place?.category as ActivityType) ||
+          "ACTIVITY") as ActivityType,
+      costVnd: it.estimatedCostVnd ?? 0,
+      costIncludedInAccommodation: it.includedInPackage,
+      latitude: it.place?.latitude ?? null,
+      longitude: it.place?.longitude ?? null,
+    })),
+  }));
+  const activitiesCost = days.reduce((s, d) => s + d.estimatedCostVnd, 0);
+  const cap = trip.budgetCapVnd ?? trip.totalBudgetVnd ?? 0;
+  const isOver = cap > 0 && activitiesCost > cap;
+  return {
+    title: trip.title,
+    explanation: `Đã khôi phục lịch trình "${trip.title}" (${trip.city}, ${trip.days} ngày).`,
+    intent: {
+      city: trip.city,
+      days: trip.days,
+      people: trip.people,
+      budget: "medium",
+      interests: [],
+      mealPreferences: { breakfast: [], lunch: [], dinner: [], general: [] },
+      vibe: "tổng hợp",
+    },
+    pool: { hotels: 0, mainDining: 0, cafeAndSnacks: 0, attractions: 0 },
+    days,
+    activitiesCost,
+    budgetSummary: {
+      totalBudgetVnd: cap,
+      estimatedTotalCostVnd: activitiesCost,
+      isOverBudget: isOver,
+      overBudgetByVnd: isOver ? activitiesCost - cap : 0,
+      status: "complete",
+    },
+  };
+}
+
+/** UI PlannerResult → plan PUT /trips/:id (đồng bộ 2 chiều UI ↔ DB). */
+function toPlanPayload(r: PlannerResult) {
+  return r.days.map((d) => ({
+    dayIndex: d.dayIndex,
+    estimatedCostVnd: d.estimatedCostVnd ?? null,
+    items: d.items.map((it) => ({
+      placeId: it.placeId ?? null,
+      title: it.title,
+      description: it.description ?? null,
+      category: it.type,
+      startTime: it.time || null,
+      estimatedCostVnd: it.costVnd || 0,
+      includedInPackage: Boolean(it.costIncludedInAccommodation),
+    })),
+  }));
+}
+
+/**
  * Trang chủ: nhập yêu cầu → chạy pipeline thật (`POST /api/planner/generate`)
  * → hiển thị kết quả.
  *
@@ -53,9 +161,78 @@ export default function HomePage() {
   const [source, setSource] = useState<"live" | "sample">("sample");
   const [notice, setNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("timeline");
+  const [itineraryId, setItineraryId] = useState<string | null>(null);
+  const [askQuestion, setAskQuestion] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  // Bỏ qua persist lần đầu (khi result mới sinh ra từ pipeline / hydrate)
+  const skipPersistRef = useRef(true);
+
+  // Khôi phục lịch trình gần nhất sau F5 — không còn mất edit khi refresh
+  useEffect(() => {
+    const savedId = localStorage.getItem(LAST_TRIP_KEY);
+    if (!savedId) return;
+    let cancelled = false;
+    apiFetch<ApiTrip>(`/trips/${savedId}`)
+      .then((trip) => {
+        if (cancelled) return;
+        const adapted = hydrateFromTrip(trip);
+        skipPersistRef.current = true;
+        setResult(adapted);
+        setOriginalResult(JSON.parse(JSON.stringify(adapted)));
+        setItineraryId(savedId);
+        setSource("live");
+        setPhase("done");
+      })
+      .catch(() => {
+        // 404 (đã xóa) hoặc lỗi mạng → dọn key, bắt đầu bình thường
+        localStorage.removeItem(LAST_TRIP_KEY);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist edit trên UI → PUT /trips/:id (debounce 600ms)
+  useEffect(() => {
+    if (skipPersistRef.current) {
+      skipPersistRef.current = false;
+      return;
+    }
+    if (!itineraryId || !result || source !== "live") return;
+    const t = setTimeout(() => {
+      setSaveState("saving");
+      apiFetch(`/trips/${itineraryId}`, {
+        method: "PUT",
+        json: { plan: toPlanPayload(result) },
+      })
+        .then(() => setSaveState("saved"))
+        .catch((err) => {
+          setSaveState("error");
+          console.warn("Không lưu được thay đổi:", err);
+        });
+    }, 600);
+    return () => clearTimeout(t);
+  }, [result, itineraryId, source]);
 
   async function handleSubmit() {
     if (!message.trim() || phase === "loading") return;
+
+    // Chốt chặn 1 (frontend): thiếu "N ngày/đêm" → hỏi lại, KHÔNG gọi generate
+    if (!DAY_COUNT_RE.test(message)) {
+      let question = "Bạn đi mấy ngày vậy ạ?";
+      try {
+        const ex = await apiFetch<{
+          data: { is_complete: boolean; ask_user?: string; missing_fields?: string[] };
+        }>("/planner/extract", { method: "POST", json: { message } });
+        if (!ex.data.is_complete && ex.data.ask_user) question = ex.data.ask_user;
+      } catch {
+        // Colab/model không trả lời được → giữ câu hỏi mặc định
+      }
+      setAskQuestion(question);
+      setPhase("idle");
+      return;
+    }
+    setAskQuestion(null);
     setPhase("loading");
     setNotice(null);
 
@@ -65,10 +242,23 @@ export default function HomePage() {
         json: { message },
       });
       const adapted = adaptPlan(res, message);
+      skipPersistRef.current = true;
       setResult(adapted);
       setOriginalResult(JSON.parse(JSON.stringify(adapted)));
       setSource("live");
+      const newId = res.data.itineraryId ?? null;
+      setItineraryId(newId);
+      if (newId) localStorage.setItem(LAST_TRIP_KEY, newId);
+      else localStorage.removeItem(LAST_TRIP_KEY);
+      setSaveState("idle");
     } catch (err) {
+      // Chốt chặn 2 (backend 422 MISSING_DAYS) — phòng khi model bịa days ở tầng khác
+      const payload = (err as { payload?: { code?: string; ask_user?: string } }).payload;
+      if (payload?.code === "MISSING_DAYS") {
+        setAskQuestion(payload.ask_user || "Bạn đi mấy ngày vậy ạ?");
+        setPhase("idle");
+        return;
+      }
       const errorMessage =
         err instanceof Error ? err.message : "lỗi không xác định";
       const missingDestinationData = errorMessage.includes(
@@ -229,7 +419,20 @@ export default function HomePage() {
     setResult(null);
     setOriginalResult(null);
     setNotice(null);
+    setItineraryId(null);
+    setAskQuestion(null);
+    setSaveState("idle");
+    localStorage.removeItem(LAST_TRIP_KEY);
   }
+
+  /** Chat sidebar áp edit xong → thay result bằng bản mới nhất từ DB. */
+  const handleTripUpdated = (trip: ApiTrip) => {
+    const adapted = hydrateFromTrip(trip);
+    skipPersistRef.current = true;
+    setResult(adapted);
+    setOriginalResult(JSON.parse(JSON.stringify(adapted)));
+    setSaveState("idle");
+  };
 
   const stats = useMemo<StatItem[]>(() => buildStats(result), [result]);
 
@@ -326,6 +529,43 @@ export default function HomePage() {
               </div>
             </div>
 
+            {/* Hộp AI hỏi lại khi thiếu số ngày */}
+            {askQuestion && (
+              <div
+                role="status"
+                className="card mt-4 animate-fade-up border-brand-200 bg-brand-50/70 p-4"
+              >
+                <p className="flex items-start gap-2 text-sm font-semibold text-brand-900">
+                  <IconSparkles size={15} className="mt-0.5 shrink-0" />
+                  <span>AI hỏi lại: {askQuestion}</span>
+                </p>
+                <p className="mt-1.5 text-xs leading-relaxed text-brand-700">
+                  Bổ sung số ngày vào yêu cầu (VD: "…2 ngày", "…3 ngày 2 đêm") rồi bấm
+                  Tạo lịch trình — hệ thống sẽ không tự đặt số ngày hộ bạn.
+                </p>
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {["1 ngày", "2 ngày", "3 ngày", "4 ngày"].map((d) => (
+                    <button
+                      key={d}
+                      onClick={() => {
+                        setMessage((prev) => `${prev.trim()} ${d}`);
+                        setAskQuestion(null);
+                      }}
+                      className="rounded-full border border-brand-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-brand-700 transition-colors hover:bg-brand-100"
+                    >
+                      + {d}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() => setAskQuestion(null)}
+                    className="rounded-full px-2.5 py-1 text-[11.5px] text-slate-400 hover:text-slate-600"
+                  >
+                    Đóng
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Gợi ý nhanh */}
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               {EXAMPLE_PROMPTS.slice(1).map((p) => (
@@ -382,6 +622,22 @@ export default function HomePage() {
             >
               <IconShield size={15} />
               {notice}
+            </p>
+          )}
+
+          {/* Trạng thái lưu khi chỉnh sửa trên UI */}
+          {source === "live" && itineraryId && saveState !== "idle" && (
+            <p
+              aria-live="polite"
+              className={`mt-2 text-xs ${
+                saveState === "error" ? "text-rose-600" : "text-slate-500"
+              }`}
+            >
+              {saveState === "saving"
+                ? "Đang lưu thay đổi…"
+                : saveState === "saved"
+                  ? "✓ Đã lưu thay đổi vào chuyến đi của bạn"
+                  : "⚠ Không lưu được thay đổi (kiểm tra đăng nhập)"}
             </p>
           )}
 
@@ -513,7 +769,10 @@ export default function HomePage() {
             </div>
 
             <div className="lg:col-span-1">
-              <AIChatSidebar />
+              <AIChatSidebar
+                itineraryId={source === "live" ? itineraryId : null}
+                onTripUpdated={handleTripUpdated}
+              />
             </div>
           </div>
         </section>

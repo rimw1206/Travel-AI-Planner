@@ -3,6 +3,38 @@ import { prisma } from "../db/prismaClient";
 import { RecommendationEngine } from "../services/recommendationEngine";
 import { generateTripPlan, chatWithContext, PlannerResult, CityDataUnavailableError } from "../services/plannerService";
 import { checkLLMStatus } from "../services/llmService";
+import {
+  extractTripInfo,
+  ColabUnavailableError,
+  ExtractParseError,
+} from "../services/colabExtractor";
+import {
+  classifyEditIntent,
+  applyItineraryEdit,
+} from "../services/itineraryEditor";
+import { AuthUser } from "../middleware/auth";
+
+/** Regex chốt chặn số ngày — GIỐNG hệt frontend (page.tsx) để không lệch khi sửa. */
+export const DAY_COUNT_RE = /(\d+)\s*(?:ngày|ngay|đêm|dem|n\b)/i;
+
+/**
+ * Lấy user để gắn Itinerary:
+ * - Có token hợp lệ (optionalAuth) → gắn cho user đó.
+ * - Không đăng nhập → guest (findFirst email guest, tạo nếu thiếu).
+ */
+async function resolveOwner(req: Request) {
+  const authed = req.user as AuthUser | undefined;
+  if (authed) return authed.id;
+  let guest = await prisma.user.findFirst({ where: { email: "guest@travel.ai" } });
+  if (!guest) {
+    guest = await prisma.user.upsert({
+      where: { email: "guest@travel.ai" },
+      update: {},
+      create: { email: "guest@travel.ai", name: "Guest" },
+    });
+  }
+  return guest.id;
+}
 
 // ============================================================
 // POST /api/planner/generate — Pipeline chính (Closed-World RAG)
@@ -18,21 +50,35 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       });
     }
 
+    // Chốt chặn số ngày: không có days truyền tay VÀ message không nói "N ngày/đêm"
+    // → hỏi lại NGAY, không chạy pipeline (tránh intentAgent âm thầm mặc định 1 ngày).
+    const explicitDays =
+      typeof days === "number" && Number.isFinite(days) && days > 0
+        ? days
+        : typeof days === "string" && /^\d+$/.test(days) && parseInt(days, 10) > 0
+          ? parseInt(days, 10)
+          : 0;
+    if (!explicitDays && !DAY_COUNT_RE.test(message)) {
+      return res.status(422).json({
+        code: "MISSING_DAYS",
+        error: "Chưa rõ số ngày của chuyến đi.",
+        ask_user: "Bạn đi mấy ngày vậy ạ?",
+        missing_fields: ["days"],
+      });
+    }
+
     const result: PlannerResult = await generateTripPlan({
       message,
       city,
-      days,
+      days: explicitDays || days,
       people,
       budget,
       interests,
       enableCritic,
     });
 
-    // Lưu vào DB
-    let user = await prisma.user.findFirst();
-    if (!user) {
-      user = await prisma.user.create({ data: { email: "guest@travel.ai", name: "Guest" } });
-    }
+    // Lưu vào DB — gắn với user đang đăng nhập (nếu có), không bao giờ "mượn" user khác
+    const ownerId = await resolveOwner(req);
 
     const itinerary = await prisma.itinerary.create({
       data: {
@@ -41,7 +87,7 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
         days: result.intent.days,
         people: result.intent.people,
         totalBudgetVnd: result.itinerary.totalCost || null,
-        userId: user.id,
+        userId: ownerId,
         itineraryDays: {
           create: result.itinerary.days.map((day) => ({
             dayIndex: day.dayIndex,
@@ -83,6 +129,33 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
 };
 
 // ============================================================
+// POST /api/planner/extract — Bóc tách qua model Colab (hỏi lại khi thiếu info)
+// ============================================================
+export const extract = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { message } = req.body;
+    if (!message || typeof message !== "string") {
+      return res.status(400).json({ error: 'Thiếu trường "message".' });
+    }
+    try {
+      const payload = await extractTripInfo(message);
+      // Model trả chưa đủ → 200 với is_complete:false để UI hiện ask_user
+      return res.json({ data: payload });
+    } catch (err) {
+      if (err instanceof ColabUnavailableError) {
+        return res.status(503).json({ code: "COLAB_UNAVAILABLE", error: err.message });
+      }
+      if (err instanceof ExtractParseError) {
+        return res.status(502).json({ code: "EXTRACT_BAD_JSON", error: err.message });
+      }
+      throw err;
+    }
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ============================================================
 // GET /api/planner/status — Health check & Pipeline configuration
 // ============================================================
 export const getStatus = async (_req: Request, res: Response, next: NextFunction) => {
@@ -108,14 +181,66 @@ export const getStatus = async (_req: Request, res: Response, next: NextFunction
 };
 
 // ============================================================
-// POST /api/planner/chat
+// POST /api/planner/chat — Chat + phân loại & thực thi EditIntent
 // ============================================================
 export const chat = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { message, history = [] } = req.body;
+    const { message, history = [], itineraryId } = req.body;
     if (!message) {
       return res.status(400).json({ error: 'Thiếu trường "message".' });
     }
+
+    // Nếu đang mở 1 lịch trình → phân loại ý định chỉnh sửa trước
+    if (itineraryId && typeof itineraryId === "string") {
+      const trip = await prisma.itinerary.findUnique({
+        where: { id: itineraryId },
+        select: { id: true, userId: true },
+      });
+      if (!trip) {
+        return res.status(404).json({ error: "Không tìm thấy lịch trình." });
+      }
+      // Chỉ chủ sở hữu (hoặc admin) mới sửa được
+      const user = req.user as AuthUser | undefined;
+      if (!user || (user.role !== "ADMIN" && trip.userId !== user.id)) {
+        return res.status(403).json({ error: "Không có quyền chỉnh sửa lịch trình này" });
+      }
+
+      const action = await classifyEditIntent(message, history);
+      if (action.action !== "NONE") {
+        const applied = await applyItineraryEdit(itineraryId, action, message);
+        const updated = await prisma.itinerary.findUnique({
+          where: { id: itineraryId },
+          include: {
+            itineraryDays: {
+              orderBy: { dayIndex: "asc" },
+              include: {
+                items: {
+                  orderBy: { order: "asc" },
+                  include: { place: true },
+                },
+              },
+            },
+          },
+        });
+        return res.json({
+          data: {
+            response: applied.ok
+              ? applied.message
+              : `Chưa áp dụng được: ${applied.message}`,
+            intent: applied.applied ?? action,
+            applied: applied.ok,
+            itinerary: updated,
+            timestamp: new Date().toISOString(),
+          },
+        });
+      }
+      // action === NONE → rơi xuống chat thường với ngữ cảnh lịch trình
+      const response = await chatWithContext(message, history, { itineraryId });
+      return res.json({
+        data: { response, intent: action, applied: false, timestamp: new Date().toISOString() },
+      });
+    }
+
     const response = await chatWithContext(message, history);
     res.json({
       data: { response, timestamp: new Date().toISOString() },

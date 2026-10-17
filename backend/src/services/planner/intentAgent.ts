@@ -33,7 +33,7 @@ function containsKeyword(text: string, keyword: string): boolean {
 }
 
 /** A city stated by the traveller always wins over an LLM default. */
-function cityFromMessage(message: string): string | null {
+export function cityFromMessage(message: string): string | null {
   const text = normalized(message);
   const explicitTravelContext = [
     "du lich",

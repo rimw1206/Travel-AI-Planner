@@ -1,0 +1,534 @@
+/**
+ * Itinerary Editor — Phân loại & thực thi ý định chỉnh sửa lịch trình từ NL.
+ *
+ * - classifyEditIntent: LLM phân loại (fallback rule-based khi LLM offline)
+ *   → EditAction { ADD | REMOVE | REPLACE | REOPTIMIZE_ROUTE | ADJUST_BUDGET }
+ * - applyItineraryEdit: thực thi DETERMINISTIC trên DB (không dùng LLM) —
+ *   closed-world: chỉ chọn Place cùng thành phố, không bịa địa điểm.
+ *
+ * Không đổi place assignment của pipeline gốc; mọi thay đổi ghi thẳng vào
+ * Itinerary/ItineraryDay/ItineraryItem rồi trả trip đã cập nhật để UI đồng bộ.
+ */
+import { prisma } from "../db/prismaClient";
+import { callLLMForJSON } from "./llmService";
+import { haversineKm } from "./planner/routeOptimizer";
+
+export type EditActionType =
+  | "ADD"
+  | "REMOVE"
+  | "REPLACE"
+  | "REOPTIMIZE_ROUTE"
+  | "ADJUST_BUDGET"
+  | "NONE";
+
+export interface EditAction {
+  action: EditActionType;
+  /** Từ/cụm chỉ hoạt động cần sửa (VD: "quán ăn trưa", "cafe"). */
+  target?: string;
+  /** Cho REPLACE: hoạt động thay thế. */
+  replacement?: string;
+  /** 1-based; bỏ trống = áp toàn bộ / ngày đầu tùy hành động. */
+  dayIndex?: number;
+  /** Cho ADJUST_BUDGET (VND). */
+  newBudgetVnd?: number;
+}
+
+/** Chuẩn hóa tiếng Việt để so khớp không phân biệt dấu/case. */
+export function normalized(text: string): string {
+  return (text ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/đ/g, "d")
+    .trim();
+}
+
+/** "2 triệu" / "500k" / "3000000" → VND; không thấy số → null. */
+export function parseVnd(message: string): number | null {
+  const norm = normalized(message);
+  const raw = norm.replace(/\./g, "");
+  let m = raw.match(/(\d+(?:,\d+)?)\s*(trieu|tr|t)\b/);
+  if (m) return Math.round(parseFloat(m[1].replace(",", ".")) * 1_000_000);
+  m = raw.match(/(\d+(?:,\d+)?)\s*(k|nghin|ngan)\b/);
+  if (m) return Math.round(parseFloat(m[1].replace(",", ".")) * 1_000);
+  m = raw.match(/\b(\d{4,9})\b/);
+  if (m) return parseInt(m[1], 10);
+  return null;
+}
+
+/** Số ngày/ngày trong lời nhắn: "ngày 2" → 2. */
+function dayIndexFrom(message: string): number | undefined {
+  const m = normalized(message).match(/ngay\s*(\d{1,2})/);
+  if (!m) return undefined;
+  const n = parseInt(m[1], 10);
+  return n >= 1 ? n : undefined;
+}
+
+/** Rule-based fallback — chạy được khi LLM offline (Colab tắt, không có Gemini). */
+export function classifyByRules(message: string): EditAction {
+  const norm = normalized(message);
+  const dayIndex = dayIndexFrom(message);
+
+  if (/(ngan sach|budget|gioi han chi phi)/.test(norm)) {
+    const vnd = parseVnd(message);
+    if (vnd) return { action: "ADJUST_BUDGET", newBudgetVnd: vnd, dayIndex };
+  }
+  if (/(sap xep|toi uu|lo trinh|tuan thu theo dia ly|khoang cach|thoi gian di chuyen)/.test(norm)) {
+    return { action: "REOPTIMIZE_ROUTE", dayIndex };
+  }
+  const replace = norm.match(/(?:doi|thay|replace)\s+(.+?)\s+(?:thanh|sang|bang|by)\s+(.+)/);
+  if (replace) {
+    return { action: "REPLACE", target: replace[1].trim(), replacement: replace[2].trim(), dayIndex };
+  }
+  if (/\b(bot|bo|xoa|huy|remove|delete|loai bo)\b/.test(norm)) {
+    return { action: "REMOVE", target: stripActionWords(message), dayIndex };
+  }
+  if (/\b(them|add|ghe them|goi y|荐)\b/.test(norm)) {
+    return { action: "ADD", target: stripActionWords(message), dayIndex };
+  }
+  return { action: "NONE" };
+}
+
+/** LLM phân loại (khi có); lỗi/offline → rule-based. */
+export async function classifyEditIntent(message: string, history: Array<{ role: string; content: string }> = []): Promise<EditAction> {
+  try {
+    const recent = history.slice(-4).map((h) => `${h.role}: ${h.content}`).join("\n");
+    const prompt = `Phân loại ý định chỉnh sửa lịch trình du lịch. CHỈ trả JSON.
+Các action hợp lệ: ADD, REMOVE, REPLACE, REOPTIMIZE_ROUTE, ADJUST_BUDGET, NONE.
+- ADD/REMOVE: target = tên hoạt động/địa điểm được nói tới (ngắn gọn, không dấu cũng được).
+- REPLACE: target = thứ bị thay, replacement = thứ thay thế.
+- REOPTIMIZE_ROUTE: sắp xếp lại lộ trình / giảm quãng đường.
+- ADJUST_BUDGET: đổi ngân sách → newBudgetVnd (VND, ví dụ "2 triệu" = 2000000).
+- NONE: không phải yêu cầu chỉnh sửa lịch trình (chỉ hỏi/tư vấn).
+dayIndex (1-based) nếu user chỉ định "ngày N"; nếu không → bỏ trống.
+
+Lịch sử hội thoại (nếu có):
+${recent || "(không)"}
+
+Câu: "${message}"
+JSON:`;
+    const raw = await callLLMForJSON<any>(prompt);
+    const allowed: EditActionType[] = ["ADD", "REMOVE", "REPLACE", "REOPTIMIZE_ROUTE", "ADJUST_BUDGET", "NONE"];
+    if (raw && allowed.includes(raw.action)) {
+      return {
+        action: raw.action,
+        target: typeof raw.target === "string" ? raw.target : undefined,
+        replacement: typeof raw.replacement === "string" ? raw.replacement : undefined,
+        dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message),
+        newBudgetVnd: typeof raw.newBudgetVnd === "number" ? raw.newBudgetVnd : parseVnd(message) ?? undefined,
+      };
+    }
+  } catch {
+    /* LLM offline → rule-based */
+  }
+  return classifyByRules(message);
+}
+
+/** Bỏ các từ chỉ hành động/chỉ số ngày còn lại trong target. */
+function stripActionWords(message: string): string {
+  let norm = normalized(message);
+  norm = norm
+    .replace(/\b(them|add|bo them|ghe them|bot|bo|xoa|huy|remove|delete|doi|thay|replace|thanh|sang|hoat dong|dia diem|diem|quan|ngay\s*\d{1,2}|de|xu ly|kho)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return norm;
+}
+
+/** So khớp target với danh sách候选: chứa token (word) hoặc gần đúng sau chuẩn hóa. */
+function scoreMatch(haystackTokens: string[], targetNorm: string): number {
+  if (!targetNorm) return 0;
+  const tokens = targetNorm.split(/\s+/).filter((t) => t.length >= 3);
+  if (tokens.length === 0) return targetNorm.length >= 3 && haystackTokens.join(" ").includes(targetNorm) ? 1 : 0;
+  let hits = 0;
+  for (const t of tokens) if (haystackTokens.some((h) => h.includes(t) || t.includes(h))) hits++;
+  return hits / tokens.length;
+}
+
+
+/** Nhận diện category theo từ khóa trong câu (dùng chung cho ADD/REPLACE). */
+const CATEGORY_HINTS: Array<{ re: RegExp; category: string }> = [
+  { re: /an uong|quan an|nha hang|an trua|an toi|am thuc|bun|mi|banh|com|lau|nuong|bua (sang|trua|toi)/, category: "RESTAURANT" },
+  { re: /cafe|ca phe|quan nuoc|do uong|tra sua/, category: "RESTAURANT" },
+  { re: /khach san|luu tru|homestay|resort|hotel|villa/, category: "HOTEL" },
+  { re: /tham quan|check.?in|diem tham|lang danh|bao tang|chua|bien/, category: "ATTRACTION" },
+  { re: /hoat dong|trai nghiem|game|spa|tour|cheo/, category: "ACTIVITY" },
+];
+function categoryHint(text: string): string | undefined {
+  const n = normalized(text);
+  return CATEGORY_HINTS.find((h) => h.re.test(n))?.category;
+}
+
+interface TripItemRow {
+  id: string;
+  order: number;
+  startTime: string | null;
+  estimatedCostVnd: number | null;
+  title: string | null;
+  description: string | null;
+  category: string | null;
+  includedInPackage: boolean;
+  placeId: string | null;
+  place: {
+    id: string;
+    name: string;
+    category: string;
+    address: string | null;
+    avgPriceVnd: number | null;
+    latitude: number | null;
+    longitude: number | null;
+  } | null;
+}
+
+const tripInclude = {
+  itineraryDays: {
+    orderBy: { dayIndex: "asc" as const },
+    include: {
+      items: {
+        orderBy: { order: "asc" as const },
+        include: {
+          place: {
+            select: {
+              id: true,
+              name: true,
+              category: true,
+              address: true,
+              avgPriceVnd: true,
+              latitude: true,
+              longitude: true,
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+function itemName(item: TripItemRow): string {
+  return item.title || item.place?.name || "";
+}
+
+/** Ghi lại order liên tục 0..n-1 cho 1 ngày. */
+async function reindexDay(dayId: string, items: TripItemRow[]): Promise<void> {
+  await prisma.$transaction(
+    items.map((it, idx) =>
+      prisma.itineraryItem.update({ where: { id: it.id }, data: { order: idx } })
+    )
+  );
+  void dayId;
+}
+
+/** Tính lại estimatedCostVnd của từng ngày + trả về map. */
+async function recomputeDayCosts(tripId: string): Promise<void> {
+  const days = await prisma.itineraryDay.findMany({
+    where: { itineraryId: tripId },
+    include: { items: true },
+  });
+  await prisma.$transaction(
+    days.map((d) => {
+      const cost = d.items.reduce(
+        (s, it) => s + (it.includedInPackage ? 0 : it.estimatedCostVnd || 0),
+        0
+      );
+      return prisma.itineraryDay.update({ where: { id: d.id }, data: { estimatedCostVnd: cost } });
+    })
+  );
+}
+
+export interface ApplyResult {
+  ok: boolean;
+  message: string;
+  applied: EditAction | null;
+}
+
+/**
+ * Thực thi 1 EditAction trên trip (đã verify quyền ở controller).
+ * Mọi thay đổi ghi DB ngay — không gọi LLM.
+ */
+export async function applyItineraryEdit(
+  tripId: string,
+  action: EditAction,
+  originalMessage: string
+): Promise<ApplyResult> {
+  const trip = await prisma.itinerary.findUnique({
+    where: { id: tripId },
+    include: tripInclude,
+  });
+  if (!trip) return { ok: false, message: "Không tìm thấy lịch trình.", applied: null };
+
+  const allItems: Array<TripItemRow & { dayId: string; dayIndex: number }> = trip.itineraryDays.flatMap(
+    (d) => d.items.map((it) => ({ ...it, dayId: d.id, dayIndex: d.dayIndex }))
+  );
+
+  switch (action.action) {
+    case "ADJUST_BUDGET": {
+      const vnd = action.newBudgetVnd ?? parseVnd(originalMessage);
+      if (!vnd || vnd <= 0) {
+        return {
+          ok: false,
+          message: "Mình chưa đọc được mức ngân sách bạn muốn. VD: \"hạn mức 2 triệu/ngày\".",
+          applied: null,
+        };
+      }
+      await prisma.itinerary.update({ where: { id: tripId }, data: { budgetCapVnd: vnd } });
+      const total = trip.itineraryDays.reduce((s, d) => s + (d.estimatedCostVnd || 0), 0);
+      const verdict =
+        total > vnd
+          ? `Tổng hiện tại ${total.toLocaleString()}đ VƯỢT hạn mức ${vnd.toLocaleString()}đ — bạn nên bớt hoạt động có chi phí cao nhất.`
+          : `Tổng hiện tại ${total.toLocaleString()}đ vẫn trong hạn mức ${vnd.toLocaleString()}đ.`;
+      return {
+        ok: true,
+        message: `Đã đặt hạn ngân sách ${vnd.toLocaleString()}đ. ${verdict}`,
+        applied: { ...action, newBudgetVnd: vnd },
+      };
+    }
+
+    case "REOPTIMIZE_ROUTE": {
+      const targets = action.dayIndex
+        ? trip.itineraryDays.filter((d) => d.dayIndex === action.dayIndex)
+        : trip.itineraryDays;
+      if (targets.length === 0) {
+        return { ok: false, message: `Không có ngày ${action.dayIndex} trong lịch trình.`, applied: null };
+      }
+      let changed = 0;
+      for (const day of targets) {
+        const items = day.items;
+        // Greedy nearest-neighbor từ điểm đầu tiên (giữ nguyên điểm xuất phát).
+        const remaining = [...items];
+        const ordered: TripItemRow[] = [];
+        let cur = remaining.shift()!;
+        ordered.push(cur);
+        while (remaining.length) {
+          const curLat = cur.place?.latitude ?? null;
+          const curLng = cur.place?.longitude ?? null;
+          let bestIdx = 0;
+          let bestDist = Infinity;
+          remaining.forEach((cand, i) => {
+            const d =
+              curLat == null || cand.place?.latitude == null
+                ? 0
+                : haversineKm(curLat, curLng, cand.place.latitude, cand.place.longitude);
+            if (d < bestDist) {
+              bestDist = d;
+              bestIdx = i;
+            }
+          });
+          cur = remaining.splice(bestIdx, 1)[0];
+          ordered.push(cur);
+        }
+        const beforeOrder = items.map((i) => i.id).join(",");
+        const afterOrder = ordered.map((i) => i.id).join(",");
+        if (beforeOrder !== afterOrder) {
+          await prisma.$transaction(
+            ordered.map((it, idx) =>
+              prisma.itineraryItem.update({ where: { id: it.id }, data: { order: idx } })
+            )
+          );
+          changed++;
+        }
+      }
+      return {
+        ok: true,
+        message: changed
+          ? `Đã sắp xếp lại thứ tự theo quãng đường ngắn nhất cho ${changed} ngày.`
+          : "Thứ tự hiện tại đã là tối ưu theo khoảng cách rồi.",
+        applied: action,
+      };
+    }
+
+    case "REMOVE": {
+      const target = action.target || stripActionWords(originalMessage);
+      const cand = pickBestItem(allItems, target, action.dayIndex, categoryHint(originalMessage));
+      if (!cand) {
+        return {
+          ok: false,
+          message: `Mình không tìm thấy hoạt động "${target || originalMessage}" trong lịch trình để xóa.`,
+          applied: null,
+        };
+      }
+      const name = itemName(cand);
+      await prisma.itineraryItem.delete({ where: { id: cand.id } });
+      await reindexDay(cand.dayId, allItems.filter((i) => i.dayId === cand.dayId && i.id !== cand.id));
+      await recomputeDayCosts(tripId);
+      return { ok: true, message: `Đã bỏ "${name}" khỏi Ngày ${cand.dayIndex}.`, applied: action };
+    }
+
+    case "REPLACE": {
+      const target = action.target || "";
+      const cand = pickBestItem(allItems, target, action.dayIndex, categoryHint(originalMessage));
+      if (!cand) {
+        return {
+          ok: false,
+          message: `Mình không tìm thấy hoạt động "${target}" trong lịch trình để thay.`,
+          applied: null,
+        };
+      }
+      // Closed-world: chỉ chọn Place CÙNG thành phố, chưa có trong lịch trình.
+      const usedIds = new Set(allItems.map((i) => i.placeId).filter(Boolean));
+      const replNorm = normalized(action.replacement || target);
+      const tokens = replNorm.split(/\s+/).filter((t) => t.length >= 3);
+      // Ưu tiên ĐÚNG category: hint từ câu gốc, không thì giữ category món bị thay
+      const ownCategory = cand.category || cand.place?.category || null;
+      const hint = categoryHint(originalMessage) ?? ownCategory;
+      const candidates = await prisma.place.findMany({
+        where: {
+          city: trip.city,
+          id: { notIn: [...usedIds] as string[] },
+          ...(hint ? { category: hint as any } : {}),
+        },
+      });
+      let best: (typeof candidates)[number] | null = null;
+      let bestScore = -1;
+      for (const p of candidates) {
+        const ns = normalized(p.name);
+        let score = 0;
+        for (const t of tokens) if (ns.includes(t)) score += 0.3;
+        if (p.rating) score += Math.min(p.rating / 10, 0.2);
+        if (score > bestScore) {
+          bestScore = score;
+          best = p;
+        }
+      }
+      if (!best) {
+        return {
+          ok: false,
+          message: `Không có địa điểm thay thế phù hợp trong dữ liệu ${trip.city}.`,
+          applied: null,
+        };
+      }
+      const oldName = itemName(cand);
+      await prisma.itineraryItem.update({
+        where: { id: cand.id },
+        data: {
+          placeId: best.id,
+          title: null, // để Place.name làm tên hiển thị
+          description: best.address,
+          category: null,
+          estimatedCostVnd: best.avgPriceVnd ?? cand.estimatedCostVnd,
+        },
+      });
+      await recomputeDayCosts(tripId);
+      return {
+        ok: true,
+        message: `Đã thay "${oldName}" bằng "${best.name}" (Ngày ${cand.dayIndex}).`,
+        applied: action,
+      };
+    }
+
+    case "ADD": {
+      const target = action.target || stripActionWords(originalMessage);
+      const dayIndex = action.dayIndex ?? trip.itineraryDays[0]?.dayIndex ?? 1;
+      const day = trip.itineraryDays.find((d) => d.dayIndex === dayIndex);
+      if (!day) {
+        return { ok: false, message: `Lịch trình không có Ngày ${dayIndex}.`, applied: null };
+      }
+      const usedIds = new Set(allItems.map((i) => i.placeId).filter(Boolean));
+      const targetNorm = normalized(target);
+      const tokens = targetNorm.split(/\s+/).filter((t) => t.length >= 3);
+      // Hint category từ CÂU GỐC (target sau stripActionWords đã mất dấu vết "tham quan")
+      const hint = categoryHint(originalMessage);
+      const candidates = await prisma.place.findMany({
+        where: {
+          city: trip.city,
+          id: { notIn: [...usedIds] as string[] },
+          ...(hint ? { category: hint as any } : {}),
+        },
+        include: { items: { select: { id: true } } },
+      });
+      let best: (typeof candidates)[number] | null = null;
+      let bestScore = 0;
+      for (const p of candidates) {
+        const ns = normalized(p.name);
+        let score = 0;
+        for (const t of tokens) if (ns.includes(t)) score += 0.4;
+        // Chưa từng vào itinerary nào + có rating → ưu tiên
+        if (!p.items.length) score += 0.1;
+        if (p.rating) score += Math.min(p.rating / 10, 0.2);
+        if (score > bestScore) {
+          bestScore = score;
+          best = p;
+        }
+      }
+      if (!best) {
+        // Fallback: place CHƯA DÙNG tốt nhất theo rating (không lấy đại [0])
+        best =
+          [...candidates].sort(
+            (a, b) => (b.rating ?? 0) - (a.rating ?? 0) || (b.avgPriceVnd ?? 0) - (a.avgPriceVnd ?? 0)
+          )[0] ?? null;
+      }
+      if (!best) {
+        return {
+          ok: false,
+          message: `Không tìm thấy địa điểm phù hợp "${target}" trong dữ liệu ${trip.city}.`,
+          applied: null,
+        };
+      }
+      const maxOrder = day.items.reduce((m, it) => Math.max(m, it.order), -1);
+      await prisma.itineraryItem.create({
+        data: {
+          itineraryDayId: day.id,
+          placeId: best.id,
+          order: maxOrder + 1,
+          estimatedCostVnd: best.avgPriceVnd,
+        },
+      });
+      await recomputeDayCosts(tripId);
+      return {
+        ok: true,
+        message: `Đã thêm "${best.name}" vào Ngày ${dayIndex}.`,
+        applied: action,
+      };
+    }
+
+    default:
+      return { ok: true, message: "", applied: null };
+  }
+}
+
+/** Chọn item khớp target nhất trong ngày được chỉ định (hoặc toàn lịch trình). */
+/** Chọn item khớp target nhất; không khớp tên → theo category hint (VD "bữa trưa" →
+ *  RESTAURANT khung 10-14h); target nói "đắt nhất" → lấy item chi phí cao nhất. */
+function pickBestItem(
+  items: Array<TripItemRow & { dayId: string; dayIndex: number }>,
+  target: string,
+  dayIndex?: number,
+  hintCategory?: string
+) {
+  const scoped = dayIndex ? items.filter((i) => i.dayIndex === dayIndex) : items;
+  const pool = scoped.length ? scoped : items;
+  const targetNorm = normalized(target);
+
+  // "đắt nhất / chi phí cao nhất" → max cost
+  if (/cao nhat|dat nhat|mac nhat/.test(targetNorm)) {
+    const sorted = [...pool].sort(
+      (a, b) => (b.estimatedCostVnd || 0) - (a.estimatedCostVnd || 0)
+    );
+    return (sorted[0] && (sorted[0].estimatedCostVnd || 0) > 0 ? sorted[0] : null);
+  }
+
+  let best: (typeof items)[number] | null = null;
+  let bestScore = 0;
+  for (const it of pool) {
+    const name = normalized(itemName(it));
+    const s = scoreMatch(name.split(/\s+/), targetNorm);
+    if (s > bestScore) {
+      bestScore = s;
+      best = it;
+    }
+  }
+  if (bestScore >= 0.34) return best;
+
+  // Fallback theo category (bữa trưa/quán ăn → RESTAURANT, ...)
+  if (hintCategory) {
+    const byCat = pool.filter(
+      (i) => (i.category || i.place?.category) === hintCategory
+    );
+    if (byCat.length) {
+      const inSlot = byCat.filter((i) => {
+        const h = parseInt((i.startTime || "").slice(0, 2), 10);
+        return Number.isFinite(h) && h >= 10 && h <= 14;
+      });
+      return inSlot[0] || byCat[0];
+    }
+  }
+  return null;
+}

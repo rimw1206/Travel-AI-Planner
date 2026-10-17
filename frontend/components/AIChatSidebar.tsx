@@ -10,6 +10,39 @@ interface ChatMessage {
   text: string;
 }
 
+/** Minimal shape trip từ response chat (đủ để hydrate lại timeline). */
+interface TripPayload {
+  id: string;
+  title: string;
+  city: string;
+  days: number;
+  people: number;
+  totalBudgetVnd: number | null;
+  budgetCapVnd?: number | null;
+  itineraryDays: Array<{
+    dayIndex: number;
+    estimatedCostVnd: number | null;
+    items: Array<{
+      order: number;
+      startTime: string | null;
+      estimatedCostVnd: number | null;
+      title: string | null;
+      description: string | null;
+      category: string | null;
+      includedInPackage: boolean;
+      placeId: string | null;
+      place?: {
+        id: string;
+        name: string;
+        category: string;
+        address: string | null;
+        latitude: number | null;
+        longitude: number | null;
+      } | null;
+    }>;
+  }>;
+}
+
 /** Quick-reply bám đúng enum EditIntent trong prisma/schema.prisma. */
 const QUICK_ACTIONS: Array<{ label: string; intent: EditIntent; prompt: string }> =
   [
@@ -23,10 +56,18 @@ const QUICK_ACTIONS: Array<{ label: string; intent: EditIntent; prompt: string }
 /**
  * Khung chat chỉnh sửa lịch trình bằng ngôn ngữ tự nhiên.
  *
- * Gọi POST `/api/planner/chat` để nhận phản hồi dựa trên dữ liệu địa điểm
- * hiện có. Thay đổi lịch trình được xử lý bởi pipeline tạo lịch trình.
+ * Gọi POST `/api/planner/chat` kèm `itineraryId` (nếu có) — backend phân loại
+ * EditIntent (ADD/REMOVE/REPLACE/REOPTIMIZE_ROUTE/ADJUST_BUDGET) và thực thi
+ * trên DB. Khi lịch trình thay đổi, `onTripUpdated(trip)` được gọi để page
+ * đồng bộ lại timeline NGAY (hai chiều UI ↔ AI).
  */
-export default function AIChatSidebar() {
+export default function AIChatSidebar({
+  itineraryId = null,
+  onTripUpdated,
+}: {
+  itineraryId?: string | null;
+  onTripUpdated?: (trip: TripPayload) => void;
+}) {
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -55,12 +96,17 @@ export default function AIChatSidebar() {
       content: message.text,
     }));
 
-    apiFetch<{ data: { response: string } }>("/planner/chat", {
+    apiFetch<{
+      data: { response: string; applied?: boolean; itinerary?: TripPayload };
+    }>("/planner/chat", {
       method: "POST",
-      json: { message: text, history },
+      json: { message: text, history, itineraryId: itineraryId ?? undefined },
     })
       .then((res) => {
         setMessages((prev) => [...prev, { role: "ai", text: res.data.response }]);
+        if (res.data.itinerary && onTripUpdated) {
+          onTripUpdated(res.data.itinerary);
+        }
       })
       .catch((error) => {
         setMessages((prev) => [
@@ -197,12 +243,12 @@ export default function AIChatSidebar() {
           >
             <IconSend size={17} />
           </button>
-        </div>
-
-        <p className="mt-2 flex items-center gap-1.5 px-1 text-[10.5px] text-slate-400">
-          <IconAlert size={11} />
-          Trợ lý tư vấn theo dữ liệu hiện có; hãy tạo lại lịch trình để áp dụng thay đổi.
-        </p>
+        </div>          <p className="mt-2 flex items-center gap-1.5 px-1 text-[10.5px] text-slate-400">
+            <IconAlert size={11} />
+            {itineraryId
+              ? "Trợ lý áp dụng thay đổi trực tiếp lên lịch trình đang mở."
+              : "Tạo lịch trình trước để trợ lý có thể chỉnh sửa hộ bạn."}
+          </p>
       </div>
     </div>
   );

@@ -22,7 +22,12 @@ export type {
 } from "./types";
 
 import { TripRequest, ExtractedIntent, PlannerResult, CriticIssue, textOf } from "./types";
-import { extractIntent } from "./intentAgent";
+import { extractIntent, cityFromMessage } from "./intentAgent";
+import {
+  getOrCreateSession,
+  updateSession,
+  appendHistory,
+} from "../../session/contextManager";
 import { buildPlacePool, buildDayTemplates } from "./candidatePool";
 import { runPlanner } from "./plannerAgent";
 import { runCritic } from "./criticAgent";
@@ -212,20 +217,78 @@ export async function generateTripPlan(req: TripRequest): Promise<PlannerResult>
 }
 
 /**
- * Chat có context DB.
+ * Chat có context DB:
+ * - Nếu truyền itineraryId → ngữ cảnh = lịch trình đó (đúng thành phố, đúng hoạt động),
+ *   KHÔNG còn hardcode "Đà Lạt".
+ * -history từ client (nếu có) được đưa vào prompt; fallback lấy từ contextManager.
+ * - LLM không phản hồi → trả thông báo thân thiện thay vì throw 500.
  */
 export async function chatWithContext(
   message: string,
-  history: Array<{ role: string; content: string }> = []
+  history: Array<{ role: string; content: string }> = [],
+  opts: { itineraryId?: string } = {}
 ): Promise<string> {
-  const places = await prisma.place.findMany({
-    where: { city: "Đà Lạt" },
+  const sessionId = opts.itineraryId ?? "public";
+  const session = getOrCreateSession(sessionId);
+  if (opts.itineraryId) updateSession(sessionId, { currentItineraryId: opts.itineraryId });
+
+  // Ưu tiên history client gửi; không có thì dùnghistory đã lưu session (6 lượt cuối)
+  const transcript = (history.length ? history : session.history)
+    .slice(-6)
+    .map((h) => `${h.role === "assistant" ? "Trợ lý" : "Khách"}: ${h.content}`)
+    .join("\n");
+
+  // Ngữ cảnh lịch trình đang mở
+  let tripCtx = "";
+  let city: string | null = null;
+  if (opts.itineraryId) {
+    const trip = await prisma.itinerary.findUnique({
+      where: { id: opts.itineraryId },
+      include: {
+        itineraryDays: {
+          orderBy: { dayIndex: "asc" },
+          include: { items: { orderBy: { order: "asc" }, include: { place: true } } },
+        },
+      },
+    });
+    if (trip) {
+      city = trip.city;
+      const dayLines = trip.itineraryDays.map((d) =>
+        `  Ngày ${d.dayIndex}: ${d.items
+          .map((it) => it.place?.name || it.title || "?")
+          .join(" → ")}`
+      );
+      tripCtx = `Lịch trình đang mở "${trip.title}" (${trip.city}, ${trip.days} ngày, ${trip.people} người, tổng ${trip.totalBudgetVnd ?? 0}đ):\n${dayLines.join("\n")}`;
+    }
+  }
+  if (!city) city = cityFromMessage(message);
+
+  // Candidate cùng thành phố để trả lời có căn cứ; không thấy → lấy 20 điểm phổ biến nhất
+  let places = await prisma.place.findMany({
+    where: city ? { city } : undefined,
+    orderBy: { avgPriceVnd: { sort: "asc", nulls: "last" } },
     take: 20,
   });
-  const ctx = places
-    .map((p) => `${p.name} (${p.category}, ${p.avgPriceVnd || 0}đ)`)
-    .join("\n");
-  return await callLLM(
-    `Trợ lý du lịch. Gợi ý từ:\n${ctx}\n\nKhách: ${message}`
-  );
+  if (city && places.length === 0) {
+    places = await prisma.place.findMany({ take: 20 });
+  }
+  const ctx = places.map((p) => `${p.name} (${p.category}, ${p.avgPriceVnd || 0}đ)`).join("\n");
+
+  const prompt = `Bạn là trợ lý du lịch của Travel AI Planner. CHỈ gợi ý địa điểm có trong danh sách bên dưới; không bịa địa điểm, không tự tính khoảng cách.
+
+${tripCtx ? tripCtx + "\n\n" : ""}Địa điểm trong dữ liệu${city ? ` (${city})` : ""}:
+${ctx || "(chưa có dữ liệu)"}
+
+${transcript ? `Lịch sử hội thoại:\n${transcript}\n\n` : ""}Khách: ${message}`;
+
+  let reply: string;
+  try {
+    reply = await callLLM(prompt);
+  } catch (err: any) {
+    reply = `Mình chưa kết nối được LLM (${err?.message ?? "lỗi không xác định"}). Bạn thử lại sau khi kiểm tra COLAB_LLM_URL / GEMINI_API_KEY nhé.`;
+  }
+
+  appendHistory(sessionId, { role: "user", content: message });
+  appendHistory(sessionId, { role: "assistant", content: reply });
+  return reply;
 }

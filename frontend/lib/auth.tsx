@@ -81,10 +81,14 @@ export async function apiFetch<T = unknown>(
   }
 
   if (!res.ok) {
-    throw new Error(
+    // Đính kèm status + payload để caller bắt code cụ thể (VD: MISSING_DAYS)
+    const error = new Error(
       (payload && typeof payload.error === "string" && payload.error) ||
         `API lỗi: ${res.status}`
-    );
+    ) as Error & { status: number; payload: unknown };
+    error.status = res.status;
+    error.payload = payload;
+    throw error;
   }
   return payload as T;
 }

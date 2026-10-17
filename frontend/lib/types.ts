@@ -52,6 +52,8 @@ export interface ExtractedIntent {
 
 export interface Activity {
   id?: string;
+  /** placeId thật từ DB (null với hoạt động thêm tay trên UI) — dùng để persist về /trips/:id */
+  placeId?: string | null;
   time: string;
   title: string;
   description?: string;

@@ -42,6 +42,7 @@ export const listTrips = async (req: Request, res: Response, next: NextFunction)
       where: filter,
       skip: (page - 1) * limit,
       take: limit,
+      orderBy: { createdAt: "desc" },
       include: {
         itineraryDays: {
           include: { items: { include: { place: true } } }
@@ -117,23 +118,103 @@ export const createTrip = async (req: Request, res: Response, next: NextFunction
   }
 };
 
+interface PlanItemInput {
+  placeId?: string | null;
+  title?: string | null;
+  description?: string | null;
+  category?: string | null;
+  startTime?: string | null;
+  estimatedCostVnd?: number | null;
+  includedInPackage?: boolean;
+}
+
+interface PlanDayInput {
+  dayIndex?: number;
+  estimatedCostVnd?: number | null;
+  items?: PlanItemInput[];
+}
+
 export const updateTrip = async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!(await assertCanModify(req, res))) return;
-    const { title, city, days, people, totalBudgetVnd } = req.body;
-    
-    const trip = await prisma.itinerary.update({
+    const { title, city, days, people, totalBudgetVnd, budgetCapVnd, plan } = req.body;
+
+    // 1) Hạn mức ngân sách / thông tin header
+    await prisma.itinerary.update({
       where: { id: req.params.id },
       data: {
-        title,
-        city,
-        days: days ? parseInt(days) : undefined,
-        people: people ? parseInt(people) : undefined,
-        totalBudgetVnd: totalBudgetVnd ? parseInt(totalBudgetVnd) : undefined
+        ...(title !== undefined ? { title } : {}),
+        ...(city !== undefined ? { city } : {}),
+        ...(days !== undefined && days !== null ? { days: parseInt(days) } : {}),
+        ...(people !== undefined && people !== null ? { people: parseInt(people) } : {}),
+        ...(totalBudgetVnd !== undefined && totalBudgetVnd !== null
+          ? { totalBudgetVnd: parseInt(totalBudgetVnd) }
+          : {}),
+        ...(budgetCapVnd !== undefined
+          ? { budgetCapVnd: budgetCapVnd === null ? null : parseInt(budgetCapVnd) }
+          : {}),
       },
+    });
+
+    // 2) Đồng bộ plan (days + items) từ UI — thay toàn bộ trong 1 transaction.
+    // Đậy placeId không tồn tại thành null (item thêm tay) để không vi phạm FK.
+    if (Array.isArray(plan)) {
+      const planDays: PlanDayInput[] = plan.slice(0, 30);
+      const requestedPlaceIds = [
+        ...new Set(
+          planDays.flatMap((d) => (d.items ?? [])).map((i) => i.placeId).filter(Boolean)
+        ),
+      ] as string[];
+      const existing = requestedPlaceIds.length
+        ? new Set(
+            (await prisma.place.findMany({
+              where: { id: { in: requestedPlaceIds } },
+              select: { id: true },
+            })).map((p) => p.id)
+          )
+        : new Set<string>();
+
+      await prisma.$transaction(async (tx) => {
+        await tx.itineraryDay.deleteMany({ where: { itineraryId: req.params.id } });
+        for (const [idx, d] of planDays.entries()) {
+          const dayIndex = typeof d.dayIndex === "number" ? d.dayIndex : idx + 1;
+          const items = (d.items ?? []).slice(0, 100);
+          const computedCost = items.reduce(
+            (s, it) => s + (it.includedInPackage ? 0 : it.estimatedCostVnd || 0),
+            0
+          );
+          await tx.itineraryDay.create({
+            data: {
+              itineraryId: req.params.id,
+              dayIndex,
+              estimatedCostVnd:
+                d.estimatedCostVnd != null ? d.estimatedCostVnd : computedCost,
+              items: {
+                create: items.map((it, order) => ({
+                  placeId: it.placeId && existing.has(it.placeId) ? it.placeId : null,
+                  title: it.title ?? null,
+                  description: it.description ?? null,
+                  category: it.category ?? null,
+                  startTime: it.startTime ?? null,
+                  estimatedCostVnd: it.estimatedCostVnd ?? null,
+                  includedInPackage: Boolean(it.includedInPackage),
+                  order,
+                })),
+              },
+            },
+          });
+        }
+      });
+    }
+
+    const trip = await prisma.itinerary.findUnique({
+      where: { id: req.params.id },
       include: {
-        itineraryDays: { include: { items: true } }
-      }
+        itineraryDays: {
+          orderBy: { dayIndex: "asc" },
+          include: { items: { orderBy: { order: "asc" }, include: { place: true } } },
+        },
+      },
     });
 
     res.json({ data: trip });

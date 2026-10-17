@@ -107,9 +107,10 @@ model Itinerary {
   city           String
   days           Int
   people         Int       @default(1)
-  totalBudgetVnd Int?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  totalBudgetVnd Int?      // tổng chi phí ước tính (do pipeline sinh ra)
+  budgetCapVnd   Int?      // hạn mức ngân sách người dùng tự đặt (ADJUST_BUDGET / sửa trên UI)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   itineraryDays  ItineraryDay[]
 }
@@ -130,11 +131,17 @@ model ItineraryItem {
   id                String        @id @default(cuid())
   itineraryDayId    String
   itineraryDay      ItineraryDay  @relation(fields: [itineraryDayId], references: [id], onDelete: Cascade)
-  placeId           String
-  place             Place         @relation(fields: [placeId], references: [id])
+  // placeId nullable: hoạt động người dùng thêm tay trên UI không gắn Place thật
+  placeId           String?
+  place             Place?        @relation(fields: [placeId], references: [id])
   order             Int
-  startTime         String?       // "HH:mm", tùy chọn
+  startTime         String?       // "HH:mm" hoặc free-text "08:00 - 09:30" từ UI
   estimatedCostVnd  Int?
+  // Các cột này do UI chỉnh sửa ghi đè (không suy ra Place được)
+  title             String?
+  description       String?
+  category          String?       // ActivityType UI: HOTEL|RESTAURANT|ATTRACTION|ACTIVITY|TRANSPORT|FOOD
+  includedInPackage Boolean       @default(false)
   weightedScore     Float?        // dùng cho valueForMoney = weightedScore / estimatedCostVnd
   createdAt         DateTime      @default(now())
 }
