@@ -1,0 +1,57 @@
+﻿name,category,city,address,latitude,longitude,priceLevel,avgPriceVnd,description
+Đại Nội,historical,Huế,"Phường Phú Xuân, Thành phố Huế",16.4698,107.5776,1,0,Đại Nội - historical tại Huế.
+Lăng Tự Đức,historical,Huế,"Phường Thủy Xuân, Thành phố Huế",16.4567,107.5527,1,0,Lăng Tự Đức - historical tại Huế.
+Lăng Khải Định,historical,Huế,"Phường Thủy Xuân, Thành phố Huế",16.4454,107.5791,1,0,Lăng Khải Định - historical tại Huế.
+Lăng Minh Mạng,historical,Huế,"Phường Thủy Xuân, Thành phố Huế",16.4396,107.5543,1,0,Lăng Minh Mạng - historical tại Huế.
+Chùa Thiên Mụ,historical,Huế,"Phường Kim Long, Thành phố Huế",16.4539,107.5534,1,0,Chùa Thiên Mụ - historical tại Huế.
+Cầu Trường Tiền,attraction,Huế,"Phường Phú Xuân, Thành phố Huế",16.4693,107.5961,1,50000,Cầu Trường Tiền - attraction tại Huế.
+Sông Hương,attraction,Huế,"Phường Điện Bàn Đông, Thành phố Đà Nẵng",16.4637,107.5909,1,50000,Sông Hương - attraction tại Huế.
+Chợ Đông Ba,cultural,Huế,"Phường Phú Xuân, Thành phố Huế",16.4748,107.5996,1,0,Chợ Đông Ba - cultural tại Huế.
+Bảo Tàng Cổ Vật Cung Đình,cultural,Huế,"Xã Khánh Bình, Tỉnh Cà Mau",16.4621,107.5765,1,0,Bảo Tàng Cổ Vật Cung Đình - cultural tại Huế.
+Lẩu Nướng Yummy,restaurant,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4619589369987,107.598830476585,2,120000,Lẩu Nướng Yummy - restaurant tại Huế.
+Ớt Quán Bbq,restaurant,Huế,"Phường Thủy Xuân, Thành phố Huế",16.4368169,107.5703226,2,120000,Ớt Quán Bbq - restaurant tại Huế.
+Buffet Huế & Sushi Huế - Yaki Yum,restaurant,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4652612,107.5947846,2,120000,Buffet Huế & Sushi Huế - Yaki Yum - restaurant tại Huế.
+Quán Cơm Huệ,restaurant,Huế,"Phường Mỹ Thượng, Thành phố Huế",16.4924170038437,107.60132342577,2,120000,Quán Cơm Huệ - restaurant tại Huế.
+Tiệm Bánh Ngọt Bảo Thạnh,bakery,Huế,"Phường Thuận Hóa, Thành phố Huế",16.466712,107.59424,1,50000,Tiệm Bánh Ngọt Bảo Thạnh - bakery tại Huế.
+Ăn Vặt Huế Q Bo,fast_food,Huế,"Phường Thuận Hóa, Thành phố Huế",16.44219,107.5835,1,40000,Ăn Vặt Huế Q Bo - fast food tại Huế.
+Quán Nhậu Huế Ơi,bar,Huế,"Phường Kim Long, Thành phố Huế",16.4641345,107.5646385,3,200000,Quán Nhậu Huế Ơi - bar tại Huế.
+Bar Bảo Quốc,bar,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4544681267617,107.579502314329,3,200000,Bar Bảo Quốc - bar tại Huế.
+Khách Sạn Huế Thương,hotel,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4701864,107.5951743,3,800000,Khách Sạn Huế Thương - hotel tại Huế.
+Hotel Huế Thương,hotel,Huế,"Phường Thuận Hóa, Thành phố Huế",16.470231041,107.5950455,3,800000,Hotel Huế Thương - hotel tại Huế.
+Homestay Huế - Benny,homestay,Huế,"Phường Phú Xuân, Thành phố Huế",16.4724885,107.5822582,1,350000,Homestay Huế - Benny - homestay tại Huế.
+Khu Nghỉ Dưỡng Hương Tuần Resort,resort,Huế,"Phường Kim Long, Thành phố Huế",16.40754066200003,107.55948913700007,4,1500000,Khu Nghỉ Dưỡng Hương Tuần Resort - resort tại Huế.
+Khu Du Lịch Làng Hành Hương,attraction,Huế,"Phường Thủy Xuân, Thành phố Huế",16.424055310443297,107.58116126060486,1,50000,Khu Du Lịch Làng Hành Hương - attraction tại Huế.
+Công Viên KV6,attraction,Huế,"Phường Hương An, Thành phố Huế",16.4974089114352,107.5574465096,1,50000,Công Viên KV6 - attraction tại Huế.
+Bảo Tàng Văn Hóa Huế,cultural,Huế,"Phường Thuận Hóa, Thành phố Huế",16.466346000000044,107.58922431000008,1,0,Bảo Tàng Văn Hóa Huế - cultural tại Huế.
+Chợ Đêm Huế,cultural,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4607358706216,107.599742394402,1,0,Chợ Đêm Huế - cultural tại Huế.
+Moonlight Boutique Hotel,hotel,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4699575,107.5971318,3,800000,Moonlight Boutique Hotel - hotel tại Huế.
+Bánh Khoái Hồng,restaurant,Huế,"Phường Phú Xuân, Thành phố Huế",16.4745649301096,107.580563127995,2,120000,Bánh Khoái Hồng - restaurant tại Huế.
+Cơm Hến HUẾ XƯA,restaurant,Huế,"Phường Vỹ Dạ, Thành phố Huế",16.4742627089627,107.595916092396,2,120000,Cơm Hến HUẾ XƯA - restaurant tại Huế.
+Ẩm Thực Cung Đình Tô Minh Khuê,restaurant,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4679738300574,107.595575451851,2,120000,Ẩm Thực Cung Đình Tô Minh Khuê - restaurant tại Huế.
+Kido Sushi Bbq,restaurant,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4637117,107.5908628,2,120000,Kido Sushi Bbq - restaurant tại Huế.
+Buffet Huế And Sushi Huế - Yaki Yum,restaurant,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4653759104988,107.594726532698,2,120000,Buffet Huế And Sushi Huế - Yaki Yum - restaurant tại Huế.
+Tiệm Bánh Ngọt Đồng Tâm,bakery,Huế,"Phường Vỹ Dạ, Thành phố Huế",16.4596908576643,107.599674185943,1,50000,Tiệm Bánh Ngọt Đồng Tâm - bakery tại Huế.
+Ăn Vặt Huế-Thùy Trang Boss,fast_food,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4569054,107.5945,1,40000,Ăn Vặt Huế-Thùy Trang Boss - fast food tại Huế.
+Quán Bar Asta,bar,Huế,"Phường Thuận Hóa, Thành phố Huế",16.46570901203169,107.59275913238525,3,200000,Quán Bar Asta - bar tại Huế.
+Khách Sạn Huế May99,hotel,Huế,"Phường An Cựu, Thành phố Huế",16.4599883,107.6076965,3,800000,Khách Sạn Huế May99 - hotel tại Huế.
+Moonlight Hotel Hue,hotel,Huế,"Phường Thuận Hóa, Thành phố Huế",16.469457507000072,107.59429910700004,3,800000,Moonlight Hotel Hue - hotel tại Huế.
+Homestay Huế Thơ,homestay,Huế,"Phường Phú Xuân, Thành phố Huế",16.4631296328039,107.572786112885,1,350000,Homestay Huế Thơ - homestay tại Huế.
+Khu Nghỉ Dưỡng Ailba,resort,Huế,"Phường Thuận Hóa, Thành phố Huế",16.453565,107.57677,4,1500000,Khu Nghỉ Dưỡng Ailba - resort tại Huế.
+Khu Du Lịch Sinh Thái Vân Chiều,attraction,Huế,"Phường Thủy Xuân, Thành phố Huế",16.443494,107.558727,1,50000,Khu Du Lịch Sinh Thái Vân Chiều - attraction tại Huế.
+Công Viên KV7,attraction,Huế,"Phường Hương An, Thành phố Huế",16.4988542516699,107.558680325747,1,50000,Công Viên KV7 - attraction tại Huế.
+Bảo Tàng Mỹ Thuật Huế,cultural,Huế,"Phường Thuận Hóa, Thành phố Huế",16.46567626800004,107.58846814700007,1,0,Bảo Tàng Mỹ Thuật Huế - cultural tại Huế.
+Sunflower Boutique Hotel,hotel,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4603554,107.5894659,3,800000,Sunflower Boutique Hotel - hotel tại Huế.
+Bánh Khoái,restaurant,Huế,"Phường Kim Long, Thành phố Huế",16.45848109900004,107.56172384900009,2,120000,Bánh Khoái - restaurant tại Huế.
+Nhà Hàng Âm Phủ,restaurant,Huế,"Phường Thuận Hóa, Thành phố Huế",16.46808,107.5977925,2,120000,Nhà Hàng Âm Phủ - restaurant tại Huế.
+Đô Buffe BBQ,restaurant,Huế,"Phường Phú Xuân, Thành phố Huế",16.4758149632071,107.576700747013,2,120000,Đô Buffe BBQ - restaurant tại Huế.
+Come Buffet & Beer,restaurant,Huế,"Phường Vỹ Dạ, Thành phố Huế",16.4635892,107.6049048,2,120000,Come Buffet & Beer - restaurant tại Huế.
+Tiệm Bánh Ngọt Miền Tây,bakery,Huế,"Phường Vỹ Dạ, Thành phố Huế",16.4696239,107.6032791,1,50000,Tiệm Bánh Ngọt Miền Tây - bakery tại Huế.
+Dmz Bar & Restaurant,bar,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4700877,107.5939764,3,200000,Dmz Bar & Restaurant - bar tại Huế.
+Khách Sạn Huê,hotel,Huế,"Phường Thuận Hóa, Thành phố Huế",16.47203722,107.5949714,3,800000,Khách Sạn Huê - hotel tại Huế.
+Vina Hotel Hue,hotel,Huế,"Phường Thuận Hóa, Thành phố Huế",16.471435260000078,107.59802000800005,3,800000,Vina Hotel Hue - hotel tại Huế.
+Homestay Huế Full,homestay,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4688429,107.5969875,1,350000,Homestay Huế Full - homestay tại Huế.
+Khu Du Lịch Làng Nghề Đông Kinh,attraction,Huế,"Phường Thủy Xuân, Thành phố Huế",16.4395756277609,107.562791327741,1,50000,Khu Du Lịch Làng Nghề Đông Kinh - attraction tại Huế.
+Công Viên Cn,attraction,Huế,"Phường Thuận Hóa, Thành phố Huế",16.4579920001,107.579681,1,50000,Công Viên Cn - attraction tại Huế.
+Bảo Tàng Hồ Chí Minh Thừa Thiên Huế,cultural,Huế,"Phường Thuận Hóa, Thành phố Huế",16.459404520000078,107.58126726400008,1,0,Bảo Tàng Hồ Chí Minh Thừa Thiên Huế - cultural tại Huế.
+Ann Boutique Hotel,hotel,Huế,"Phường Kim Long, Thành phố Huế",16.4604336,107.5628919,3,800000,Ann Boutique Hotel - hotel tại Huế.
+Bánh Khoái Hằng Liên,restaurant,Huế,"Phường Vỹ Dạ, Thành phố Huế",16.4840711520544,107.601725757122,2,120000,Bánh Khoái Hằng Liên - restaurant tại Huế.

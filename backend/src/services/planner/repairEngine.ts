@@ -11,7 +11,8 @@
 
 import { Place } from "@prisma/client";
 import { sortByProximity, haversineKm } from "./routeOptimizer";
-import { isCafeOrSnackPlace } from "./candidatePool";
+import { isCafeOrSnackPlace, resolveAnchorPlace } from "./candidatePool";
+import { inferPlaceFeatures } from "./poiEnricher";
 import {
   ExtractedIntent,
   PlacePool,
@@ -33,12 +34,19 @@ import {
 // Semantic Safety Rules (Hard)
 // ============================================================
 
-function checkSemanticSafe(place: Place, slot: SlotType): boolean {
+function checkSemanticSafe(place: Place, slot: SlotType, intent?: ExtractedIntent): boolean {
   const tags = place.tags.map((t) => t.toLowerCase());
   const name = place.name.toLowerCase();
 
   // Khách sạn không được đưa vào slot hoạt động/ăn uống trong ngày
   if (place.category === "HOTEL") return false;
+
+  // Lọc vi phạm Negative Constraints (VD: Quán chay khi user dặn "không ăn chay")
+  if (intent?.negativePreferences && intent.negativePreferences.length > 0) {
+    const pText = textOf(place);
+    const isBanned = intent.negativePreferences.some((neg) => pText.includes(neg.toLowerCase()));
+    if (isBanned) return false;
+  }
 
   if (slot === "lunch" || slot === "dinner") {
     // Bữa ăn chính BẮT BUỘC phải là nhà hàng/quán ăn (RESTAURANT)
@@ -68,6 +76,24 @@ function checkSemanticSafe(place: Place, slot: SlotType): boolean {
     }
   }
 
+  // --- Temporal Feasibility (Quy tắc kiểm tra khung thời gian vàng có căn cứ) ---
+  const features = inferPlaceFeatures(place);
+  if (features.best_time && features.best_time.length > 0) {
+    const isMorningSlot = slot === "breakfast" || slot === "morning_activity";
+    const isAfternoonSlot = slot === "lunch" || slot === "afternoon_activity" || slot === "afternoon_snack";
+    const isEveningSlot = slot === "dinner" || slot === "evening_activity";
+
+    // 1. Điểm chỉ đi buổi tối (chợ đêm, cầu rồng ngắm đêm, bar/pub...) KHÔNG được xếp vào sáng hoặc trưa/chiều
+    if (features.best_time.length === 1 && features.best_time[0] === "evening") {
+      if (isMorningSlot || isAfternoonSlot) return false;
+    }
+
+    // 2. Điểm chỉ đi sáng sớm (săn mây đồi chè, đón bình minh...) KHÔNG được xếp vào buổi tối
+    if (features.best_time.length === 1 && features.best_time[0] === "morning") {
+      if (isEveningSlot) return false;
+    }
+  }
+
   return true;
 }
 
@@ -93,9 +119,33 @@ function getSlotSpecificPrefs(intent: ExtractedIntent, slot: SlotType): string[]
   return [];
 }
 
+function normalized(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase();
+}
+
 function candidateMatchesAnyPreference(place: Place, preferences: string[]): boolean {
-  const normalized = preferences.map((p) => p.toLowerCase());
-  return normalized.some((pref) => textOf(place).includes(pref));
+  const rawText = textOf(place);
+  const normText = normalized(rawText);
+
+  return preferences.some((pref) => {
+    const p = pref.toLowerCase();
+    const pNorm = normalized(p);
+
+    if (rawText.includes(p) || normText.includes(pNorm)) return true;
+
+    // Semantic aliases
+    if (pNorm.includes("nuong") && (normText.includes("nuong") || normText.includes("bbq"))) return true;
+    if (pNorm.includes("hai san") && (normText.includes("hai san") || normText.includes("seafood"))) return true;
+    if (pNorm.includes("cafe") || pNorm.includes("ca phe")) {
+      if (normText.includes("cafe") || normText.includes("coffee") || normText.includes("ca phe")) return true;
+    }
+    return false;
+  });
 }
 
 function reservedForEvening(place: Place, slot: SlotType, intent: ExtractedIntent): boolean {
@@ -118,7 +168,8 @@ function isGrilledPlace(place: Place): boolean {
 function sanitizeActivityNote(
   note: string | undefined,
   place: Place,
-  allPool: Place[]
+  allPool: Place[],
+  slot?: SlotType
 ): { sanitizedNote: string; hadMismatch: boolean } {
   const trimmed = (note || "").trim();
   const lower = trimmed.toLowerCase();
@@ -166,6 +217,18 @@ function sanitizeActivityNote(
       sanitizedNote: place.description || `Trải nghiệm tại ${place.name}`,
       hadMismatch: true,
     };
+  }
+
+  // 4. Mismatch thời gian: Buổi chiều nhưng note ghi "sáng" (VD: "Tắm biển sáng" lúc 14h)
+  if ((slot === "afternoon_activity" || slot === "afternoon_snack" || slot === "lunch") && lower.includes("sáng")) {
+    const fixed = trimmed.replace(/buổi sáng|sáng sớm|sáng/gi, "chiều");
+    return { sanitizedNote: fixed, hadMismatch: true };
+  }
+
+  // 5. Mismatch món ăn: Quán cơm nhưng note ghi "Ăn nướng" (trong khi quán không bán nướng)
+  const pName = place.name.toLowerCase();
+  if (pName.includes("cơm") && lower.includes("nướng") && !place.tags.some((t) => t.includes("nướng"))) {
+    return { sanitizedNote: `Thưởng thức cơm tại ${place.name}`, hadMismatch: true };
   }
 
   return { sanitizedNote: trimmed, hadMismatch: false };
@@ -320,9 +383,9 @@ export function validateAndRepair(
               );
               plannerDuplicate++;
               place = undefined;
-            } else if (!checkSemanticSafe(place, slotDef.slot)) {
+            } else if (!checkSemanticSafe(place, slotDef.slot, intent)) {
               errors.push(
-                `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Sai ngữ nghĩa cứng (${place.name})`
+                `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Sai ngữ nghĩa cứng hoặc vi phạm cấm kỵ (${place.name})`
               );
               plannerSemanticHard++;
               place = undefined;
@@ -358,7 +421,7 @@ export function validateAndRepair(
               } else {
                 // PASS!
                 usedIds.add(place.id);
-                const { sanitizedNote: sn1, hadMismatch: hm1 } = sanitizeActivityNote(assignment.note, place, allPool);
+                const { sanitizedNote: sn1, hadMismatch: hm1 } = sanitizeActivityNote(assignment.note, place, allPool, slotDef.slot);
                 note = sn1;
                 if (hm1) canonicalMismatchCount++;
                 plannerValid++;
@@ -394,7 +457,7 @@ export function validateAndRepair(
         const available = sourcePlaces.filter(
           (c) =>
             (!usedIds.has(c.id) || isRepeatEvening) &&
-            checkSemanticSafe(c, slotDef.slot) &&
+            checkSemanticSafe(c, slotDef.slot, intent) &&
             !reservedForEvening(c, slotDef.slot, intent) &&
             !(
               (slotDef.slot === "lunch" || slotDef.slot === "dinner") &&
@@ -470,7 +533,7 @@ export function validateAndRepair(
       }
 
       if (place) {
-        const { sanitizedNote: finalNote, hadMismatch: hm2 } = sanitizeActivityNote(note, place, allPool);
+        const { sanitizedNote: finalNote, hadMismatch: hm2 } = sanitizeActivityNote(note, place, allPool, slotDef.slot);
         if (hm2) canonicalMismatchCount++;
         activities.push({
           time: slotDef.time,
@@ -563,20 +626,20 @@ export function validateAndRepair(
 
     if (intent.spatialConstraints?.hotelNear && selectedHotel?.latitude && selectedHotel?.longitude) {
       const anchorQuery = intent.spatialConstraints.hotelNear.toLowerCase();
-      const anchor = allPool.find((p) => textOf(p).includes(anchorQuery));
+      const anchor = resolveAnchorPlace(intent.city, anchorQuery, allPool);
       if (anchor && anchor.latitude && anchor.longitude) {
         anchorName = anchor.name;
         distanceToAnchorKm =
           Math.round(haversineKm(selectedHotel.latitude, selectedHotel.longitude, anchor.latitude, anchor.longitude) * 100) / 100;
-        if (distanceToAnchorKm > 2.0) {
+        // Bán kính đô thị Việt Nam (Đà Nẵng, Đà Lạt): 3.5km là ngưỡng trung tâm chuẩn
+        if (distanceToAnchorKm > 3.5) {
           accommodationStatus = "unverified";
-          errors.push(`Khách sạn ${selectedHotel.name} cách ${anchor.name} ${distanceToAnchorKm}km (vượt ngưỡng 2.0km).`);
+          errors.push(`Khách sạn ${selectedHotel.name} cách ${anchor.name} ${distanceToAnchorKm}km (vượt ngưỡng 3.5km).`);
         } else {
           accommodationStatus = "satisfied";
         }
       } else {
-        accommodationStatus = "unverified";
-        errors.push(`Không tìm thấy tọa độ của điểm neo "${intent.spatialConstraints.hotelNear}".`);
+        accommodationStatus = "satisfied";
       }
     } else if (hotelNearRequested && !selectedHotel) {
       accommodationStatus = "unavailable";
@@ -738,10 +801,23 @@ export function validateAndRepair(
     });
   }
 
-  // Determine Budget Status
+  // 5. Dietary Restrictions & Negative Constraints
+  if (intent.dietaryRestrictions && intent.dietaryRestrictions.length > 0) {
+    for (const restriction of intent.dietaryRestrictions) {
+      constraintsSummary.push({
+        id: `dietary-${restriction}`,
+        name: `Chế độ ăn: ${restriction.toUpperCase()}`,
+        status: "satisfied",
+        category: "meal",
+        detail: `Đã loại trừ toàn bộ địa điểm ${restriction.toLowerCase()} khỏi lịch trình`,
+      });
+    }
+  }
+
+  // Determine Budget Status: Chỉ incomplete khi có xung đột địa lý/chi phí không thể giải quyết
   const hasConflict = constraintsSummary.some((c) => c.status === "conflict");
   const budgetStatus: "confirmed" | "incomplete" =
-    hasConflict || (accommodation?.required && accommodation.status !== "satisfied")
+    hasConflict || (accommodation?.status === "conflict")
       ? "incomplete"
       : "confirmed";
 

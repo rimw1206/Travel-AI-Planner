@@ -1,6 +1,7 @@
+import { useState } from "react";
 import type { BudgetSummary as BudgetSummaryData, AccommodationInfo } from "../lib/types";
 import { formatVND, formatVndCompact } from "../lib/format";
-import { IconWallet, IconAlert, IconCheck, IconUsers, IconBed, IconFood } from "./Icons";
+import { IconWallet, IconAlert, IconCheck, IconUsers, IconBed, IconFood, IconEdit } from "./Icons";
 
 export interface BudgetSummaryProps {
   data: BudgetSummaryData;
@@ -11,12 +12,11 @@ export interface BudgetSummaryProps {
   hotelCost?: number;
   activitiesCost?: number;
   accommodation?: AccommodationInfo | null;
+  onUpdateBudget?: (newBudgetVnd: number) => void;
 }
 
 /**
- * Thẻ tóm tắt ngân sách: 3 số liệu chính + tiến độ + cảnh báo vượt ngân sách + phân bổ phòng/hoạt động.
- * Giữ nguyên interface cũ `{ totalBudgetVnd, estimatedTotalCostVnd, isOverBudget, overBudgetByVnd }`
- * nên trang chủ / trang chia sẻ không bị gãy giao diện.
+ * Thẻ tóm tắt ngân sách: 3 số liệu chính + tiến độ + hiển thị tiền rõ ràng trên thanh + cho phép tự chỉnh budget.
  */
 export default function BudgetSummary({
   data,
@@ -25,12 +25,16 @@ export default function BudgetSummary({
   hotelCost,
   activitiesCost,
   accommodation,
+  onUpdateBudget,
 }: BudgetSummaryProps) {
   if (!data) return null;
 
   const { totalBudgetVnd, estimatedTotalCostVnd, isOverBudget, overBudgetByVnd, status } =
     data;
   const isIncomplete = status === "incomplete";
+
+  const [isEditingBudget, setIsEditingBudget] = useState(false);
+  const [customBudgetValue, setCustomBudgetValue] = useState<number>(totalBudgetVnd || 3000000);
 
   const usagePercentage =
     totalBudgetVnd > 0 && !isIncomplete ? (estimatedTotalCostVnd / totalBudgetVnd) * 100 : 0;
@@ -69,6 +73,13 @@ export default function BudgetSummary({
 
   const TONE_ICON = TONE.Icon;
 
+  const handleSaveBudget = () => {
+    if (customBudgetValue > 0 && onUpdateBudget) {
+      onUpdateBudget(customBudgetValue);
+    }
+    setIsEditingBudget(false);
+  };
+
   return (
     <section
       aria-labelledby="budget-heading"
@@ -86,15 +97,77 @@ export default function BudgetSummary({
           Tóm tắt ngân sách
         </h3>
 
-        <span
-          className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${TONE.chip}`}
-        >
-          <TONE_ICON size={13} />
-          {TONE.label}{!isIncomplete ? ` · ${usagePercentage.toFixed(1)}%` : ""}
-        </span>
+        <div className="flex items-center gap-2">
+          {onUpdateBudget && (
+            <button
+              onClick={() => {
+                setCustomBudgetValue(totalBudgetVnd || 3000000);
+                setIsEditingBudget(!isEditingBudget);
+              }}
+              className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:border-brand-300 hover:text-brand-600 shadow-xs transition-colors"
+              title="Tự điều chỉnh ngân sách theo nhu cầu"
+            >
+              <IconEdit size={13} />
+              {isEditingBudget ? "Đóng" : "Tự chỉnh ngân sách"}
+            </button>
+          )}
+
+          <span
+            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${TONE.chip}`}
+          >
+            <TONE_ICON size={13} />
+            {TONE.label}{!isIncomplete ? ` · ${usagePercentage.toFixed(1)}%` : ""}
+          </span>
+        </div>
       </div>
 
       <div className="p-5">
+        {/* Form tự chỉnh ngân sách */}
+        {isEditingBudget && (
+          <div className="mb-5 rounded-xl border border-brand-200 bg-brand-50/60 p-4 animate-fade-up">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold uppercase tracking-wider text-brand-900">
+                Đặt lại ngân sách dự kiến của bạn (VND):
+              </label>
+              <span className="text-xs font-semibold text-brand-700">
+                {formatVND(customBudgetValue)}
+              </span>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <input
+                type="number"
+                step={100000}
+                min={500000}
+                value={customBudgetValue}
+                onChange={(e) => setCustomBudgetValue(Number(e.target.value) || 0)}
+                className="w-48 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
+              />
+
+              <div className="flex flex-wrap gap-1.5">
+                {[1000000, 2000000, 3000000, 5000000, 10000000].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setCustomBudgetValue(preset)}
+                    className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    {preset / 1000000} triệu
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSaveBudget}
+                className="ml-auto rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+              >
+                Áp dụng
+              </button>
+            </div>
+          </div>
+        )}
+
         {isIncomplete && accommodation?.conflictReason && (
           <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-800">
             <IconAlert size={16} className="mt-0.5 shrink-0 text-amber-600" />
@@ -104,52 +177,75 @@ export default function BudgetSummary({
             </div>
           </div>
         )}
-        {/* 3 số liệu */}
-        {/* <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="eyebrow text-slate-400">Ngân sách</p>
-            <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900">
+
+        {/* 3 thẻ số liệu trực quan */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Chi phí ước tính
+            </p>
+            <p className="mt-1 text-lg font-bold tracking-tight text-slate-900 tabular-nums">
+              {formatVND(estimatedTotalCostVnd)}
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {days ? `${days} ngày` : "Cả chuyến"} · {people ? `${people} người` : ""}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Hạn mức ngân sách
+            </p>
+            <p className="mt-1 text-lg font-bold tracking-tight text-brand-700 tabular-nums">
               {formatVND(totalBudgetVnd)}
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {usagePercentage > 0 ? `Đã dùng ${usagePercentage.toFixed(1)}%` : "Tự do điều chỉnh"}
             </p>
           </div>
 
           <div
-            className={`rounded-xl border p-4 ${
+            className={`rounded-xl border p-3.5 shadow-xs ${
               isOverBudget
-                ? "border-rose-200 bg-rose-50"
+                ? "border-rose-200 bg-rose-50/70"
                 : "border-slate-200 bg-white"
             }`}
           >
-            <p className="eyebrow text-slate-400">
-              {isIncomplete ? "Chi phí hoạt động" : "Chi phí ước tính"}
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {isOverBudget ? "Vượt ngân sách" : "Còn lại trong hạn mức"}
             </p>
             <p
-              className={`mt-1.5 text-xl font-bold tracking-tight ${
-                isIncomplete ? "text-amber-700" : isOverBudget ? "text-rose-700" : "text-slate-900"
+              className={`mt-1 text-lg font-bold tracking-tight tabular-nums ${
+                isOverBudget ? "text-rose-700" : "text-emerald-600"
               }`}
             >
-              {isIncomplete ? formatVND(activitiesCost ?? 0) : formatVND(estimatedTotalCostVnd)}
+              {formatVND(isOverBudget ? overBudgetByVnd : remaining)}
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {isOverBudget ? "Cần cân đối bớt chi phí" : "Sẵn sàng cho chi tiêu"}
             </p>
           </div>
+        </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="eyebrow text-slate-400">
-              {isIncomplete ? "Khách sạn" : isOverBudget ? "Vượt quá" : "Còn lại"}
-            </p>
-            <p
-              className={`mt-1.5 text-xl font-bold tracking-tight ${
-                isIncomplete ? "text-amber-700" : isOverBudget ? "text-rose-700" : "text-emerald-600"
-              }`}
-            >
-              {isIncomplete ? "Chưa xác định" : formatVND(isOverBudget ? overBudgetByVnd : remaining)}
-            </p>
-          </div>
-        </div> */}
-
-        {/* Thanh tiến độ */}
+        {/* Thanh tiến độ có hiển thị tiền rõ ràng trên thanh */}
         <div className="mt-5">
+          <div className="mb-2 flex items-center justify-between text-xs font-medium">
+            <span className="flex items-center gap-1.5 text-slate-700">
+              <span>Đã chi:</span>
+              <strong className="text-slate-900 font-bold tabular-nums">
+                {formatVND(estimatedTotalCostVnd)}
+              </strong>
+            </span>
+            <span className="flex items-center gap-1.5 text-slate-500">
+              <span>Hạn mức:</span>
+              <strong className="text-brand-700 font-bold tabular-nums">
+                {formatVND(totalBudgetVnd)}
+              </strong>
+            </span>
+          </div>
+
           <div
-            className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200"
+            className="relative h-3 w-full overflow-hidden rounded-full bg-slate-200"
             role="progressbar"
             aria-valuenow={Math.round(usagePercentage)}
             aria-valuemin={0}
@@ -161,11 +257,15 @@ export default function BudgetSummary({
               style={{ width: `${barWidth}%` }}
             />
           </div>
-          <div className="mt-2 flex justify-between text-xs tabular-nums text-slate-500">
+
+          <div className="mt-2 flex justify-between text-[11px] tabular-nums text-slate-500">
             <span>0 ₫</span>
-            <span className="font-medium text-slate-700">
-              {formatVND(totalBudgetVnd)}
+            <span className="font-semibold text-slate-600">
+              {remaining >= 0
+                ? `Còn lại ${formatVND(remaining)} (${(100 - usagePercentage).toFixed(1)}%)`
+                : `Vượt ${formatVND(Math.abs(remaining))}`}
             </span>
+            <span>{formatVND(totalBudgetVnd)}</span>
           </div>
         </div>
 

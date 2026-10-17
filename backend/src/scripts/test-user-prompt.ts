@@ -6,7 +6,7 @@ import { prisma } from "../db/prismaClient";
 
 async function run() {
   const message =
-    "Lên cho t con lịch trình nào đỉnh đỉnh phát đi đà lạt chill chill ăn nướng với khách sạn thì thuê ở đà nẵng đi cho t t muốn đêm đi chợ đà lạt còn ngày đi cà phê trứng hà nội";
+    "Len cho t 1 cai lich trinh di du lich da nang tam 2-3 ngay chi phi tu thoai mai khach san thi thue gan trung tam ty voi ca di du lich thi di chill chill roi toi an nuong t khong an chay nhe";
 
   console.log("=== Testing User Prompt ===");
   console.log("Prompt:", message);

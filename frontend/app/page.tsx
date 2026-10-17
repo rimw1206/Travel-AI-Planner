@@ -23,6 +23,7 @@ import { EXAMPLE_PROMPTS, MOCK_PLANNER_RESULT } from "../lib/mock";
 import { apiFetch } from "../lib/auth";
 import { formatVND } from "../lib/format";
 import type {
+  Activity,
   ActivityType,
   AccommodationInfo,
   ConstraintItem,
@@ -48,6 +49,7 @@ export default function HomePage() {
   const [message, setMessage] = useState(EXAMPLE_PROMPTS[0]);
   const [phase, setPhase] = useState<Phase>("idle");
   const [result, setResult] = useState<PlannerResult | null>(null);
+  const [originalResult, setOriginalResult] = useState<PlannerResult | null>(null);
   const [source, setSource] = useState<"live" | "sample">("sample");
   const [notice, setNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("timeline");
@@ -62,7 +64,9 @@ export default function HomePage() {
         method: "POST",
         json: { message },
       });
-      setResult(adaptPlan(res, message));
+      const adapted = adaptPlan(res, message);
+      setResult(adapted);
+      setOriginalResult(JSON.parse(JSON.stringify(adapted)));
       setSource("live");
     } catch (err) {
       const errorMessage =
@@ -70,7 +74,11 @@ export default function HomePage() {
       const missingDestinationData = errorMessage.includes(
         "Chưa có dữ liệu địa điểm",
       );
-      setResult(missingDestinationData ? null : MOCK_PLANNER_RESULT);
+      const fallbackResult = missingDestinationData ? null : MOCK_PLANNER_RESULT;
+      setResult(fallbackResult);
+      if (fallbackResult) {
+        setOriginalResult(JSON.parse(JSON.stringify(fallbackResult)));
+      }
       setSource(missingDestinationData ? "live" : "sample");
       setNotice(
         missingDestinationData
@@ -91,9 +99,135 @@ export default function HomePage() {
     }
   }
 
+  const handleUpdateActivity = (
+    dayIndex: number,
+    activityIndex: number,
+    updatedActivity: Activity
+  ) => {
+    setResult((prev) => {
+      if (!prev) return prev;
+      const newDays = prev.days.map((day) => {
+        if (day.dayIndex !== dayIndex) return day;
+        const newItems = [...day.items];
+        newItems[activityIndex] = updatedActivity;
+        const newEstimatedCost = newItems.reduce(
+          (sum, it) => sum + (it.costIncludedInAccommodation ? 0 : (it.costVnd || 0)),
+          0
+        );
+        return { ...day, items: newItems, estimatedCostVnd: newEstimatedCost };
+      });
+
+      const newActivitiesCost = newDays.reduce((sum, d) => sum + (d.estimatedCostVnd || 0), 0);
+      const newTotalCost = newActivitiesCost + (prev.hotelCost || 0);
+      const targetBudget = prev.budgetSummary.totalBudgetVnd;
+      const isOver = newTotalCost > targetBudget;
+
+      return {
+        ...prev,
+        days: newDays,
+        activitiesCost: newActivitiesCost,
+        budgetSummary: {
+          ...prev.budgetSummary,
+          estimatedTotalCostVnd: newTotalCost,
+          isOverBudget: isOver,
+          overBudgetByVnd: isOver ? newTotalCost - targetBudget : 0,
+        },
+      };
+    });
+  };
+
+  const handleDeleteActivity = (dayIndex: number, activityIndex: number) => {
+    setResult((prev) => {
+      if (!prev) return prev;
+      const newDays = prev.days.map((day) => {
+        if (day.dayIndex !== dayIndex) return day;
+        const newItems = day.items.filter((_, idx) => idx !== activityIndex);
+        const newEstimatedCost = newItems.reduce(
+          (sum, it) => sum + (it.costIncludedInAccommodation ? 0 : (it.costVnd || 0)),
+          0
+        );
+        return { ...day, items: newItems, estimatedCostVnd: newEstimatedCost };
+      });
+
+      const newActivitiesCost = newDays.reduce((sum, d) => sum + (d.estimatedCostVnd || 0), 0);
+      const newTotalCost = newActivitiesCost + (prev.hotelCost || 0);
+      const targetBudget = prev.budgetSummary.totalBudgetVnd;
+      const isOver = newTotalCost > targetBudget;
+
+      return {
+        ...prev,
+        days: newDays,
+        activitiesCost: newActivitiesCost,
+        budgetSummary: {
+          ...prev.budgetSummary,
+          estimatedTotalCostVnd: newTotalCost,
+          isOverBudget: isOver,
+          overBudgetByVnd: isOver ? newTotalCost - targetBudget : 0,
+        },
+      };
+    });
+  };
+
+  const handleAddActivity = (dayIndex: number, newActivity: Activity) => {
+    setResult((prev) => {
+      if (!prev) return prev;
+      const newDays = prev.days.map((day) => {
+        if (day.dayIndex !== dayIndex) return day;
+        const newItems = [...day.items, newActivity];
+        const newEstimatedCost = newItems.reduce(
+          (sum, it) => sum + (it.costIncludedInAccommodation ? 0 : (it.costVnd || 0)),
+          0
+        );
+        return { ...day, items: newItems, estimatedCostVnd: newEstimatedCost };
+      });
+
+      const newActivitiesCost = newDays.reduce((sum, d) => sum + (d.estimatedCostVnd || 0), 0);
+      const newTotalCost = newActivitiesCost + (prev.hotelCost || 0);
+      const targetBudget = prev.budgetSummary.totalBudgetVnd;
+      const isOver = newTotalCost > targetBudget;
+
+      return {
+        ...prev,
+        days: newDays,
+        activitiesCost: newActivitiesCost,
+        budgetSummary: {
+          ...prev.budgetSummary,
+          estimatedTotalCostVnd: newTotalCost,
+          isOverBudget: isOver,
+          overBudgetByVnd: isOver ? newTotalCost - targetBudget : 0,
+        },
+      };
+    });
+  };
+
+  const handleUpdateBudget = (newBudgetVnd: number) => {
+    setResult((prev) => {
+      if (!prev) return prev;
+      const total = prev.budgetSummary.estimatedTotalCostVnd;
+      const isOver = total > newBudgetVnd;
+      return {
+        ...prev,
+        budgetSummary: {
+          ...prev.budgetSummary,
+          totalBudgetVnd: newBudgetVnd,
+          isOverBudget: isOver,
+          overBudgetByVnd: isOver ? total - newBudgetVnd : 0,
+          status: "complete",
+        },
+      };
+    });
+  };
+
+  const handleResetOriginal = () => {
+    if (originalResult) {
+      setResult(JSON.parse(JSON.stringify(originalResult)));
+    }
+  };
+
   function reset() {
     setPhase("idle");
     setResult(null);
+    setOriginalResult(null);
     setNotice(null);
   }
 
@@ -264,6 +398,7 @@ export default function HomePage() {
                   activitiesCost={result.activitiesCost}
                   hotelCost={result.hotelCost}
                   accommodation={result.accommodation}
+                  onUpdateBudget={handleUpdateBudget}
                 />
               )}
 
@@ -312,11 +447,22 @@ export default function HomePage() {
                 </div>
               )}
 
-              {/* Tab switch */}
-              <div className="mt-6 flex items-center justify-between gap-3">
-                <h2 className="text-lg font-bold tracking-tight text-slate-900">
-                  Chi tiết hành trình
-                </h2>
+              {/* Tab switch & Actions */}
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <h2 className="text-lg font-bold tracking-tight text-slate-900">
+                    Chi tiết hành trình
+                  </h2>
+                  {originalResult && (
+                    <button
+                      onClick={handleResetOriginal}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-500 hover:border-brand-300 hover:text-brand-600 transition-colors shadow-xs"
+                      title="Hoàn tác tất cả chỉnh sửa và khôi phục lịch trình ban đầu"
+                    >
+                      Khôi phục lịch trình gốc
+                    </button>
+                  )}
+                </div>
 
                 <div
                   role="tablist"
@@ -348,7 +494,12 @@ export default function HomePage() {
 
               <div className="mt-4">
                 {tab === "timeline" ? (
-                  <ItineraryTimeline days={result.days} />
+                  <ItineraryTimeline
+                    days={result.days}
+                    onUpdateActivity={handleUpdateActivity}
+                    onDeleteActivity={handleDeleteActivity}
+                    onAddActivity={handleAddActivity}
+                  />
                 ) : (
                   <MapView days={result.days} />
                 )}
@@ -811,13 +962,12 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
     intent.budget === "low"
       ? 500000
       : intent.budget === "high"
-        ? 2000000
-        : 1000000;
+        ? 3000000
+        : 1500000;
   const targetBudget =
-    perPersonDaily * (intent.people || 2) * (intent.days || 1);
-  const isBudgetIncomplete =
-    itinerary.budgetStatus === "incomplete" || hasRequirementIssues;
-  const isOver = !isBudgetIncomplete && total > targetBudget;
+    perPersonDaily * (intent.people || 1) * (intent.days || 1);
+  const isBudgetIncomplete = itinerary.budgetStatus === "incomplete";
+  const isOver = !isBudgetIncomplete && intent.budget !== "high" && total > targetBudget;
 
   const visibleEstimatedCost = isBudgetIncomplete
     ? (itinerary.activitiesCost ?? total)

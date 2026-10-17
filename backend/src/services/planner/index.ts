@@ -61,6 +61,8 @@ export async function generateTripPlan(req: TripRequest): Promise<PlannerResult>
       : rawIntent.budget) as "low" | "medium" | "high",
     interests: req.interests || rawIntent.interests,
     mustVisitPlaces: rawIntent.mustVisitPlaces || [],
+    dietaryRestrictions: rawIntent.dietaryRestrictions || [],
+    negativePreferences: rawIntent.negativePreferences || [],
     mealPreferences: rawIntent.mealPreferences,
     activityPreferences: rawIntent.activityPreferences || { morning: [], afternoon: [], evening: [], general: [] },
     spatialConstraints: rawIntent.spatialConstraints || { hotelNear: null, diningNear: null, activityNear: null },

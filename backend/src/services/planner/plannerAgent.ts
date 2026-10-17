@@ -16,6 +16,8 @@ import {
   LLMResponse,
   textOf,
 } from "./types";
+import { formatCityRhythmForPrompt } from "./cityProfiles";
+import { formatCandidateWithFeatures } from "./poiEnricher";
 
 function buildCandidateBlock(
   label: string,
@@ -28,8 +30,7 @@ function buildCandidateBlock(
     const pText = textOf(p);
     const matchMeal = allPrefs.some((pref) => pText.includes(pref));
     const matchVisit = mustVisitTerms.some((term) => pText.includes(term));
-    const star = matchVisit ? " ⭐⭐ (BẮT BUỘC/ƯU TIÊN CAO)" : matchMeal ? " ⭐" : "";
-    return `    ${p.id}  "${p.name}"  [${p.tags.join(",")}]${star}`;
+    return formatCandidateWithFeatures(p, matchVisit, matchMeal);
   });
   return `  ${label} (${places.length} candidates):\n${lines.join("\n")}`;
 }
@@ -82,6 +83,8 @@ export async function runPlanner(
     notes.push(`Buổi tối (evening_activity) PHẢI là: ${intent.activityPreferences.evening.join(", ")}`);
   if (intent.mustVisitPlaces?.length > 0)
     notes.push(`Địa điểm BẮT BUỘC ghé thăm: ${intent.mustVisitPlaces.join(", ")}`);
+  if (intent.dietaryRestrictions?.length > 0)
+    notes.push(`RÀNG BUỘC ĂN UỐNG: ${intent.dietaryRestrictions.join(", ")}. TUYỆT ĐỐI KHÔNG chọn quán thuộc danh mục cấm này!`);
 
   const expectedDaysSkeleton = templates
     .map((t) => {
@@ -104,6 +107,8 @@ Vibe: ${intent.vibe}
 Focus: ${intent.interests.join(", ") || "không cụ thể"}
 ${notes.length > 0 ? "Yêu cầu bắt buộc từ du khách:\n" + notes.map((n) => `  * ${n}`).join("\n") : ""}
 
+${formatCityRhythmForPrompt(intent.city)}
+
 ═══ CANDIDATE POOL (NGUỒN DỮ LIỆU DUY NHẤT ĐƯỢC PHÉP DÙNG) ═══
 ${poolBlock}
 
@@ -124,6 +129,10 @@ ${slotDesc}
    - Không tự thêm một địa điểm cố định vào lịch trình. Chỉ chọn địa điểm có
      trong yêu cầu của khách hoặc từ candidate pool theo sở thích tổng quát.
    - Không lặp lại các địa điểm khác trong chuyến đi (mỗi quán ăn/điểm tham quan chỉ đi 1 lần, trừ điểm user yêu cầu lặp lại).
+6. PHÙ HỢP KHUNG GIỜ VÀNG (BEST TIME & CITY RHYTHM):
+   - Chú ý nhãn [Khung giờ vàng: Sáng/Chiều/Tối] trong Candidate Pool để xếp địa điểm vào đúng slot.
+   - Địa điểm có Khung giờ vàng [Tối] (Chợ đêm, Cầu Rồng, Bar, Dạo cầu...) PHẢI xếp vào evening_activity hoặc dinner. TUYỆT ĐỐI KHÔNG xếp vào buổi sáng!
+   - Địa điểm có Khung giờ vàng [Sáng] (Săn mây, Tắm biển...) ưu tiên xếp vào morning_activity.
 
 ═══ OUTPUT FORMAT (CHỈ TRẢ VỀ JSON THUẦN, KHÔNG MARKDOWN, ĐỦ ${intent.days} NGÀY) ═══
 {

@@ -1,6 +1,6 @@
 name,category,city,address,latitude,longitude,priceLevel,avgPriceVnd,description
-Cầu Rồng,attraction,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0609,108.227,1,60000,Cầu Rồng - attraction tại Đà Nẵng.
-Bà Nà Hills,attraction,Đà Nẵng,"Xã Bà Nà, Thành phố Đà Nẵng",15.9974,107.9892,1,60000,Bà Nà Hills - attraction tại Đà Nẵng.
+Cầu Rồng,attraction,Đà Nẵng,"Phường Hải Châu, Thành phố Đà Nẵng",16.0609,108.227,1,0,Cầu Rồng - attraction tại Đà Nẵng.
+Bà Nà Hills,attraction,Đà Nẵng,"Xã Bà Nà, Thành phố Đà Nẵng",15.9974,107.9892,3,900000,Bà Nà Hills - attraction tại Đà Nẵng.
 Bãi Biển Mỹ Khê,attraction,Đà Nẵng,"Phường Mỹ An, Thành phố Đà Nẵng",16.0565,108.2475,1,0,Bãi Biển Mỹ Khê - attraction tại Đà Nẵng.
 Ngũ Hành Sơn,attraction,Đà Nẵng,"Phường Hòa Hải, Thành phố Đà Nẵng",15.9734,108.2649,1,40000,Ngũ Hành Sơn - attraction tại Đà Nẵng.
 Bán Đảo Sơn Trà,attraction,Đà Nẵng,"Phường Sơn Trà, Thành phố Đà Nẵng",16.106,108.2763,1,0,Bán Đảo Sơn Trà - attraction tại Đà Nẵng.

@@ -198,16 +198,20 @@ QUY TẮC BÓC TÁCH NGHIÊM NGẶT:
    - CHỈ tạo diningLocation khi có giới từ vị trí: "uống cà phê trứng ở Hà Nội" → diningLocation: "Hà Nội".
    - "cà phê trứng Hà Nội" không có giới từ vị trí: coi là tên/phong cách đồ uống, KHÔNG tự tạo diningLocation.
 5. vibe: Phong cách chuyến đi. CHỈ trích xuất nếu user nói rõ ("chill", "khám phá", "phượt"). Mặc định: "tổng hợp".
+6. people: Số người. Nếu user nói "cho t", "cho tôi", "cho mình", "1 mình", "solo" hoặc KHÔNG nói rõ số người → mặc định là 1. Chỉ trích xuất >1 khi user nói rõ ("2 người", "4 đứa", "vợ chồng", "cặp đôi").
+7. negativePreferences & dietaryRestrictions: Nếu user dặn KHÔNG ăn món gì (VD: "không ăn chay", "không ăn hải sản") → ghi nhận vào đây. TUYỆT ĐỐI KHÔNG đưa món bị cấm vào mealPreferences!
 
 Câu: "${message}"
 
 {
   "city": "tên thành phố (mặc định Đà Lạt)",
   "days": 1,
-  "people": 2,
+  "people": 1,
   "budget": "low|medium|high",
   "interests": [],
   "mustVisitPlaces": [],
+  "dietaryRestrictions": [],
+  "negativePreferences": [],
   "mealPreferences": { "breakfast": [], "lunch": [], "dinner": [], "general": [] },
   "activityPreferences": { "morning": [], "afternoon": [], "evening": [], "general": [] },
   "spatialConstraints": { "hotelNear": null, "accommodationLocation": null, "diningLocation": null, "diningNear": null, "activityNear": null },
@@ -243,7 +247,11 @@ Câu: "${message}"
     const mustVisit: string[] = [];
     const eveningActs: string[] = [];
     let hotelNear: string | null = null;
-    if (mentionsNightMarket(message)) {
+    if (lower.includes("trung tam") || lower.includes("trung tâm")) {
+      hotelNear = "trung tâm";
+    } else if (lower.includes("pho co") || lower.includes("phố cổ")) {
+      hotelNear = "phố cổ";
+    } else if (mentionsNightMarket(message)) {
       if (asksForHotelNearNightMarket(message)) hotelNear = "chợ đêm";
       if (explicitlyRequestsNightMarketVisit(message)) mustVisit.push("chợ đêm");
       if (asksToRepeatNightMarketEveryEvening(message)) eveningActs.push("chợ đêm");
@@ -352,18 +360,114 @@ Câu: "${message}"
     eveningPreferences.push("chợ đêm");
   }
 
+  const normMsg = normalized(message);
+
+  // 1. Số người thông minh (People Resolution)
+  let resolvedPeople = 1; // Mặc định khách đi solo/cá nhân là 1 người
+  const explicitPeopleMatch = normMsg.match(/(\d+)\s*(?:nguoi|dua|ban|pax|khach)/);
+  if (explicitPeopleMatch) {
+    resolvedPeople = Math.max(1, parseInt(explicitPeopleMatch[1], 10));
+  } else if (
+    normMsg.includes("2 dua") ||
+    normMsg.includes("hai dua") ||
+    normMsg.includes("2 nguoi") ||
+    normMsg.includes("hai nguoi") ||
+    normMsg.includes("cap doi") ||
+    normMsg.includes("vo chong") ||
+    normMsg.includes("nguoi yeu")
+  ) {
+    resolvedPeople = 2;
+  } else if (typeof raw.people === "number" && raw.people > 0) {
+    // Chỉ theo LLM nếu không có đại từ xưng hô số ít rõ ràng ("t", "tao", "tôi", "mình")
+    const isExplicitSolo = /\b(t|tao|toi|to|minh|em|solo|1 minh|mot minh|doc hanh)\b/.test(normMsg);
+    resolvedPeople = isExplicitSolo ? 1 : raw.people;
+  }
+
+  // 2. Ràng buộc phủ định & Chế độ ăn uống (Negative Constraints & Dietary Restrictions)
+  const dietaryRestrictions: string[] = [];
+  const negativePreferences: string[] = [];
+
+  // Ràng buộc: KHÔNG ĂN CHAY
+  if (
+    normMsg.includes("khong an chay") ||
+    normMsg.includes("ko an chay") ||
+    normMsg.includes("k an chay") ||
+    normMsg.includes("khong chay") ||
+    normMsg.includes("ko chay") ||
+    normMsg.includes("k chay") ||
+    normMsg.includes("dung cho quan chay") ||
+    normMsg.includes("dung an chay") ||
+    normMsg.includes("khong thich chay") ||
+    normMsg.includes("khong thich an chay")
+  ) {
+    dietaryRestrictions.push("không ăn chay");
+    negativePreferences.push("chay", "vegetarian", "vegan");
+  }
+
+  // Ràng buộc: KHÔNG ĂN HẢI SẢN
+  if (
+    normMsg.includes("khong an hai san") ||
+    normMsg.includes("ko an hai san") ||
+    normMsg.includes("k an hai san") ||
+    normMsg.includes("di ung hai san") ||
+    normMsg.includes("khong hai san") ||
+    normMsg.includes("ko hai san")
+  ) {
+    dietaryRestrictions.push("không ăn hải sản");
+    negativePreferences.push("hải sản", "hai san", "seafood");
+  }
+
+  // Ràng buộc: KHÔNG ĂN CAY
+  if (normMsg.includes("khong an cay") || normMsg.includes("ko an cay") || normMsg.includes("khong cay")) {
+    dietaryRestrictions.push("không ăn cay");
+    negativePreferences.push("cay", "spicy");
+  }
+
+  // Làm sạch triệt để: Nếu user cấm gì, TUYỆT ĐỐI KHÔNG để lọt vào danh mục sở thích hay món ăn!
+  let cleanBreakfast = parseArr(rawMeals.breakfast);
+  let cleanLunch = parseArr(rawMeals.lunch);
+  let cleanDinner = parseArr(rawMeals.dinner);
+  let cleanGeneral = parseArr(rawMeals.general || rawMeals.any);
+
+  if (negativePreferences.length > 0) {
+    const isNeg = (val: string) => negativePreferences.some((neg) => normalized(val).includes(normalized(neg)));
+    interests = interests.filter((i) => !isNeg(i));
+    mustVisitPlaces = mustVisitPlaces.filter((p) => !isNeg(p));
+    cleanBreakfast = cleanBreakfast.filter((m) => !isNeg(m));
+    cleanLunch = cleanLunch.filter((m) => !isNeg(m));
+    cleanDinner = cleanDinner.filter((m) => !isNeg(m));
+    cleanGeneral = cleanGeneral.filter((m) => !isNeg(m));
+  }
+
+  // 3. Phân tích ngân sách (Budget Resolution)
+  let resolvedBudget: "low" | "medium" | "high" = ["low", "medium", "high"].includes(raw.budget) ? raw.budget : "medium";
+  if (
+    normMsg.includes("thoai mai") ||
+    normMsg.includes("khong gioi han") ||
+    normMsg.includes("tuy thich") ||
+    normMsg.includes("luxury") ||
+    normMsg.includes("sang chanh") ||
+    normMsg.includes("xin")
+  ) {
+    resolvedBudget = "high";
+  } else if (normMsg.includes("sinh vien") || normMsg.includes("tiet kiem") || normMsg.includes("gia re") || normMsg.includes("budget")) {
+    resolvedBudget = "low";
+  }
+
   return {
     city: cityFromMessage(message) || (typeof raw.city === "string" && raw.city ? raw.city.trim() : "Đà Lạt"),
     days: typeof raw.days === "number" && raw.days > 0 ? Math.min(raw.days, 7) : 1,
-    people: typeof raw.people === "number" && raw.people > 0 ? raw.people : 2,
-    budget: ["low", "medium", "high"].includes(raw.budget) ? raw.budget : "medium",
+    people: resolvedPeople,
+    budget: resolvedBudget,
     interests,
     mustVisitPlaces,
+    dietaryRestrictions,
+    negativePreferences,
     mealPreferences: {
-      breakfast: breakfastPreferences,
-      lunch: parseArr(rawMeals.lunch),
-      dinner: parseArr(rawMeals.dinner),
-      general: parseArr(rawMeals.general || rawMeals.any),
+      breakfast: cleanBreakfast.length > 0 ? cleanBreakfast : breakfastPreferences,
+      lunch: cleanLunch,
+      dinner: cleanDinner,
+      general: cleanGeneral,
     },
     activityPreferences: {
       morning: parseArr(rawActs.morning),

@@ -3,6 +3,8 @@
  *
  * Truy vấn database để xây dựng pool các địa điểm phù hợp.
  * Sắp xếp ưu tiên theo meal preferences.
+ * Hỗ trợ Spatial Anchoring thông minh ("trung tâm", địa danh cụ thể).
+ * Lọc sạch các địa điểm vi phạm Negative Constraints (VD: quán chay khi user dặn "không ăn chay").
  */
 
 import { prisma } from "../../db/prismaClient";
@@ -28,6 +30,82 @@ export function isCafeOrSnackPlace(p: Place): boolean {
   return CAFE_SNACK_TERMS.some((term) => name.includes(term) || desc.includes(term));
 }
 
+/**
+ * Tìm điểm neo địa lý thông minh (hỗ trợ "trung tâm", tên điểm tham quan cụ thể)
+ */
+export function resolveAnchorPlace(city: string, query: string, places: Place[]): Place | null {
+  const normQuery = query.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+
+  // 1. Tìm trực tiếp theo tên / tags
+  const direct = places.find((p) => textOf(p).includes(normQuery) && p.latitude && p.longitude);
+  if (direct) return direct;
+
+  // 2. Nếu là yêu cầu "trung tâm" (center)
+  if (normQuery.includes("trung tam") || normQuery.includes("center")) {
+    const normCity = city.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+
+    let centerKeywords: string[] = [];
+    if (normCity.includes("da nang")) {
+      centerKeywords = ["cau rong", "cho han", "bao tang cham", "hai chau", "song han"];
+    } else if (normCity.includes("da lat")) {
+      centerKeywords = ["cho dem da lat", "ho xuan huong", "lam vien", "khu hoa binh", "cho da lat"];
+    } else if (normCity.includes("hoi an")) {
+      centerKeywords = ["pho co hoi an", "chua cau", "song hoai", "tran phu"];
+    } else if (normCity.includes("hue")) {
+      centerKeywords = ["dai noi", "cau trang tien", "cho dong ba", "le loi"];
+    } else if (normCity.includes("nha trang")) {
+      centerKeywords = ["quang truong 2/4", "thap tram huong", "cho dam", "tran phu"];
+    } else if (normCity.includes("ha noi")) {
+      centerKeywords = ["ho guom", "pho co", "hoan kiem", "nha hat lon", "trang tien"];
+    } else if (normCity.includes("sai gon") || normCity.includes("ho chi minh") || normCity.includes("hcm")) {
+      centerKeywords = ["cho ben thanh", "pho di bo nguyen hue", "nha tho duc ba", "quan 1"];
+    } else if (normCity.includes("vung tau")) {
+      centerKeywords = ["bai sau", "bai truoc", "hai dang", "quang truong cot co"];
+    } else if (normCity.includes("phu quoc")) {
+      centerKeywords = ["cho dem phu quoc", "duong dong", "dinh cau"];
+    } else if (normCity.includes("can tho")) {
+      centerKeywords = ["ben ninh kieu", "cho dem ninh kieu", "cho noi cai rang"];
+    } else if (normCity.includes("quy nhon")) {
+      centerKeywords = ["quang truong nguyen tat thanh", "bien quy nhon", "cho dam"];
+    } else if (normCity.includes("sa pa") || normCity.includes("sapa")) {
+      centerKeywords = ["nha tho da", "quang truong sa pa", "cho dem sa pa", "ho sa pa"];
+    } else if (normCity.includes("ha long") || normCity.includes("quang ninh")) {
+      centerKeywords = ["bai chay", "cho dem ha long", "cau bai chay", "quang truong 30/10"];
+    } else if (normCity.includes("phan thiet") || normCity.includes("mui ne")) {
+      centerKeywords = ["cho phan thiet", "ham tien", "doi cat bay"];
+    } else {
+      centerKeywords = ["cho trung tam", "cho dem", "cho", "quang truong", "trung tam", "nha tho"];
+    }
+
+    // Duyệt qua các từ khóa đặc trưng của trung tâm thành phố
+    for (const kw of centerKeywords) {
+      const p = places.find((pl) => textOf(pl).includes(kw) && pl.latitude && pl.longitude);
+      if (p) return p;
+    }
+
+    // 3. Fallback: Nếu không khớp từ khóa cụ thể, chọn địa điểm gần trọng tâm (centroid) du lịch nhất
+    const validCoords = places.filter((p) => p.latitude && p.longitude && p.category !== "HOTEL");
+    if (validCoords.length > 0) {
+      const avgLat = validCoords.reduce((sum, p) => sum + (p.latitude || 0), 0) / validCoords.length;
+      const avgLng = validCoords.reduce((sum, p) => sum + (p.longitude || 0), 0) / validCoords.length;
+
+      // Tìm địa điểm gần tâm tọa độ du lịch nhất
+      let closestPlace: Place | null = null;
+      let minDistance = Infinity;
+      for (const p of validCoords) {
+        const d = Math.hypot((p.latitude || 0) - avgLat, (p.longitude || 0) - avgLng);
+        if (d < minDistance) {
+          minDistance = d;
+          closestPlace = p;
+        }
+      }
+      if (closestPlace) return closestPlace;
+    }
+  }
+
+  return null;
+}
+
 export async function buildPlacePool(intent: ExtractedIntent): Promise<PlacePool> {
   const allPlaces = await prisma.place.findMany({ where: { city: intent.city } });
 
@@ -45,12 +123,11 @@ export async function buildPlacePool(intent: ExtractedIntent): Promise<PlacePool
   }
 
   // ============================================================
-  // 1. Spatial Anchoring cho Khách sạn (VD: gần "chợ đêm", "hồ xuân hương")
+  // 1. Spatial Anchoring cho Khách sạn (VD: gần "chợ đêm", "trung tâm")
   // ============================================================
   const hotelNearQuery = intent.spatialConstraints?.hotelNear?.toLowerCase();
   if (hotelNearQuery) {
-    // Tìm điểm neo địa lý trong database
-    const anchorPlace = allPlaces.find((p) => textOf(p).includes(hotelNearQuery));
+    const anchorPlace = resolveAnchorPlace(intent.city, hotelNearQuery, allPlaces);
     if (anchorPlace && anchorPlace.latitude && anchorPlace.longitude) {
       console.log(`   📍 Neo địa lý khách sạn: Gần "${anchorPlace.name}" (${anchorPlace.latitude}, ${anchorPlace.longitude})`);
       hotels = sortByProximity(hotels, anchorPlace.latitude, anchorPlace.longitude);
@@ -62,7 +139,22 @@ export async function buildPlacePool(intent: ExtractedIntent): Promise<PlacePool
   }
 
   // ============================================================
-  // 2. Ưu tiên Must-Visit Places và Slot-Specific Activities
+  // 2. Lọc sạch Negative Constraints (VD: cấm quán chay nếu dặn "không ăn chay")
+  // ============================================================
+  if (intent.negativePreferences && intent.negativePreferences.length > 0) {
+    const negs = intent.negativePreferences.map((n) => n.toLowerCase());
+    const isBanned = (p: Place) => {
+      const pText = textOf(p);
+      return negs.some((neg) => pText.includes(neg));
+    };
+
+    restaurants = restaurants.filter((p) => !isBanned(p));
+    attractions = attractions.filter((p) => !isBanned(p));
+    hotels = hotels.filter((p) => !isBanned(p));
+  }
+
+  // ============================================================
+  // 3. Ưu tiên Must-Visit Places và Slot-Specific Activities
   // ============================================================
   const mustVisitTerms = [
     ...(intent.mustVisitPlaces || []),

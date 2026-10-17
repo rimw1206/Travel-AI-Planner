@@ -53,6 +53,8 @@ export interface ExtractedIntent {
   mealPreferences: StructuredMeals;
   activityPreferences: StructuredActivities;
   mustVisitPlaces: string[];       // Địa điểm cụ thể được chỉ định: VD: ["chợ đêm", "Langbiang"]
+  dietaryRestrictions: string[];   // Ràng buộc cấm/ăn kiêng: VD: ["không_ăn_chay", "không_ăn_hải_sản"]
+  negativePreferences: string[];   // Những điều user không muốn: VD: ["chay", "hải sản"]
   spatialConstraints: SpatialConstraints;
   vibe: string;
 }

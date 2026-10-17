@@ -4,6 +4,7 @@ import path from "path";
 import { parse } from "csv-parse/sync";
 import dotenv from "dotenv";
 import bcrypt from "bcryptjs";
+import { inferPlaceFeatures } from "../services/planner/poiEnricher";
 
 dotenv.config();
 
@@ -90,16 +91,20 @@ async function seedFromCsv(csvPath: string, label: string, isTemplate: boolean =
       details.originalCategory = rawCategory;
     }
 
-    // Nếu là file template, ta update giá (nếu có). 
-    // Nếu là file seed tự động, chỉ create, KHÔNG update giá (để tránh đè giá thật).
-    const updateObj: Prisma.PlaceUpdateInput = isTemplate
-      ? {
-          avgPriceVnd: row.avgPriceVnd ? Number(row.avgPriceVnd) : undefined,
-          priceLevel: row.priceLevel ? Number(row.priceLevel) : undefined,
-          priceSource: row.avgPriceVnd ? "MANUAL" : undefined,
-          priceUpdatedAt: row.avgPriceVnd ? new Date() : undefined,
-        }
-      : {};
+    const features = inferPlaceFeatures({
+      name,
+      category,
+      tags,
+      description: row.description,
+    });
+
+    const updateObj: Prisma.PlaceUpdateInput = {
+      avgPriceVnd: row.avgPriceVnd !== undefined && row.avgPriceVnd !== "" ? Number(row.avgPriceVnd) : undefined,
+      priceLevel: row.priceLevel ? Number(row.priceLevel) : undefined,
+      priceSource: isTemplate ? "MANUAL" : "ESTIMATED_LLM",
+      priceUpdatedAt: new Date(),
+      features: features as any,
+    };
 
     await prisma.place.upsert({
       where: { slug },
@@ -118,6 +123,7 @@ async function seedFromCsv(csvPath: string, label: string, isTemplate: boolean =
         priceUpdatedAt: row.avgPriceVnd && isTemplate ? new Date() : null,
         description: row.description || null,
         tags,
+        features: features as any,
         details: Object.keys(details).length > 0 ? details : undefined,
       },
     });
@@ -345,21 +351,33 @@ async function seedCommunity() {
 }
 
 async function main() {
-  
+  const targetCity = process.argv[2]?.trim().toLowerCase();
+
   console.log("\n🌱 Bắt đầu seed dữ liệu...\n");
+  if (targetCity) {
+    console.log(`🎯 Chế độ lọc theo thành phố: "${targetCity}"`);
+  }
 
   const dbDir = path.resolve(__dirname, "../../../database");
 
-  const templateCount = await seedFromCsv(
-    path.join(dbDir, "places-template.csv"),
-    "places-template.csv",
-    true
-  );
-  console.log(`✅ places-template.csv: ${templateCount} records`);
-
-  const seedFiles = fs
+  let seedFiles = fs
     .readdirSync(dbDir)
     .filter((f) => /^(places_seed|places_manual).*\.csv$/.test(f));
+
+  if (targetCity) {
+    const cleanTarget = targetCity.replace(/[-_\s]/g, "");
+    seedFiles = seedFiles.filter((f) => f.replace(/[-_\s]/g, "").includes(cleanTarget));
+    if (seedFiles.length === 0) {
+      console.warn(`⚠️ Không tìm thấy file CSV nào khớp với "${targetCity}" trong database/`);
+    }
+  } else {
+    const templateCount = await seedFromCsv(
+      path.join(dbDir, "places-template.csv"),
+      "places-template.csv",
+      true
+    );
+    console.log(`✅ places-template.csv: ${templateCount} records`);
+  }
 
   for (const file of seedFiles) {
     // places_manual* = dữ liệu viết tay → giá là MANUAL (cập nhật được khi seed lại)
@@ -369,10 +387,12 @@ async function main() {
   }
 
   const total = await prisma.place.count();
-  console.log(`\n✅ Seed users...`);
-  await seedUsers();
-  console.log(`✅ Seed cộng đồng (review + post)...`);
-  await seedCommunity();
+  if (!targetCity) {
+    console.log(`\n✅ Seed users...`);
+    await seedUsers();
+    console.log(`✅ Seed cộng đồng (review + post)...`);
+    await seedCommunity();
+  }
   console.log(`\n🎉 Seed hoàn tất! Tổng cộng ${total} places trong database.\n`);
 }
 

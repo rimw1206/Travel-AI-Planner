@@ -1,12 +1,24 @@
-import type { Activity, DayPlan } from "../lib/types";
+import { useState } from "react";
+import type { Activity, DayPlan, ActivityType } from "../lib/types";
 import { formatVND } from "../lib/format";
 import {
   activityIcon,
   IconClock,
   IconPin,
+  IconEdit,
+  IconTrash,
+  IconPlus,
+  IconCheck,
 } from "./Icons";
 
 export type { Activity, DayPlan };
+
+export interface ItineraryTimelineProps {
+  days?: DayPlan[];
+  onUpdateActivity?: (dayIndex: number, activityIndex: number, updated: Activity) => void;
+  onDeleteActivity?: (dayIndex: number, activityIndex: number) => void;
+  onAddActivity?: (dayIndex: number, newActivity: Activity) => void;
+}
 
 /** Màu chip theo loại hoạt động — đồng bộ với legend của MapView. */
 export const TYPE_STYLE: Record<
@@ -54,10 +66,16 @@ export const TYPE_STYLE: Record<
 export const DEFAULT_TYPE_STYLE = TYPE_STYLE.ATTRACTION;
 
 /**
- * Timeline hành trình theo ngày.
- * Cấu trúc: card ngày → danh sách activity dạng timeline dọc có mốc giờ.
+ * Timeline hành trình theo ngày có hỗ trợ tương tác chỉnh sửa địa điểm, thời gian và giá.
  */
-export default function ItineraryTimeline({ days }: { days?: DayPlan[] }) {
+export default function ItineraryTimeline({
+  days,
+  onUpdateActivity,
+  onDeleteActivity,
+  onAddActivity,
+}: ItineraryTimelineProps) {
+  const [addingDayIndex, setAddingDayIndex] = useState<number | null>(null);
+
   if (!days || days.length === 0) {
     return (
       <div className="card flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
@@ -132,9 +150,37 @@ export default function ItineraryTimeline({ days }: { days?: DayPlan[] }) {
                     <ActivityRow
                       key={item.id ?? `${day.dayIndex}-${index}`}
                       item={item}
+                      dayIndex={day.dayIndex}
+                      activityIndex={index}
+                      onUpdateActivity={onUpdateActivity}
+                      onDeleteActivity={onDeleteActivity}
                     />
                   ))}
                 </ol>
+              )}
+
+              {/* Khu vực thêm hoạt động mới */}
+              {onAddActivity && (
+                <div className="mt-4 pt-3 border-t border-slate-100">
+                  {addingDayIndex === day.dayIndex ? (
+                    <AddActivityForm
+                      dayIndex={day.dayIndex}
+                      onSave={(newAct) => {
+                        onAddActivity(day.dayIndex, newAct);
+                        setAddingDayIndex(null);
+                      }}
+                      onCancel={() => setAddingDayIndex(null)}
+                    />
+                  ) : (
+                    <button
+                      onClick={() => setAddingDayIndex(day.dayIndex)}
+                      className="flex items-center gap-1.5 rounded-lg border border-dashed border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-600 hover:border-brand-400 hover:bg-brand-50/50 hover:text-brand-700 transition-colors w-full justify-center"
+                    >
+                      <IconPlus size={14} />
+                      Thêm điểm đến / hoạt động vào Ngày {day.dayIndex}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </article>
@@ -146,23 +192,187 @@ export default function ItineraryTimeline({ days }: { days?: DayPlan[] }) {
 
 function ActivityRow({
   item,
+  dayIndex,
+  activityIndex,
+  onUpdateActivity,
+  onDeleteActivity,
 }: {
   item: Activity;
+  dayIndex: number;
+  activityIndex: number;
+  onUpdateActivity?: (dayIndex: number, activityIndex: number, updated: Activity) => void;
+  onDeleteActivity?: (dayIndex: number, activityIndex: number) => void;
 }) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [editTime, setEditTime] = useState(item.time || "");
+  const [editTitle, setEditTitle] = useState(item.title || "");
+  const [editType, setEditType] = useState<ActivityType>(item.type || "ACTIVITY");
+  const [editCost, setEditCost] = useState<number>(item.costVnd || 0);
+  const [editDescription, setEditDescription] = useState(item.description || "");
+
   const style = TYPE_STYLE[item.type] ?? DEFAULT_TYPE_STYLE;
   const Icon = activityIcon[item.type] ?? IconPin;
   const cost = item.costVnd ?? 0;
 
+  const handleSave = () => {
+    if (!editTitle.trim()) return;
+    if (onUpdateActivity) {
+      onUpdateActivity(dayIndex, activityIndex, {
+        ...item,
+        time: editTime.trim(),
+        title: editTitle.trim(),
+        type: editType,
+        costVnd: Number(editCost) || 0,
+        description: editDescription.trim() || undefined,
+      });
+    }
+    setIsEditing(false);
+  };
+
+  const handleDelete = () => {
+    if (confirm(`Bạn có chắc muốn xóa hoạt động "${item.title}"?`)) {
+      onDeleteActivity?.(dayIndex, activityIndex);
+    }
+  };
+
+  if (isEditing) {
+    return (
+      <li className="relative pb-6 pl-7 last:pb-0">
+        <span
+          className="absolute -left-[13px] top-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-brand-600 text-white ring-1 ring-brand-300"
+          aria-hidden="true"
+        >
+          <IconEdit size={12} />
+        </span>
+        <div className="rounded-xl border border-brand-300 bg-brand-50/40 p-4 shadow-sm animate-fade-up">
+          <p className="text-xs font-bold uppercase tracking-wider text-brand-900 mb-3">
+            Chỉnh sửa hoạt động
+          </p>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                Thời gian (Khung giờ)
+              </label>
+              <input
+                type="text"
+                value={editTime}
+                onChange={(e) => setEditTime(e.target.value)}
+                placeholder="VD: 08:00 - 09:30"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-brand-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                Phân loại
+              </label>
+              <select
+                value={editType}
+                onChange={(e) => setEditType(e.target.value as ActivityType)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-brand-500 focus:outline-none"
+              >
+                <option value="RESTAURANT">Ăn uống (Ẩm thực)</option>
+                <option value="ATTRACTION">Tham quan (Điểm check-in)</option>
+                <option value="ACTIVITY">Hoạt động / Giải trí</option>
+                <option value="HOTEL">Nơi lưu trú</option>
+                <option value="TRANSPORT">Di chuyển</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                Tên địa điểm
+              </label>
+              <input
+                type="text"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                placeholder="VD: Quán Cơm Niêu Ba Miền, Chợ Cồn..."
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-brand-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                Chi phí ước tính (VND)
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="number"
+                  step={5000}
+                  min={0}
+                  value={editCost}
+                  onChange={(e) => setEditCost(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-36 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-brand-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setEditCost(0)}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  Miễn phí (0 ₫)
+                </button>
+                {[50000, 100000, 150000, 200000].map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setEditCost(val)}
+                    className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    {val / 1000}k
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                Mô tả / Ghi chú trải nghiệm
+              </label>
+              <input
+                type="text"
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+                placeholder="VD: Thưởng thức đặc sản vùng miền..."
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-brand-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="mt-3.5 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setIsEditing(false)}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+            >
+              Lưu thay đổi
+            </button>
+          </div>
+        </div>
+      </li>
+    );
+  }
+
   return (
-    <li className="relative pb-6 pl-7 last:pb-0">
+    <li className="group relative pb-6 pl-7 last:pb-0">
       {/* Mốc trên timeline */}
       <span
-        className={`absolute -left-[13px] top-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-white text-slate-500 ring-1 ring-slate-200`}
+        className="absolute -left-[13px] top-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-white text-slate-500 ring-1 ring-slate-200"
         aria-hidden="true"
       >
         <Icon size={13} />
-      </span>      <div className="rounded-xl border border-slate-200 bg-white p-4 transition-all hover:border-brand-200 hover:shadow-card">
-        {/* Dòng đầu: giờ + tên + giá */}
+      </span>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-4 transition-all hover:border-brand-200 hover:shadow-card">
+        {/* Dòng đầu: giờ + tên + giá + nút action */}
         <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {item.time && (
@@ -181,6 +391,7 @@ function ActivityRow({
             >
               {style.label}
             </span>
+
             {item.costIncludedInAccommodation ? (
               <span className="text-[11px] font-medium text-violet-600">
                 Đã tính ở lưu trú
@@ -191,6 +402,37 @@ function ActivityRow({
               </span>
             ) : (
               <span className="text-xs font-medium text-emerald-600">Miễn phí</span>
+            )}
+
+            {/* Nút Sửa / Xóa */}
+            {(onUpdateActivity || onDeleteActivity) && (
+              <div className="ml-1 flex items-center gap-1 opacity-80 group-hover:opacity-100 transition-opacity">
+                {onUpdateActivity && (
+                  <button
+                    onClick={() => {
+                      setEditTime(item.time || "");
+                      setEditTitle(item.title || "");
+                      setEditType(item.type || "ACTIVITY");
+                      setEditCost(item.costVnd || 0);
+                      setEditDescription(item.description || "");
+                      setIsEditing(true);
+                    }}
+                    title="Chỉnh sửa địa điểm, giờ hoặc giá"
+                    className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 transition-colors"
+                  >
+                    <IconEdit size={12} />
+                  </button>
+                )}
+                {onDeleteActivity && !item.costIncludedInAccommodation && (
+                  <button
+                    onClick={handleDelete}
+                    title="Xóa địa điểm này"
+                    className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 transition-colors"
+                  >
+                    <IconTrash size={12} />
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -210,6 +452,150 @@ function ActivityRow({
         )}
       </div>
     </li>
+  );
+}
+
+function AddActivityForm({
+  dayIndex,
+  onSave,
+  onCancel,
+}: {
+  dayIndex: number;
+  onSave: (activity: Activity) => void;
+  onCancel: () => void;
+}) {
+  const [time, setTime] = useState("16:00 - 17:30");
+  const [title, setTitle] = useState("");
+  const [type, setType] = useState<ActivityType>("ATTRACTION");
+  const [costVnd, setCostVnd] = useState<number>(0);
+  const [description, setDescription] = useState("");
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    onSave({
+      id: `custom-${dayIndex}-${Date.now()}`,
+      time: time.trim(),
+      title: title.trim(),
+      type,
+      costVnd: Number(costVnd) || 0,
+      description: description.trim() || undefined,
+    });
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="rounded-xl border border-brand-200 bg-brand-50/40 p-4 animate-fade-up">
+      <p className="text-xs font-bold uppercase tracking-wider text-brand-900 mb-3">
+        + Thêm điểm đến mới vào Ngày {dayIndex}
+      </p>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+            Khung giờ
+          </label>
+          <input
+            type="text"
+            value={time}
+            onChange={(e) => setTime(e.target.value)}
+            placeholder="VD: 14:00 - 16:00"
+            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-brand-500 focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+            Phân loại
+          </label>
+          <select
+            value={type}
+            onChange={(e) => setType(e.target.value as ActivityType)}
+            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-brand-500 focus:outline-none"
+          >
+            <option value="ATTRACTION">Tham quan (Điểm check-in)</option>
+            <option value="RESTAURANT">Ăn uống (Ẩm thực)</option>
+            <option value="ACTIVITY">Hoạt động / Trải nghiệm</option>
+            <option value="HOTEL">Lưu trú</option>
+          </select>
+        </div>
+
+        <div className="sm:col-span-2">
+          <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+            Tên địa điểm / Quán
+          </label>
+          <input
+            type="text"
+            required
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="VD: Chợ Đêm Helio, Cà phê ngắm hoàng hôn..."
+            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-brand-500 focus:outline-none"
+          />
+        </div>
+
+        <div className="sm:col-span-2">
+          <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+            Chi phí ước tính (VND)
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="number"
+              step={5000}
+              min={0}
+              value={costVnd}
+              onChange={(e) => setCostVnd(Math.max(0, Number(e.target.value) || 0))}
+              className="w-36 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-brand-500 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => setCostVnd(0)}
+              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+            >
+              Miễn phí (0 ₫)
+            </button>
+            {[50000, 100000, 150000, 200000].map((val) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setCostVnd(val)}
+                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+              >
+                {val / 1000}k
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="sm:col-span-2">
+          <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+            Ghi chú
+          </label>
+          <input
+            type="text"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="VD: Thử món ăn vặt, chụp ảnh hoàng hôn..."
+            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-brand-500 focus:outline-none"
+          />
+        </div>
+      </div>
+
+      <div className="mt-3.5 flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+        >
+          Hủy
+        </button>
+        <button
+          type="submit"
+          className="rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+        >
+          + Thêm vào lịch trình
+        </button>
+      </div>
+    </form>
   );
 }
 
