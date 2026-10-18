@@ -109,6 +109,8 @@ model Itinerary {
   people         Int       @default(1)
   totalBudgetVnd Int?      // tổng chi phí ước tính (do pipeline sinh ra)
   budgetCapVnd   Int?      // hạn mức ngân sách người dùng tự đặt (ADJUST_BUDGET / sửa trên UI)
+  isPublic       Boolean   @default(false)  // công khai link /shared/:slug
+  shareSlug      String?   @unique          // slug ngắn cho link chia sẻ
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 

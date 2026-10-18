@@ -12,15 +12,36 @@ import { jsonrepair } from "jsonrepair";
 const COLAB_URL = process.env.COLAB_LLM_URL || "";
 const GEMINI_KEY = process.env.GEMINI_API_KEY || "";
 
+/**
+ * Timeout cho từng lời gọi Gradio predict — link Gradio "connect" được nhưng
+ * model trên Colab có thể chết/treo vô hạn. Không timeout → request /generate
+ * treo mãi (đã gặp thực tế: 300s không phản hồi).
+ */
+const LLM_TIMEOUT_MS = parseInt(process.env.LLM_TIMEOUT_MS || "60000", 10);
+
 // Dynamic import vì @gradio/client có thể chưa cài
 let gradioClient: any = null;
 
+/**
+ * Circuit breaker: sau 1 lần predict fail/timeout, bỏ qua Colab trong
+ * COLAB_COOLDOWN_MS (mặc định 5 phút) — tránh mỗi request pipeline đều
+ * "chờ 60s rồi mới fallback" khi model trên Colab đã chết.
+ */
+const COLAB_COOLDOWN_MS = parseInt(process.env.COLAB_COOLDOWN_MS || "300000", 10);
+let colabFailUntil = 0;
+
 async function getGradioClient() {
   if (!COLAB_URL) return null;
+  if (Date.now() < colabFailUntil) return null; // đang cooldown — không thử Colab
   if (gradioClient) return gradioClient;
   try {
     const { client } = await import("@gradio/client");
-    gradioClient = await client(COLAB_URL);
+    gradioClient = await Promise.race([
+      client(COLAB_URL),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`Kết nối Colab quá ${LLM_TIMEOUT_MS}ms`)), LLM_TIMEOUT_MS)
+      ),
+    ]);
     console.log(`✅ LLM connected to Colab: ${COLAB_URL}`);
     return gradioClient;
   } catch (err: any) {
@@ -48,11 +69,19 @@ export async function callLLM(prompt: string): Promise<string> {
   const app = await getGradioClient();
   if (app) {
     try {
-      const result = await app.predict("/chat", [prompt, []]);
+      const result = await Promise.race([
+        app.predict("/chat", [prompt, []]),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error(`Colab predict quá ${LLM_TIMEOUT_MS}ms (model treo?)`)), LLM_TIMEOUT_MS)
+        ),
+      ]);
       const data = result.data;
       return Array.isArray(data) ? data[0] : String(data);
     } catch (err: any) {
-      console.warn(`⚠️  Colab call failed: ${err.message}. Trying Gemini...`);
+      colabFailUntil = Date.now() + COLAB_COOLDOWN_MS;
+      console.warn(
+        `⚠️  Colab call failed: ${err.message}. Dừng thử Colab ${Math.round(COLAB_COOLDOWN_MS / 60000)} phút. Trying Gemini...`
+      );
     }
   }
 

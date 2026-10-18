@@ -18,6 +18,7 @@ import {
   IconPin,
   IconShield,
   IconTag,
+  IconLink,
 } from "../components/Icons";
 import { EXAMPLE_PROMPTS, MOCK_PLANNER_RESULT } from "../lib/mock";
 import { apiFetch } from "../lib/auth";
@@ -33,6 +34,7 @@ import type {
   PlannerStats,
   StatItem,
 } from "../lib/types";
+import { hydrateFromTrip, toPlanPayload, type ApiTrip } from "../lib/tripMapper";
 
 type Tab = "timeline" | "map";
 type Phase = "idle" | "loading" | "done";
@@ -45,105 +47,6 @@ const DAY_COUNT_RE = /\d+\s*(?:ngày|ngay|đêm|dem|n\b)/i;
 
 /** Key lưu id lịch trình vừa tạo để khôi phục sau refresh. */
 const LAST_TRIP_KEY = "tap_last_trip_id";
-
-/** Shape GET /api/trips/:id (đã include days/items/place). */
-interface ApiTrip {
-  id: string;
-  title: string;
-  city: string;
-  days: number;
-  people: number;
-  totalBudgetVnd: number | null;
-  budgetCapVnd?: number | null;
-  itineraryDays: Array<{
-    dayIndex: number;
-    estimatedCostVnd: number | null;
-    items: Array<{
-      order: number;
-      startTime: string | null;
-      estimatedCostVnd: number | null;
-      title: string | null;
-      description: string | null;
-      category: string | null;
-      includedInPackage: boolean;
-      placeId: string | null;
-      place?: {
-        id: string;
-        name: string;
-        category: string;
-        address: string | null;
-        latitude: number | null;
-        longitude: number | null;
-      } | null;
-    }>;
-  }>;
-}
-
-/** DB trip → shape UI PlannerResult (dùng cho hydrate sau refresh & chat edit). */
-function hydrateFromTrip(trip: ApiTrip): PlannerResult {
-  const days = trip.itineraryDays.map((d) => ({
-    dayIndex: d.dayIndex,
-    estimatedCostVnd: d.estimatedCostVnd ?? 0,
-    items: d.items.map((it, i) => ({
-      id: `${d.dayIndex}-${i}`,
-      placeId: it.placeId,
-      time: it.startTime ?? "",
-      title: it.title || it.place?.name || "Hoạt động",
-      description: it.description ?? it.place?.address ?? undefined,
-      type:
-        ((it.category as ActivityType) ||
-          (it.place?.category as ActivityType) ||
-          "ACTIVITY") as ActivityType,
-      costVnd: it.estimatedCostVnd ?? 0,
-      costIncludedInAccommodation: it.includedInPackage,
-      latitude: it.place?.latitude ?? null,
-      longitude: it.place?.longitude ?? null,
-    })),
-  }));
-  const activitiesCost = days.reduce((s, d) => s + d.estimatedCostVnd, 0);
-  const cap = trip.budgetCapVnd ?? trip.totalBudgetVnd ?? 0;
-  const isOver = cap > 0 && activitiesCost > cap;
-  return {
-    title: trip.title,
-    explanation: `Đã khôi phục lịch trình "${trip.title}" (${trip.city}, ${trip.days} ngày).`,
-    intent: {
-      city: trip.city,
-      days: trip.days,
-      people: trip.people,
-      budget: "medium",
-      interests: [],
-      mealPreferences: { breakfast: [], lunch: [], dinner: [], general: [] },
-      vibe: "tổng hợp",
-    },
-    pool: { hotels: 0, mainDining: 0, cafeAndSnacks: 0, attractions: 0 },
-    days,
-    activitiesCost,
-    budgetSummary: {
-      totalBudgetVnd: cap,
-      estimatedTotalCostVnd: activitiesCost,
-      isOverBudget: isOver,
-      overBudgetByVnd: isOver ? activitiesCost - cap : 0,
-      status: "complete",
-    },
-  };
-}
-
-/** UI PlannerResult → plan PUT /trips/:id (đồng bộ 2 chiều UI ↔ DB). */
-function toPlanPayload(r: PlannerResult) {
-  return r.days.map((d) => ({
-    dayIndex: d.dayIndex,
-    estimatedCostVnd: d.estimatedCostVnd ?? null,
-    items: d.items.map((it) => ({
-      placeId: it.placeId ?? null,
-      title: it.title,
-      description: it.description ?? null,
-      category: it.type,
-      startTime: it.time || null,
-      estimatedCostVnd: it.costVnd || 0,
-      includedInPackage: Boolean(it.costIncludedInAccommodation),
-    })),
-  }));
-}
 
 /**
  * Trang chủ: nhập yêu cầu → chạy pipeline thật (`POST /api/planner/generate`)
@@ -164,6 +67,11 @@ export default function HomePage() {
   const [itineraryId, setItineraryId] = useState<string | null>(null);
   const [askQuestion, setAskQuestion] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [shareInfo, setShareInfo] = useState<{
+    isPublic: boolean;
+    shareUrl: string | null;
+  } | null>(null);
+  const [shareMsg, setShareMsg] = useState<string | null>(null);
   // Bỏ qua persist lần đầu (khi result mới sinh ra từ pipeline / hydrate)
   const skipPersistRef = useRef(true);
 
@@ -180,6 +88,10 @@ export default function HomePage() {
         setResult(adapted);
         setOriginalResult(JSON.parse(JSON.stringify(adapted)));
         setItineraryId(savedId);
+        setShareInfo({
+          isPublic: Boolean(trip.isPublic),
+          shareUrl: trip.shareSlug ? `/shared/${trip.shareSlug}` : null,
+        });
         setSource("live");
         setPhase("done");
       })
@@ -251,6 +163,8 @@ export default function HomePage() {
       if (newId) localStorage.setItem(LAST_TRIP_KEY, newId);
       else localStorage.removeItem(LAST_TRIP_KEY);
       setSaveState("idle");
+      setShareInfo(newId ? { isPublic: false, shareUrl: null } : null);
+      setShareMsg(null);
     } catch (err) {
       // Chốt chặn 2 (backend 422 MISSING_DAYS) — phòng khi model bịa days ở tầng khác
       const payload = (err as { payload?: { code?: string; ask_user?: string } }).payload;
@@ -422,7 +336,43 @@ export default function HomePage() {
     setItineraryId(null);
     setAskQuestion(null);
     setSaveState("idle");
+    setShareInfo(null);
+    setShareMsg(null);
     localStorage.removeItem(LAST_TRIP_KEY);
+  }
+
+  /** Bật/tắt chia sẻ công khai — PATCH /trips/:id/share. Bật xong tự copy link. */
+  async function handleToggleShare() {
+    if (!itineraryId || !shareInfo) return;
+    const nextPublic = !shareInfo.isPublic;
+    setShareMsg(null);
+    try {
+      const res = await apiFetch<{
+        data: { isPublic: boolean; shareUrl: string | null };
+      }>(`/trips/${itineraryId}/share`, {
+        method: "PATCH",
+        json: { isPublic: nextPublic },
+      });
+      setShareInfo({ isPublic: res.data.isPublic, shareUrl: res.data.shareUrl });
+      if (res.data.isPublic && res.data.shareUrl) {
+        const abs = `${window.location.origin}${res.data.shareUrl}`;
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText(abs).catch(() => undefined);
+        }
+        setShareMsg("Đã bật chia sẻ — liên kết đã được sao chép.");
+      } else {
+        setShareMsg("Đã tắt chia sẻ — liên kết không còn truy cập được.");
+      }
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      setShareMsg(
+        status === 401
+          ? "Đăng nhập để chia sẻ lịch trình của bạn."
+          : err instanceof Error
+            ? err.message
+            : "Không đổi được trạng thái chia sẻ."
+      );
+    }
   }
 
   /** Chat sidebar áp edit xong → thay result bằng bản mới nhất từ DB. */
@@ -623,6 +573,38 @@ export default function HomePage() {
               <IconShield size={15} />
               {notice}
             </p>
+          )}
+
+          {/* Chia sẻ công khai / riêng tư */}
+          {source === "live" && itineraryId && shareInfo && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+              <button
+                onClick={handleToggleShare}
+                className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium transition-colors ${
+                  shareInfo.isPublic
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                    : "border-slate-200 bg-white text-slate-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
+                }`}
+              >
+                <IconLink size={14} />
+                {shareInfo.isPublic ? "Đang công khai — bấm để tắt" : "Chia sẻ công khai"}
+              </button>
+              {shareInfo.isPublic && shareInfo.shareUrl && (
+                <button
+                  onClick={() => {
+                    navigator.clipboard
+                      ?.writeText(`${window.location.origin}${shareInfo.shareUrl}`)
+                      .then(() => setShareMsg("Đã sao chép liên kết chia sẻ."))
+                      .catch(() => undefined);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-600 transition-colors hover:border-brand-300 hover:text-brand-700"
+                >
+                  <IconLink size={13} className="mr-1 inline" />
+                  Sao chép link /shared/{shareInfo.shareUrl.split("/").pop()}
+                </button>
+              )}
+              {shareMsg && <span className="text-slate-500">{shareMsg}</span>}
+            </div>
           )}
 
           {/* Trạng thái lưu khi chỉnh sửa trên UI */}

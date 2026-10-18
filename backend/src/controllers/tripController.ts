@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { randomBytes } from 'crypto';
 import { prisma } from '../db/prismaClient';
 import { AuthUser } from '../middleware/auth';
 
@@ -37,6 +38,8 @@ export const listTrips = async (req: Request, res: Response, next: NextFunction)
 
     const filter: any = {};
     if (userId) filter.userId = userId;
+    // Chưa đăng nhập: chỉ thấy các chuyến ĐÃ công khai (riêng tư không lộ qua list)
+    if (!userId) filter.isPublic = true;
 
     const trips = await prisma.itinerary.findMany({
       where: filter,
@@ -79,6 +82,17 @@ export const getTrip = async (req: Request, res: Response, next: NextFunction) =
 
     if (!trip) {
       return res.status(404).json({ error: 'Trip not found' });
+    }
+
+    // Riêng tư: chỉ owner/admin (hoặc ai cũng được nếu trip đang công khai).
+    // Không token + trip riêng tư → 404 (không tiết lộ sự tồn tại).
+    const user = req.user as AuthUser | undefined;
+    const isOwner = user && (user.role === 'ADMIN' || trip.userId === user.id);
+    if (!isOwner && !trip.isPublic) {
+      if (!user) {
+        return res.status(404).json({ error: 'Trip not found' });
+      }
+      return res.status(403).json({ error: 'Không có quyền xem chuyến đi này' });
     }
 
     res.json({ data: trip });
@@ -242,6 +256,77 @@ export const deleteTrip = async (req: Request, res: Response, next: NextFunction
       where: { id: req.params.id },
     });
     res.json({ message: 'Trip deleted successfully' });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ============================================================
+// Chia sẻ công khai/riêng tư — PATCH /api/trips/:id/share
+// ============================================================
+export const setShare = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!(await assertCanModify(req, res))) return;
+    const isPublic = Boolean(req.body?.isPublic);
+
+    const existing = await prisma.itinerary.findUnique({
+      where: { id: req.params.id },
+      select: { shareSlug: true },
+    });
+
+    // Khi bật chia sẻ mới sinh slug (duy nhất, không đổi khi tắt để link không chết)
+    let shareSlug = existing?.shareSlug ?? null;
+    if (isPublic && !shareSlug) {
+      for (let attempt = 0; attempt < 5 && !shareSlug; attempt++) {
+        const candidate = randomBytes(5).toString('hex'); // 10 ký tự hex URL-safe
+        const clash = await prisma.itinerary.findUnique({ where: { shareSlug: candidate } });
+        if (!clash) shareSlug = candidate;
+      }
+      if (!shareSlug) {
+        return res.status(500).json({ error: 'Không sinh được slug chia sẻ — thử lại.' });
+      }
+    }
+
+    const trip = await prisma.itinerary.update({
+      where: { id: req.params.id },
+      data: { isPublic, ...(shareSlug ? { shareSlug } : {}) },
+      select: { id: true, isPublic: true, shareSlug: true },
+    });
+
+    res.json({
+      data: {
+        ...trip,
+        shareUrl: trip.isPublic && trip.shareSlug ? `/shared/${trip.shareSlug}` : null,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ============================================================
+// Link công khai — GET /api/trips/shared/:slug (không cần đăng nhập)
+// Chỉ lộ trip isPublic=true; sai slug / riêng tư → 404 (không phân biệt 403)
+// ============================================================
+export const getSharedTrip = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const slug = (req.params.slug || '').trim();
+    const trip = await prisma.itinerary.findUnique({
+      where: { shareSlug: slug },
+      include: {
+        user: { select: { name: true, email: true } },
+        itineraryDays: {
+          orderBy: { dayIndex: 'asc' },
+          include: {
+            items: { orderBy: { order: 'asc' }, include: { place: true } },
+          },
+        },
+      },
+    });
+    if (!slug || !trip || !trip.isPublic) {
+      return res.status(404).json({ error: 'Không tìm thấy lịch trình công khai.' });
+    }
+    res.json({ data: trip });
   } catch (error) {
     next(error);
   }

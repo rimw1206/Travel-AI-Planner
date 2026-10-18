@@ -26,6 +26,9 @@ interface Trip {
   budget: number;
   date: string;
   status: Status;
+  /** Trạng thái chia sẻ công khai (link /shared/:slug) */
+  isPublic: boolean;
+  shareSlug: string | null;
   /** 6 ô màu đại diện cho thẻ (thay ảnh bìa). */
   palette: [string, string];
 }
@@ -40,6 +43,8 @@ interface ApiItinerary {
   days: number;
   totalBudgetVnd: number | null;
   createdAt: string;
+  isPublic?: boolean;
+  shareSlug?: string | null;
 }
 
 /** Bảng màu gradient đại diện cho thẻ — chọn ổn định theo id */
@@ -64,6 +69,8 @@ function mapTrip(t: ApiItinerary): Trip {
     date: t.createdAt.slice(0, 10),
     // Backend chưa có field status — có ngân sách coi như "Đã chốt"
     status: t.totalBudgetVnd ? "planned" : "draft",
+    isPublic: Boolean(t.isPublic),
+    shareSlug: t.shareSlug ?? null,
     palette: PALETTES[hash % PALETTES.length],
   };
 }
@@ -119,6 +126,42 @@ export default function MyTripsPage() {
       setTrips((prev) => prev.filter((t) => t.id !== id));
     } catch (err) {
       window.alert(err instanceof Error ? err.message : "Xóa thất bại — thử lại sau.");
+    }
+  }
+
+  /** Bật/tắt chia sẻ — PATCH /trips/:id/share. Bật xong copy link cho ngay. */
+  async function handleShare(trip: Trip) {
+    const nextPublic = !trip.isPublic;
+    try {
+      const res = await apiFetch<{
+        data: { isPublic: boolean; shareUrl: string | null };
+      }>(`/trips/${trip.id}/share`, {
+        method: "PATCH",
+        json: { isPublic: nextPublic },
+      });
+      setTrips((prev) =>
+        prev.map((t) =>
+          t.id === trip.id
+            ? {
+                ...t,
+                isPublic: res.data.isPublic,
+                shareSlug: res.data.shareUrl
+                  ? res.data.shareUrl.split("/").pop() ?? null
+                  : t.shareSlug,
+              }
+            : t
+        )
+      );
+      if (res.data.isPublic && res.data.shareUrl && navigator.clipboard) {
+        navigator.clipboard
+          .writeText(`${window.location.origin}${res.data.shareUrl}`)
+          .catch(() => undefined);
+        window.alert("Đã bật chia sẻ — liên kết đã được sao chép vào bộ nhớ tạm.");
+      } else if (!res.data.isPublic) {
+        window.alert("Đã tắt chia sẻ — liên kết không còn truy cập được.");
+      }
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : "Không đổi được trạng thái chia sẻ.");
     }
   }
 
@@ -256,7 +299,12 @@ export default function MyTripsPage() {
           <>
             <div className="mt-7 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {filtered.map((trip) => (
-                <TripCard key={trip.id} trip={trip} onDelete={handleDelete} />
+                <TripCard
+                  key={trip.id}
+                  trip={trip}
+                  onDelete={handleDelete}
+                  onShare={handleShare}
+                />
               ))}
             </div>
 
@@ -306,9 +354,11 @@ export default function MyTripsPage() {
 function TripCard({
   trip,
   onDelete,
+  onShare,
 }: {
   trip: Trip;
   onDelete: (id: string) => void;
+  onShare: (trip: Trip) => void;
 }) {
   const isPlanned = trip.status === "planned";
 
@@ -333,9 +383,18 @@ function TripCard({
           </span>
 
           <button
-            aria-label="Sao chép liên kết"
-            title="Sao chép liên kết"
-            className="rounded-full bg-white/20 p-1.5 text-white transition-colors hover:bg-white/35"
+            aria-label={trip.isPublic ? "Tắt chia sẻ công khai" : "Chia sẻ công khai"}
+            title={
+              trip.isPublic
+                ? "Đang công khai — bấm để tắt chia sẻ"
+                : "Chia sẻ công khai (bấm để copy link)"
+            }
+            onClick={() => onShare(trip)}
+            className={`rounded-full p-1.5 transition-colors ${
+              trip.isPublic
+                ? "bg-white text-emerald-600 ring-2 ring-white/60"
+                : "bg-white/20 text-white hover:bg-white/35"
+            }`}
           >
             <IconLink size={15} />
           </button>
@@ -377,9 +436,32 @@ function TripCard({
           </div>
         </dl>
 
+        {/* Trạng thái chia sẻ — copy link /shared/:slug */}
+        {trip.isPublic && trip.shareSlug && (
+          <button
+            onClick={() => {
+              navigator.clipboard
+                ?.writeText(`${window.location.origin}/shared/${trip.shareSlug}`)
+                .then(() => window.alert("Đã sao chép liên kết chia sẻ."))
+                .catch(() => undefined);
+            }}
+            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
+          >
+            <IconLink size={13} />
+            /shared/{trip.shareSlug} — bấm để copy
+          </button>
+        )}
+
         <div className="mt-5 flex gap-2 border-t border-slate-100 pt-4">
-          <Link href="/" className="btn btn-secondary flex-1 !py-2 text-[13px]">
-            Xem chi tiết
+          <Link
+            href={
+              trip.isPublic && trip.shareSlug
+                ? `/shared/${trip.shareSlug}`
+                : "/"
+            }
+            className="btn btn-secondary flex-1 !py-2 text-[13px]"
+          >
+            {trip.isPublic && trip.shareSlug ? "Xem bản chia sẻ" : "Xem chi tiết"}
           </Link>
           <button
             onClick={() => onDelete(trip.id)}
