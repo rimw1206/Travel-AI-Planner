@@ -1,6 +1,7 @@
-import { useState } from "react";
-import type { Activity, DayPlan, ActivityType } from "../lib/types";
+import { useState, useEffect } from "react";
+import type { Activity, DayPlan, ActivityType, Place } from "../lib/types";
 import { formatVND } from "../lib/format";
+import { apiFetch } from "../lib/auth";
 import {
   activityIcon,
   IconClock,
@@ -15,6 +16,7 @@ export type { Activity, DayPlan };
 
 export interface ItineraryTimelineProps {
   days?: DayPlan[];
+  city?: string;
   onUpdateActivity?: (dayIndex: number, activityIndex: number, updated: Activity) => void;
   onDeleteActivity?: (dayIndex: number, activityIndex: number) => void;
   onAddActivity?: (dayIndex: number, newActivity: Activity) => void;
@@ -67,14 +69,46 @@ export const DEFAULT_TYPE_STYLE = TYPE_STYLE.ATTRACTION;
 
 /**
  * Timeline hành trình theo ngày có hỗ trợ tương tác chỉnh sửa địa điểm, thời gian và giá.
+ * Tự động tải danh sách địa điểm theo thành phố từ cơ sở dữ liệu.
  */
 export default function ItineraryTimeline({
   days,
+  city,
   onUpdateActivity,
   onDeleteActivity,
   onAddActivity,
 }: ItineraryTimelineProps) {
   const [addingDayIndex, setAddingDayIndex] = useState<number | null>(null);
+  const [places, setPlaces] = useState<Place[]>([]);
+  const [loadingPlaces, setLoadingPlaces] = useState(false);
+
+  // Tự động tải danh sách địa điểm từ DB theo thành phố
+  useEffect(() => {
+    if (!city) {
+      setPlaces([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingPlaces(true);
+    apiFetch<{ data: Place[] }>(
+      `/destinations?city=${encodeURIComponent(city)}&limit=150&sort=-rating`
+    )
+      .then((res) => {
+        if (!cancelled && res?.data) {
+          setPlaces(res.data);
+        }
+      })
+      .catch((err) => {
+        console.warn("Không tải được danh sách địa điểm theo thành phố:", city, err);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPlaces(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [city]);
 
   if (!days || days.length === 0) {
     return (
@@ -94,6 +128,30 @@ export default function ItineraryTimeline({
 
   return (
     <div className="space-y-6">
+      {/* Thông tin tải dữ liệu địa điểm từ Database */}
+      {city && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-200 bg-brand-50/70 px-4 py-2.5 text-xs text-brand-900 shadow-2xs">
+          <div className="flex items-center gap-2">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-600 text-white font-bold text-[11px]">
+              📍
+            </span>
+            <span>
+              Điểm đến: <strong className="text-brand-950 font-bold">{city}</strong> ·{" "}
+              {loadingPlaces ? (
+                <span className="text-brand-600 animate-pulse font-medium">Đang tải danh sách địa điểm từ CSDL...</span>
+              ) : (
+                <span>
+                  Đã nạp tự động <strong className="text-brand-950 font-bold">{places.length}</strong> địa điểm từ cơ sở dữ liệu
+                </span>
+              )}
+            </span>
+          </div>
+          <span className="text-[11px] text-slate-500">
+            Khi sửa hoặc thêm hoạt động, danh sách địa điểm sẽ tự động gợi ý
+          </span>
+        </div>
+      )}
+
       {days.map((day) => {
         const items = day.items ?? [];
         const count = items.length;
@@ -152,6 +210,8 @@ export default function ItineraryTimeline({
                       item={item}
                       dayIndex={day.dayIndex}
                       activityIndex={index}
+                      places={places}
+                      city={city}
                       onUpdateActivity={onUpdateActivity}
                       onDeleteActivity={onDeleteActivity}
                     />
@@ -165,6 +225,8 @@ export default function ItineraryTimeline({
                   {addingDayIndex === day.dayIndex ? (
                     <AddActivityForm
                       dayIndex={day.dayIndex}
+                      places={places}
+                      city={city}
                       onSave={(newAct) => {
                         onAddActivity(day.dayIndex, newAct);
                         setAddingDayIndex(null);
@@ -190,20 +252,118 @@ export default function ItineraryTimeline({
   );
 }
 
+/** Bộ chọn địa điểm có sẵn từ cơ sở dữ liệu theo thành phố đã xác định */
+function PlacePickerSelect({
+  places,
+  selectedPlaceId,
+  city,
+  onSelect,
+}: {
+  places: Place[];
+  selectedPlaceId?: string | null;
+  city?: string;
+  onSelect: (place: Place | null) => void;
+}) {
+  if (!places || places.length === 0) return null;
+
+  const attractions = places.filter((p) => p.category === "ATTRACTION");
+  const restaurants = places.filter((p) => p.category === "RESTAURANT");
+  const activities = places.filter((p) => p.category === "ACTIVITY");
+  const hotels = places.filter((p) => p.category === "HOTEL");
+
+  return (
+    <div className="sm:col-span-2 rounded-xl border border-brand-200 bg-brand-50/70 p-3 shadow-2xs">
+      <div className="flex items-center justify-between mb-1.5">
+        <label className="text-[11px] font-bold text-brand-900 flex items-center gap-1.5">
+          <IconPin size={13} className="text-brand-600" />
+          Chọn địa điểm từ CSDL ({city || "thành phố"}) — {places.length} điểm
+        </label>
+        {selectedPlaceId && (
+          <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100/90 px-2 py-0.5 rounded-full">
+            ✓ Đã liên kết CSDL
+          </span>
+        )}
+      </div>
+
+      <select
+        value={selectedPlaceId || ""}
+        onChange={(e) => {
+          const val = e.target.value;
+          if (!val) {
+            onSelect(null);
+            return;
+          }
+          const found = places.find((p) => p.id === val) || null;
+          onSelect(found);
+        }}
+        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 shadow-2xs focus:border-brand-500 focus:outline-none"
+      >
+        <option value="">
+          -- Bấm chọn địa điểm có sẵn tại {city || "đây"} (tự điền tên, loại, giá, mô tả) --
+        </option>
+        {attractions.length > 0 && (
+          <optgroup label={`🏛️ Điểm tham quan & Check-in (${attractions.length})`}>
+            {attractions.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}` : "• Miễn phí"}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {restaurants.length > 0 && (
+          <optgroup label={`🍜 Quán ăn & Ẩm thực (${restaurants.length})`}>
+            {restaurants.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}` : ""}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {activities.length > 0 && (
+          <optgroup label={`🎯 Vui chơi & Trải nghiệm (${activities.length})`}>
+            {activities.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}` : "• Miễn phí"}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {hotels.length > 0 && (
+          <optgroup label={`🏨 Khách sạn & Nghỉ dưỡng (${hotels.length})`}>
+            {hotels.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}/đêm` : ""}
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </select>
+      <p className="mt-1 text-[10px] text-slate-500">
+        💡 Bạn có thể chọn địa điểm trên để tự động nạp thông tin, hoặc tự sửa đổi tên, chi phí và ghi chú bên dưới theo ý muốn.
+      </p>
+    </div>
+  );
+}
+
 function ActivityRow({
   item,
   dayIndex,
   activityIndex,
+  places,
+  city,
   onUpdateActivity,
   onDeleteActivity,
 }: {
   item: Activity;
   dayIndex: number;
   activityIndex: number;
+  places: Place[];
+  city?: string;
   onUpdateActivity?: (dayIndex: number, activityIndex: number, updated: Activity) => void;
   onDeleteActivity?: (dayIndex: number, activityIndex: number) => void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
+  const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(item.placeId || null);
   const [editTime, setEditTime] = useState(item.time || "");
   const [editTitle, setEditTitle] = useState(item.title || "");
   const [editType, setEditType] = useState<ActivityType>(item.type || "ACTIVITY");
@@ -214,16 +374,32 @@ function ActivityRow({
   const Icon = activityIcon[item.type] ?? IconPin;
   const cost = item.costVnd ?? 0;
 
+  const handleSelectPlace = (place: Place | null) => {
+    if (!place) {
+      setSelectedPlaceId(null);
+      return;
+    }
+    setSelectedPlaceId(place.id);
+    setEditTitle(place.name);
+    setEditType(place.category);
+    setEditCost(place.avgPriceVnd || 0);
+    setEditDescription(place.address || place.description || "");
+  };
+
   const handleSave = () => {
     if (!editTitle.trim()) return;
+    const selectedPlace = places.find((p) => p.id === selectedPlaceId);
     if (onUpdateActivity) {
       onUpdateActivity(dayIndex, activityIndex, {
         ...item,
+        placeId: selectedPlaceId ?? item.placeId ?? null,
         time: editTime.trim(),
         title: editTitle.trim(),
         type: editType,
         costVnd: Number(editCost) || 0,
         description: editDescription.trim() || undefined,
+        latitude: selectedPlace?.latitude ?? item.latitude,
+        longitude: selectedPlace?.longitude ?? item.longitude,
       });
     }
     setIsEditing(false);
@@ -250,6 +426,14 @@ function ActivityRow({
           </p>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {/* Bộ chọn địa điểm từ DB theo thành phố */}
+            <PlacePickerSelect
+              places={places}
+              selectedPlaceId={selectedPlaceId}
+              city={city}
+              onSelect={handleSelectPlace}
+            />
+
             <div>
               <label className="text-[11px] font-semibold text-slate-600 block mb-1">
                 Thời gian (Khung giờ)
@@ -457,29 +641,50 @@ function ActivityRow({
 
 function AddActivityForm({
   dayIndex,
+  places,
+  city,
   onSave,
   onCancel,
 }: {
   dayIndex: number;
+  places: Place[];
+  city?: string;
   onSave: (activity: Activity) => void;
   onCancel: () => void;
 }) {
+  const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [time, setTime] = useState("16:00 - 17:30");
   const [title, setTitle] = useState("");
   const [type, setType] = useState<ActivityType>("ATTRACTION");
   const [costVnd, setCostVnd] = useState<number>(0);
   const [description, setDescription] = useState("");
 
+  const handleSelectPlace = (place: Place | null) => {
+    if (!place) {
+      setSelectedPlaceId(null);
+      return;
+    }
+    setSelectedPlaceId(place.id);
+    setTitle(place.name);
+    setType(place.category);
+    setCostVnd(place.avgPriceVnd || 0);
+    setDescription(place.address || place.description || "");
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+    const selectedPlace = places.find((p) => p.id === selectedPlaceId);
     onSave({
       id: `custom-${dayIndex}-${Date.now()}`,
-      time: time.trim(),
+      placeId: selectedPlaceId ?? undefined,
+      time: time.trim() || "16:00 - 17:30",
       title: title.trim(),
       type,
       costVnd: Number(costVnd) || 0,
       description: description.trim() || undefined,
+      latitude: selectedPlace?.latitude ?? null,
+      longitude: selectedPlace?.longitude ?? null,
     });
   };
 
@@ -490,6 +695,14 @@ function AddActivityForm({
       </p>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {/* Bộ chọn địa điểm từ DB theo thành phố */}
+        <PlacePickerSelect
+          places={places}
+          selectedPlaceId={selectedPlaceId}
+          city={city}
+          onSelect={handleSelectPlace}
+        />
+
         <div>
           <label className="text-[11px] font-semibold text-slate-600 block mb-1">
             Khung giờ

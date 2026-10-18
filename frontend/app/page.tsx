@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import SiteHeader from "../components/SiteHeader";
 import PipelinePanel from "../components/PipelinePanel";
 import ItineraryTimeline, {
@@ -19,9 +20,11 @@ import {
   IconShield,
   IconTag,
   IconLink,
+  IconCheck,
+  IconBookmark,
 } from "../components/Icons";
 import { EXAMPLE_PROMPTS, MOCK_PLANNER_RESULT } from "../lib/mock";
-import { apiFetch } from "../lib/auth";
+import { apiFetch, useAuth } from "../lib/auth";
 import { formatVND } from "../lib/format";
 import type {
   Activity,
@@ -56,7 +59,19 @@ const LAST_TRIP_KEY = "tap_last_trip_id";
  * nên được chuyển qua `adaptPlan()`. Nếu pipeline lỗi (thiếu API key, LLM
  * không phản hồi…) thì rơi về kết quả mẫu và ghi rõ trong giao diện.
  */
+export interface ClarificationInfo {
+  code: string;
+  error?: string;
+  ask_user: string;
+  missing_fields: string[];
+  suggestions?: {
+    cities?: string[];
+    days?: string[];
+  };
+}
+
 export default function HomePage() {
+  const { user } = useAuth();
   const [message, setMessage] = useState(EXAMPLE_PROMPTS[0]);
   const [phase, setPhase] = useState<Phase>("idle");
   const [result, setResult] = useState<PlannerResult | null>(null);
@@ -65,8 +80,11 @@ export default function HomePage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("timeline");
   const [itineraryId, setItineraryId] = useState<string | null>(null);
-  const [askQuestion, setAskQuestion] = useState<string | null>(null);
+  const [clarification, setClarification] = useState<ClarificationInfo | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [isConfirmingSave, setIsConfirmingSave] = useState(false);
+  const [confirmedSave, setConfirmedSave] = useState(false);
+  const [confirmSaveNotice, setConfirmSaveNotice] = useState<string | null>(null);
   const [shareInfo, setShareInfo] = useState<{
     isPublic: boolean;
     shareUrl: string | null;
@@ -129,22 +147,7 @@ export default function HomePage() {
   async function handleSubmit() {
     if (!message.trim() || phase === "loading") return;
 
-    // Chốt chặn 1 (frontend): thiếu "N ngày/đêm" → hỏi lại, KHÔNG gọi generate
-    if (!DAY_COUNT_RE.test(message)) {
-      let question = "Bạn đi mấy ngày vậy ạ?";
-      try {
-        const ex = await apiFetch<{
-          data: { is_complete: boolean; ask_user?: string; missing_fields?: string[] };
-        }>("/planner/extract", { method: "POST", json: { message } });
-        if (!ex.data.is_complete && ex.data.ask_user) question = ex.data.ask_user;
-      } catch {
-        // Colab/model không trả lời được → giữ câu hỏi mặc định
-      }
-      setAskQuestion(question);
-      setPhase("idle");
-      return;
-    }
-    setAskQuestion(null);
+    setClarification(null);
     setPhase("loading");
     setNotice(null);
 
@@ -165,11 +168,19 @@ export default function HomePage() {
       setSaveState("idle");
       setShareInfo(newId ? { isPublic: false, shareUrl: null } : null);
       setShareMsg(null);
-    } catch (err) {
-      // Chốt chặn 2 (backend 422 MISSING_DAYS) — phòng khi model bịa days ở tầng khác
-      const payload = (err as { payload?: { code?: string; ask_user?: string } }).payload;
-      if (payload?.code === "MISSING_DAYS") {
-        setAskQuestion(payload.ask_user || "Bạn đi mấy ngày vậy ạ?");
+      setConfirmedSave(false);
+      setConfirmSaveNotice(null);
+    } catch (err: any) {
+      // Bắt các phản hồi Clarification (422) từ backend: thiếu ngày, thiếu thành phố, vượt maxDays...
+      const payload = err?.payload as ClarificationInfo | undefined;
+      if (
+        payload &&
+        (payload.code === "MISSING_DAYS" ||
+          payload.code === "MISSING_CITY" ||
+          payload.code === "MISSING_DESTINATION_AND_DAYS" ||
+          payload.code === "EXCEEDED_MAX_DAYS")
+      ) {
+        setClarification(payload);
         setPhase("idle");
         return;
       }
@@ -334,11 +345,65 @@ export default function HomePage() {
     setOriginalResult(null);
     setNotice(null);
     setItineraryId(null);
-    setAskQuestion(null);
+    setClarification(null);
     setSaveState("idle");
+    setConfirmedSave(false);
+    setConfirmSaveNotice(null);
     setShareInfo(null);
     setShareMsg(null);
     localStorage.removeItem(LAST_TRIP_KEY);
+  }
+
+  /** Xác nhận lưu lịch trình vào chuyến đi của tôi (Cơ sở dữ liệu) */
+  async function handleConfirmSave() {
+    if (!result) return;
+    setIsConfirmingSave(true);
+    setConfirmSaveNotice(null);
+    try {
+      let currentId = itineraryId;
+      if (!currentId) {
+        const tripRes = await apiFetch<{ data: { id: string } }>("/trips", {
+          method: "POST",
+          json: {
+            title: result.title || `Chuyến đi ${result.intent.city}`,
+            city: result.intent.city,
+            days: result.intent.days,
+            people: result.intent.people,
+            totalBudgetVnd: result.budgetSummary.totalBudgetVnd,
+          },
+        });
+        currentId = tripRes.data.id;
+        setItineraryId(currentId);
+        localStorage.setItem(LAST_TRIP_KEY, currentId);
+      }
+
+      await apiFetch(`/trips/${currentId}`, {
+        method: "PUT",
+        json: {
+          title: result.title,
+          city: result.intent.city,
+          days: result.intent.days,
+          people: result.intent.people,
+          totalBudgetVnd: result.budgetSummary.totalBudgetVnd,
+          plan: toPlanPayload(result),
+        },
+      });
+
+      setConfirmedSave(true);
+      setSaveState("saved");
+      setConfirmSaveNotice(
+        user
+          ? "Lịch trình đã được xác nhận và lưu vào danh sách Chuyến đi của bạn thành công!"
+          : "Lịch trình đã được xác nhận lưu trên trình duyệt của bạn! Đăng nhập để đồng bộ vào tài khoản của bạn."
+      );
+    } catch (err: any) {
+      console.error("Lỗi khi xác nhận lưu lịch trình:", err);
+      setConfirmSaveNotice(
+        err instanceof Error ? err.message : "Có lỗi xảy ra khi lưu lịch trình."
+      );
+    } finally {
+      setIsConfirmingSave(false);
+    }
   }
 
   /** Bật/tắt chia sẻ công khai — PATCH /trips/:id/share. Bật xong tự copy link. */
@@ -479,39 +544,120 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Hộp AI hỏi lại khi thiếu số ngày */}
-            {askQuestion && (
+            {/* Hộp AI Clarification thông minh */}
+            {clarification && (
               <div
                 role="status"
-                className="card mt-4 animate-fade-up border-brand-200 bg-brand-50/70 p-4"
+                className="card mt-4 animate-fade-up border-brand-200 bg-brand-50/80 p-5 shadow-sm"
               >
-                <p className="flex items-start gap-2 text-sm font-semibold text-brand-900">
-                  <IconSparkles size={15} className="mt-0.5 shrink-0" />
-                  <span>AI hỏi lại: {askQuestion}</span>
-                </p>
-                <p className="mt-1.5 text-xs leading-relaxed text-brand-700">
-                  Bổ sung số ngày vào yêu cầu (VD: "…2 ngày", "…3 ngày 2 đêm") rồi bấm
-                  Tạo lịch trình — hệ thống sẽ không tự đặt số ngày hộ bạn.
-                </p>
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {["1 ngày", "2 ngày", "3 ngày", "4 ngày"].map((d) => (
-                    <button
-                      key={d}
-                      onClick={() => {
-                        setMessage((prev) => `${prev.trim()} ${d}`);
-                        setAskQuestion(null);
-                      }}
-                      className="rounded-full border border-brand-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-brand-700 transition-colors hover:bg-brand-100"
-                    >
-                      + {d}
-                    </button>
-                  ))}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white shadow-sm">
+                      <IconSparkles size={17} />
+                    </span>
+                    <div>
+                      <p className="text-[15px] font-semibold text-brand-950">
+                        AI cần làm rõ: {clarification.ask_user}
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-brand-700">
+                        {clarification.missing_fields?.includes("city") &&
+                        clarification.missing_fields?.includes("days")
+                          ? "Bấm vào các gợi ý dưới đây để bổ sung nhanh điểm đến và thời gian:"
+                          : clarification.missing_fields?.includes("city")
+                          ? "Bấm chọn nhanh điểm đến bạn muốn ghé thăm:"
+                          : "Bấm chọn nhanh số ngày bạn dự định đi:"}
+                      </p>
+                    </div>
+                  </div>
                   <button
-                    onClick={() => setAskQuestion(null)}
-                    className="rounded-full px-2.5 py-1 text-[11.5px] text-slate-400 hover:text-slate-600"
+                    onClick={() => setClarification(null)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-600"
+                    aria-label="Đóng"
                   >
-                    Đóng
+                    ✕
                   </button>
+                </div>
+
+                {/* Các nút gợi ý thông minh */}
+                <div className="mt-4 space-y-3">
+                  {clarification.missing_fields?.includes("city") && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-semibold text-slate-500 mr-1">
+                        Điểm đến:
+                      </span>
+                      {(
+                        clarification.suggestions?.cities || [
+                          "Đà Lạt",
+                          "Đà Nẵng",
+                          "Nha Trang",
+                          "Hội An",
+                          "Huế",
+                          "Hà Nội",
+                        ]
+                      ).map((c) => (
+                        <button
+                          key={c}
+                          onClick={() => {
+                            setMessage((prev) => `${prev.trim()} đi ${c}`);
+                            setClarification((prev) => {
+                              if (!prev) return null;
+                              const rem = prev.missing_fields.filter(
+                                (f) => f !== "city"
+                              );
+                              if (rem.length === 0) return null;
+                              return {
+                                ...prev,
+                                missing_fields: rem,
+                                ask_user: "Bạn dự định đi trong mấy ngày vậy ạ?",
+                              };
+                            });
+                          }}
+                          className="rounded-full border border-brand-200 bg-white px-3 py-1 text-xs font-medium text-brand-800 shadow-2xs transition-all hover:border-brand-400 hover:bg-brand-100 hover:scale-105"
+                        >
+                          📍 {c}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {clarification.missing_fields?.includes("days") && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-semibold text-slate-500 mr-1">
+                        Thời gian:
+                      </span>
+                      {(
+                        clarification.suggestions?.days || [
+                          "1 ngày",
+                          "2 ngày 1 đêm",
+                          "3 ngày 2 đêm",
+                          "4 ngày 3 đêm",
+                        ]
+                      ).map((d) => (
+                        <button
+                          key={d}
+                          onClick={() => {
+                            setMessage((prev) => `${prev.trim()} ${d}`);
+                            setClarification((prev) => {
+                              if (!prev) return null;
+                              const rem = prev.missing_fields.filter(
+                                (f) => f !== "days"
+                              );
+                              if (rem.length === 0) return null;
+                              return {
+                                ...prev,
+                                missing_fields: rem,
+                                ask_user:
+                                  "Bạn dự định đi du lịch ở thành phố nào vậy ạ?",
+                              };
+                            });
+                          }}
+                          className="rounded-full border border-brand-200 bg-white px-3 py-1 text-xs font-medium text-brand-800 shadow-2xs transition-all hover:border-brand-400 hover:bg-brand-100 hover:scale-105"
+                        >
+                          ⏱️ {d}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -573,6 +719,94 @@ export default function HomePage() {
               <IconShield size={15} />
               {notice}
             </p>
+          )}
+
+          {/* Thanh hành động chính: Xác nhận lưu lịch trình & Xem Chuyến đi */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-200 bg-white p-4 shadow-sm sm:p-5">
+            <div className="flex items-center gap-3">
+              <span
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                  confirmedSave
+                    ? "bg-emerald-100 text-emerald-700"
+                    : "bg-brand-50 text-brand-600"
+                }`}
+              >
+                {confirmedSave ? (
+                  <IconCheck size={22} />
+                ) : (
+                  <IconBookmark size={22} />
+                )}
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 sm:text-base">
+                  {confirmedSave
+                    ? "✓ Lịch trình đã được xác nhận lưu!"
+                    : "Xác nhận lưu lịch trình chuyến đi"}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {confirmedSave
+                    ? "Dữ liệu đã được lưu trữ an toàn trong CSDL, bạn có thể xem lại hoặc chỉnh sửa bất kỳ lúc nào."
+                    : "Lưu toàn bộ điểm đến, chi phí và lộ trình vào danh sách chuyến đi của bạn."}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleConfirmSave}
+                disabled={isConfirmingSave}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold shadow-xs transition-all ${
+                  confirmedSave
+                    ? "bg-emerald-600 text-white hover:bg-emerald-700 ring-2 ring-emerald-200"
+                    : "bg-brand-600 text-white hover:bg-brand-700 hover:shadow-md ring-2 ring-brand-200"
+                }`}
+              >
+                {isConfirmingSave ? (
+                  <>
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                    Đang lưu vào CSDL...
+                  </>
+                ) : confirmedSave ? (
+                  <>
+                    <IconCheck size={16} />
+                    Đã xác nhận lưu
+                  </>
+                ) : (
+                  <>
+                    <IconBookmark size={16} />
+                    Xác nhận lưu lịch trình
+                  </>
+                )}
+              </button>
+
+              {confirmedSave && (
+                <Link
+                  href="/my-trips"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 hover:border-brand-400 hover:bg-brand-50 hover:text-brand-700 transition-colors"
+                >
+                  Xem trong Chuyến đi của tôi →
+                </Link>
+              )}
+            </div>
+          </div>
+
+          {/* Banner thông báo xác nhận lưu thành công */}
+          {confirmedSave && confirmSaveNotice && (
+            <div className="mt-3 flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 animate-fade-up">
+              <div className="flex items-center gap-2">
+                <IconCheck size={16} className="text-emerald-600 shrink-0" />
+                <span>{confirmSaveNotice}</span>
+              </div>
+              {!user && (
+                <Link
+                  href="/login"
+                  className="ml-3 font-bold text-emerald-800 underline hover:text-emerald-950 shrink-0"
+                >
+                  Đăng nhập để đồng bộ
+                </Link>
+              )}
+            </div>
           )}
 
           {/* Chia sẻ công khai / riêng tư */}
@@ -687,10 +921,30 @@ export default function HomePage() {
 
               {/* Tab switch & Actions */}
               <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="text-lg font-bold tracking-tight text-slate-900">
                     Chi tiết hành trình
                   </h2>
+                  <button
+                    type="button"
+                    onClick={handleConfirmSave}
+                    disabled={isConfirmingSave}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors ${
+                      confirmedSave
+                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                        : "bg-brand-600 text-white hover:bg-brand-700"
+                    }`}
+                    title="Xác nhận lưu chuyến đi này vào CSDL"
+                  >
+                    {isConfirmingSave ? (
+                      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                    ) : confirmedSave ? (
+                      <IconCheck size={13} />
+                    ) : (
+                      <IconBookmark size={13} />
+                    )}
+                    {confirmedSave ? "Đã lưu" : "Xác nhận lưu"}
+                  </button>
                   {originalResult && (
                     <button
                       onClick={handleResetOriginal}
@@ -734,6 +988,7 @@ export default function HomePage() {
                 {tab === "timeline" ? (
                   <ItineraryTimeline
                     days={result.days}
+                    city={result.intent.city}
                     onUpdateActivity={handleUpdateActivity}
                     onDeleteActivity={handleDeleteActivity}
                     onAddActivity={handleAddActivity}

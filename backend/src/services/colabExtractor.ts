@@ -67,26 +67,9 @@ export function isValidPayload(payload: unknown): payload is ExtractResult {
   return Boolean(p.ask_user);
 }
 
-const CITY_NAMES = ["Đà Lạt", "Đà Nẵng", "Nha Trang", "Huế", "Hội An", "Hà Nội"];
+import { cityFromMessage } from "./planner/intentAgent";
 
 const DAY_COUNT_RE = /(\d+)\s*(?:ngày|ngay|đêm|dem|n\b)/i;
-
-function norm(text: string): string {
-  return text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/đ/g, "d")
-    .trim();
-}
-
-function cityFromMessage(message: string): string | null {
-  const n = norm(message);
-  for (const city of CITY_NAMES) {
-    if (n.includes(norm(city))) return city;
-  }
-  return null;
-}
 
 /**
  * Heuristic — QUYỀN THẨM QUYỀT cho city/days: chỉ tin những gì CÓ THẬT trong câu
@@ -103,14 +86,21 @@ export function heuristicExtract(message: string): ExtractResult {
   if (!days) missing_fields.push("days");
 
   if (missing_fields.length > 0) {
+    let ask_user = "";
+    if (!city && !days) {
+      ask_user = "Bạn muốn đi du lịch ở thành phố nào và trong mấy ngày vậy ạ?";
+    } else if (!city) {
+      ask_user = "Bạn muốn đi du lịch ở thành phố nào (Đà Lạt, Đà Nẵng, Nha Trang, Huế, Hội An, Hà Nội...)?";
+    } else {
+      ask_user = "Bạn dự định đi trong mấy ngày vậy ạ?";
+    }
+
     return {
       is_complete: false,
       ...(city ? { city } : {}),
       ...(days ? { days } : {}),
       missing_fields,
-      ask_user: !days
-        ? "Bạn đi mấy ngày vậy ạ?"
-        : "Bạn muốn đi thành phố nào?",
+      ask_user,
     };
   }
   return { is_complete: true, city: city!, days };

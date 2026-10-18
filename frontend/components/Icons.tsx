@@ -102,6 +102,12 @@ export const IconPrinter = (p: IconProps) => (
   </Svg>
 );
 
+export const IconBookmark = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+  </Svg>
+);
+
 export const IconArrowRight = (p: IconProps) => (
   <Svg {...p}>
     <path d="M5 12h14M13 6l6 6-6 6" />

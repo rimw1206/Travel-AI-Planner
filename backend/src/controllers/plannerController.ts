@@ -13,9 +13,21 @@ import {
   applyItineraryEdit,
 } from "../services/itineraryEditor";
 import { AuthUser } from "../middleware/auth";
+import { cityFromMessage } from "../services/planner/intentAgent";
+import { getSystemSettings } from "../services/settingsService";
 
 /** Regex chốt chặn số ngày — GIỐNG hệt frontend (page.tsx) để không lệch khi sửa. */
 export const DAY_COUNT_RE = /(\d+)\s*(?:ngày|ngay|đêm|dem|n\b)/i;
+
+/** Danh sách các thành phố hệ thống đã có dữ liệu mẫu sẵn sàng */
+export const SUPPORTED_CITIES = [
+  "Đà Lạt",
+  "Đà Nẵng",
+  "Nha Trang",
+  "Hội An",
+  "Huế",
+  "Hà Nội",
+];
 
 /**
  * Lấy user để gắn Itinerary:
@@ -50,27 +62,73 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       });
     }
 
-    // Chốt chặn số ngày: không có days truyền tay VÀ message không nói "N ngày/đêm"
-    // → hỏi lại NGAY, không chạy pipeline (tránh intentAgent âm thầm mặc định 1 ngày).
+    // 1. Kiểm tra số ngày
     const explicitDays =
       typeof days === "number" && Number.isFinite(days) && days > 0
         ? days
         : typeof days === "string" && /^\d+$/.test(days) && parseInt(days, 10) > 0
           ? parseInt(days, 10)
           : 0;
-    if (!explicitDays && !DAY_COUNT_RE.test(message)) {
+    const hasDaysInMessage = explicitDays > 0 || DAY_COUNT_RE.test(message);
+
+    // 2. Kiểm tra điểm đến (thành phố)
+    const explicitCity = typeof city === "string" && city.trim().length > 0 ? city.trim() : null;
+    const detectedCity = explicitCity || cityFromMessage(message);
+
+    // 3. Chốt chặn Clarification: hỏi lại ngay nếu thiếu thông tin cốt lõi
+    const missing_fields: Array<"city" | "days"> = [];
+    if (!detectedCity) missing_fields.push("city");
+    if (!hasDaysInMessage) missing_fields.push("days");
+
+    if (missing_fields.length > 0) {
+      const code =
+        missing_fields.length === 2
+          ? "MISSING_DESTINATION_AND_DAYS"
+          : missing_fields.includes("city")
+            ? "MISSING_CITY"
+            : "MISSING_DAYS";
+
+      const ask_user =
+        missing_fields.length === 2
+          ? "Bạn dự định đi du lịch ở thành phố nào và trong mấy ngày vậy ạ?"
+          : missing_fields.includes("city")
+            ? "Bạn dự định đi du lịch ở thành phố nào vậy ạ?"
+            : "Bạn dự định đi trong mấy ngày vậy ạ?";
+
       return res.status(422).json({
-        code: "MISSING_DAYS",
-        error: "Chưa rõ số ngày của chuyến đi.",
-        ask_user: "Bạn đi mấy ngày vậy ạ?",
+        code,
+        error: "Yêu cầu chưa đủ thông tin cơ bản để lập lịch trình.",
+        ask_user,
+        missing_fields,
+        suggestions: {
+          cities: SUPPORTED_CITIES,
+          days: ["1 ngày", "2 ngày 1 đêm", "3 ngày 2 đêm", "4 ngày 3 đêm"],
+        },
+      });
+    }
+
+    // 4. Kiểm tra giới hạn số ngày tối đa (theo cấu hình hệ thống)
+    const settings = await getSystemSettings();
+    const finalDays =
+      explicitDays ||
+      (message.match(DAY_COUNT_RE) ? parseInt(message.match(DAY_COUNT_RE)![1], 10) : 1);
+
+    if (finalDays > settings.maxDays) {
+      return res.status(422).json({
+        code: "EXCEEDED_MAX_DAYS",
+        error: `Số ngày chuyến đi (${finalDays} ngày) vượt quá giới hạn tối đa (${settings.maxDays} ngày).`,
+        ask_user: `Hệ thống hỗ trợ lập lịch trình chi tiết tối đa ${settings.maxDays} ngày. Bạn vui lòng chọn số ngày từ 1 đến ${settings.maxDays} ngày nhé!`,
         missing_fields: ["days"],
+        suggestions: {
+          days: [`${settings.maxDays} ngày`, "7 ngày", "5 ngày", "3 ngày 2 đêm"],
+        },
       });
     }
 
     const result: PlannerResult = await generateTripPlan({
       message,
-      city,
-      days: explicitDays || days,
+      city: detectedCity!,
+      days: finalDays,
       people,
       budget,
       interests,

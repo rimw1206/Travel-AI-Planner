@@ -134,13 +134,11 @@ npm run dev                # http://localhost:3000
 | Chuyến đi | `GET /api/trips`, `GET /api/trips/:id`, `POST/PUT/PATCH/DELETE /api/trips/:id` | chủ sở hữu hoặc admin |
 | Review | `GET/POST /api/places/:placeId/reviews`, `POST /api/reviews/:id/helpful` | review mới ở trạng thái `PENDING` |
 | Cộng đồng | `GET/POST /api/posts`, `POST /api/posts/:id/like`, `GET/POST /api/posts/:id/comments` | like/comment cần đăng nhập |
-| Admin | `GET /api/admin/stats`, `GET /api/admin/trips`, `GET /api/admin/reviews`, `PATCH /api/admin/reviews/:id/status`, `GET /api/admin/users`, `PATCH /api/admin/users/:id` | tất cả `requireAdmin` |
+| Admin | `GET /api/admin/stats`, `GET /api/admin/trips`, `GET /api/admin/reviews`, `PATCH /api/admin/reviews/:id/status`, `GET /api/admin/users`, `PATCH /api/admin/users/:id`, `GET/PUT /api/admin/settings` | tất cả `requireAdmin` |
 
-## Trang còn thiếu API
+## Cấu hình hệ thống (Admin Settings)
 
-- `/admin/settings`: schema Prisma **không có model `Setting`** và chưa có endpoint lưu
-  cấu hình, nên form này chỉ sửa state trong trình duyệt (đã ghi rõ trên UI). Trọng số
-  scoring thật là preset ở `GET /api/planner/presets`.
+- `/admin/settings`: Đã kết nối model `SystemSetting` trong Prisma và endpoint `GET/PUT /api/admin/settings`. Cấu hình phân bổ ngân sách (`budgetSplit`), trọng số xếp hạng (`weights`), các tham số mặc định và thời hạn xác minh giá được lưu vĩnh viễn trong PostgreSQL.
 
 ## Git workflow
 

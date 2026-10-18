@@ -13,13 +13,29 @@ async function assertCanModify(
 ): Promise<{ trip: { id: string; userId: string } } | null> {
   const trip = await prisma.itinerary.findUnique({
     where: { id: req.params.id },
-    select: { id: true, userId: true },
+    select: { id: true, userId: true, user: { select: { email: true } } },
   });
   if (!trip) {
     res.status(404).json({ error: 'Trip not found' });
     return null;
   }
-  const user = req.user as AuthUser;
+  const user = req.user as AuthUser | undefined;
+  if (!user) {
+    // Cho phép guest chỉnh sửa/lưu chuyến đi do guest tạo
+    if (trip.user?.email === 'guest@travel.ai') {
+      return { trip };
+    }
+    res.status(401).json({ error: 'Vui lòng đăng nhập để chỉnh sửa chuyến đi này' });
+    return null;
+  }
+  // Nếu chuyến đi trước đó thuộc tài khoản guest, tự động chuyển quyền sở hữu sang user vừa đăng nhập
+  if (trip.user?.email === 'guest@travel.ai') {
+    await prisma.itinerary.update({
+      where: { id: trip.id },
+      data: { userId: user.id },
+    });
+    return { trip: { id: trip.id, userId: user.id } };
+  }
   if (user.role !== 'ADMIN' && trip.userId !== user.id) {
     res.status(403).json({ error: 'Không có quyền chỉnh sửa chuyến đi này' });
     return null;

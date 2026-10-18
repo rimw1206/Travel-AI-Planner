@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   IconSettings,
   IconShield,
@@ -8,32 +8,91 @@ import {
   IconCheck,
   IconAlert,
 } from "../../../components/Icons";
-import { MOCK_SETTINGS } from "../../../lib/mockAdmin";
+import { apiFetch } from "../../../lib/auth";
 import { formatVND } from "../../../lib/format";
+
+export interface SystemSettings {
+  defaultBudgetVnd: number;
+  defaultDays: number;
+  defaultPeople: number;
+  maxDays: number;
+  priceFreshnessDays: number;
+  weights: {
+    cost: number;
+    food: number;
+    shopping: number;
+    entertainment: number;
+  };
+  budgetSplit: {
+    hotel: number;
+    restaurant: number;
+    attraction: number;
+    activity: number;
+  };
+}
+
+const DEFAULT_SETTINGS: SystemSettings = {
+  defaultBudgetVnd: 5_000_000,
+  defaultDays: 3,
+  defaultPeople: 2,
+  maxDays: 14,
+  priceFreshnessDays: 30,
+  weights: {
+    cost: 0.25,
+    food: 0.25,
+    shopping: 0.25,
+    entertainment: 0.25,
+  },
+  budgetSplit: {
+    hotel: 40,
+    restaurant: 30,
+    attraction: 15,
+    activity: 15,
+  },
+};
 
 /**
  * Cấu hình hệ thống — /admin/settings
  *
- * Các giá trị này khớp:
- *  - `budgetSplit` → mục 4.3 architecture.md (phân bổ ngân sách theo hạng mục)
- *  - `weights` → DEFAULT_WEIGHTS của RecommendationEngine (recommendationEngine.ts)
- *  - `priceFreshnessDays` → mục 8 "Hướng mở rộng" (cache/freshness priceUpdatedAt)
- *
- * CHƯA HỖ TRỢ LƯU: schema Prisma không có model `Setting` và backend chưa có
- * endpoint ghi cấu hình, nên form này chỉ sửa được state trong trình duyệt.
- * Giá trị scoring thật nằm ở preset của RecommendationEngine
- * (`GET /api/planner/presets` — Tiết kiệm / Ẩm thực / Khám phá / Cân bằng).
+ * Đã kết nối cơ sở dữ liệu thật qua `GET/PUT /api/admin/settings`:
+ *  - `budgetSplit` → phân bổ ngân sách theo hạng mục (lưu trú, ăn uống, tham quan, hoạt động)
+ *  - `weights` → trọng số xếp hạng gợi ý của RecommendationEngine
+ *  - `priceFreshnessDays` → thời hạn xác minh lại giá
+ *  - `defaultBudgetVnd`, `defaultDays`, `defaultPeople`, `maxDays` → tham số mặc định
  */
 export default function AdminSettingsPage() {
-  const [settings, setSettings] = useState(MOCK_SETTINGS);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  function flash(msg: string) {
-    setNotice(msg);
-    setTimeout(() => setNotice(null), 3000);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setLoading(true);
+    apiFetch<{ data: SystemSettings }>("/admin/settings", { signal: ctrl.signal })
+      .then((res) => {
+        if (res.data) setSettings(res.data);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setNotice({
+          type: "error",
+          text: err instanceof Error ? err.message : "Không tải được cấu hình hệ thống.",
+        });
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+
+    return () => ctrl.abort();
+  }, []);
+
+  function flash(msg: string, type: "success" | "error" = "success") {
+    setNotice({ type, text: msg });
+    setTimeout(() => setNotice(null), 4000);
   }
 
-  function setBudget<K extends keyof typeof MOCK_SETTINGS.budgetSplit>(
+  function setBudget<K extends keyof SystemSettings["budgetSplit"]>(
     key: K,
     value: number,
   ) {
@@ -43,7 +102,7 @@ export default function AdminSettingsPage() {
     }));
   }
 
-  function setWeight<K extends keyof typeof MOCK_SETTINGS.weights>(
+  function setWeight<K extends keyof SystemSettings["weights"]>(
     key: K,
     value: number,
   ) {
@@ -67,6 +126,27 @@ export default function AdminSettingsPage() {
     entertainment: "Giải trí (entertainment)",
   };
 
+  async function handleSave() {
+    if (splitTotal !== 100) {
+      flash("Tổng phân bổ ngân sách phải bằng đúng 100% trước khi lưu.", "error");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await apiFetch<{ data: SystemSettings; message?: string }>("/admin/settings", {
+        method: "PUT",
+        json: settings,
+      });
+      if (res.data) setSettings(res.data);
+      flash(res.message || "Đã lưu cấu hình vĩnh viễn vào cơ sở dữ liệu thành công!", "success");
+    } catch (err: any) {
+      flash(err?.message || "Lỗi khi lưu cấu hình.", "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -77,48 +157,37 @@ export default function AdminSettingsPage() {
             Cấu hình
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Tham số mặc định cho lập lịch trình và gợi ý
+            Tham số mặc định cho lập lịch trình và gợi ý (lưu trực tiếp trong PostgreSQL)
           </p>
         </div>
 
         <button
-          onClick={() =>
-            flash(
-              "Chưa thể lưu vĩnh viễn — thay đổi chỉ có tác dụng trong phiên làm việc này.",
-            )
-          }
-          className="btn btn-primary"
+          onClick={handleSave}
+          disabled={saving || loading || splitTotal !== 100}
+          className="btn btn-primary disabled:opacity-50"
         >
           <IconCheck size={16} />
-          Lưu cấu hình
+          {saving ? "Đang lưu..." : "Lưu cấu hình"}
         </button>
       </div>
 
-      <div
-        role="note"
-        className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3"
-      >
-        <span className="mt-0.5 shrink-0 text-amber-600">
-          <IconAlert size={16} />
-        </span>
-        <div className="min-w-0">
-          <p className="text-sm font-semibold text-amber-900">
-            Chưa lưu vĩnh viễn
-          </p>
-          <p className="mt-0.5 text-[13px] leading-relaxed text-amber-800">
-            Các thay đổi chỉ có tác dụng trong phiên làm việc này và sẽ mất khi
-            tải lại trang.
-          </p>
+      {loading && (
+        <div className="card px-5 py-4 text-sm text-slate-500">
+          Đang tải cấu hình từ cơ sở dữ liệu...
         </div>
-      </div>
+      )}
 
       {notice && (
         <p
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-brand-200 bg-brand-50 px-4 py-2.5 text-sm text-brand-800"
+          className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm ${
+            notice.type === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-rose-200 bg-rose-50 text-rose-800"
+          }`}
         >
-          <IconShield size={15} />
-          {notice}
+          {notice.type === "success" ? <IconCheck size={15} /> : <IconAlert size={15} />}
+          {notice.text}
         </p>
       )}
 
@@ -190,12 +259,12 @@ export default function AdminSettingsPage() {
 
           <div className="p-5">
             <p className="text-[13px] leading-relaxed text-slate-600">
-            Tỉ lệ phân bổ tổng ngân sách cho từng hạng mục.
+              Tỉ lệ phân bổ tổng ngân sách cho từng hạng mục theo kinh nghiệm lập kế hoạch.
             </p>
 
             <div className="mt-4 space-y-4">
               {(Object.keys(settings.budgetSplit) as Array<
-                keyof typeof MOCK_SETTINGS.budgetSplit
+                keyof SystemSettings["budgetSplit"]
               >).map((key) => (
                 <div key={key}>
                   <div className="flex items-center justify-between text-sm">
@@ -234,7 +303,7 @@ export default function AdminSettingsPage() {
 
             {splitTotal !== 100 && (
               <p className="mt-2 text-[12.5px] text-amber-700">
-                Cần tổng đúng 100% để phân bổ hoạt động.
+                Cần tổng đúng 100% để phân bổ hoạt động (hiện tại {splitTotal}%).
               </p>
             )}
 
@@ -258,14 +327,14 @@ export default function AdminSettingsPage() {
               <span className="text-brand-600">
                 <IconSettings size={16} />
               </span>
-              Trọng số xếp hạng gợi ý
+              Trọng số xếp hạng gợi ý mặc định
             </h2>
 
             <button
               onClick={() =>
                 setSettings((s) => ({
                   ...s,
-                  weights: { ...MOCK_SETTINGS.weights },
+                  weights: { ...DEFAULT_SETTINGS.weights },
                 }))
               }
               className="btn btn-ghost !py-1.5 !text-[13px]"
@@ -276,12 +345,12 @@ export default function AdminSettingsPage() {
 
           <div className="p-5">
             <p className="text-[13px] leading-relaxed text-slate-600">
-            Điều chỉnh mức độ ưu tiên của từng tiêu chí khi xếp hạng gợi ý.
+              Điều chỉnh mức độ ưu tiên của từng tiêu chí khi xếp hạng gợi ý.
             </p>
 
             <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
               {(Object.keys(settings.weights) as Array<
-                keyof typeof MOCK_SETTINGS.weights
+                keyof SystemSettings["weights"]
               >).map((key) => (
                 <div key={key} className="rounded-xl border border-slate-200 p-4">
                   <div className="flex items-center justify-between text-sm">

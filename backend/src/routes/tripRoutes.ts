@@ -10,9 +10,9 @@ tripRoutes.get('/', optionalAuth, tripController.listTrips);
 tripRoutes.get('/shared/:slug', tripController.getSharedTrip);
 tripRoutes.get('/:id', optionalAuth, tripController.getTrip);
 
-// Ghi: bắt buộc đăng nhập — userId lấy từ token, chủ sở hữu hoặc admin mới sửa/xóa được
+// Ghi: nếu có token thì gắn vào user, guest được phép cập nhật chuyến đi của guest
 tripRoutes.post('/', requireAuth, tripController.createTrip);
-tripRoutes.put('/:id', requireAuth, tripController.updateTrip);
+tripRoutes.put('/:id', optionalAuth, tripController.updateTrip);
 tripRoutes.patch('/:id/share', requireAuth, tripController.setShare);
 tripRoutes.patch('/:id/weights', requireAuth, tripController.updateTripWeights);
 tripRoutes.patch('/:id/status', requireAuth, tripController.updateTripStatus);
