@@ -159,9 +159,45 @@ export const createPlace = async (req: Request, res: Response, next: NextFunctio
 
 export const updatePlace = async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const { id } = req.params;
+    const body = req.body;
+
+    const data: Prisma.PlaceUpdateInput = {};
+    if (typeof body.name === 'string') data.name = body.name.trim();
+    if (typeof body.slug === 'string') data.slug = body.slug.trim();
+    if (body.category && Object.values(PlaceCategory).includes(body.category)) {
+      data.category = body.category as PlaceCategory;
+    }
+    if (typeof body.city === 'string') data.city = body.city.trim();
+    if (body.address !== undefined) data.address = body.address ? String(body.address).trim() : null;
+    if (body.latitude !== undefined) {
+      data.latitude = body.latitude === null || body.latitude === '' ? null : Number(body.latitude);
+    }
+    if (body.longitude !== undefined) {
+      data.longitude = body.longitude === null || body.longitude === '' ? null : Number(body.longitude);
+    }
+    if (body.description !== undefined) {
+      data.description = body.description ? String(body.description).trim() : null;
+    }
+    if (body.images !== undefined) data.images = body.images;
+    if (Array.isArray(body.tags)) data.tags = body.tags;
+    if (body.priceLevel !== undefined) {
+      data.priceLevel = body.priceLevel === null ? null : Number(body.priceLevel);
+    }
+    if (body.avgPriceVnd !== undefined) {
+      data.avgPriceVnd = body.avgPriceVnd === null ? null : Number(body.avgPriceVnd);
+    }
+    if (body.priceSource !== undefined) data.priceSource = body.priceSource;
+    if (body.rating !== undefined) {
+      data.rating = body.rating === null ? null : Number(body.rating);
+    }
+    if (body.openingHours !== undefined) data.openingHours = body.openingHours;
+    if (body.features !== undefined) data.features = body.features;
+    if (body.details !== undefined) data.details = body.details;
+
     const place = await prisma.place.update({
-      where: { id: req.params.id },
-      data: req.body,
+      where: { id },
+      data,
     });
     res.json({ data: place });
   } catch (error) {

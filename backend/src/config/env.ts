@@ -35,4 +35,5 @@ export const env = {
     model: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
   },
   googlePlacesApiKey: process.env.GOOGLE_PLACES_API_KEY ?? "",
+  vietmapApiKey: process.env.VIETMAP_API_KEY ?? "",
 };

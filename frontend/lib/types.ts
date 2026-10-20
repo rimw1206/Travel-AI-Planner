@@ -171,6 +171,11 @@ export interface StatItem {
    Khám phá & Cộng đồng
    ============================================================ */
 
+export interface PlaceImage {
+  url: string;
+  caption?: string | null;
+}
+
 /** Khớp model `Place` (prisma/schema.prisma). */
 export interface Place {
   id: string;
@@ -182,6 +187,7 @@ export interface Place {
   latitude?: number | null;
   longitude?: number | null;
   description?: string | null;
+  images?: Array<PlaceImage | string> | null;
   tags: string[];
   /** 1-4, lọc thô ban đầu / fallback */
   priceLevel?: number | null;

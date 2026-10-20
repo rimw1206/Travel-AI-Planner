@@ -17,6 +17,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { clearActiveTripStorage, updateActiveTripOwner } from "./tripStorage";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api";
@@ -112,11 +113,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!cancelled) setUser(res.data);
       })
       .catch(() => {
-        // Token hết hạn / không hợp lệ → dọn sạch
+        // Token hết hạn / không hợp lệ → dọn sạch token và tiến trình lịch trình tạm
         localStorage.removeItem(TOKEN_KEY);
+        clearActiveTripStorage();
         if (!cancelled) {
           setToken(null);
           setUser(null);
+        }
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("tap:auth-logout"));
         }
       })
       .finally(() => {
@@ -133,8 +138,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       { method: "POST", json: { email, password } }
     );
     localStorage.setItem(TOKEN_KEY, res.data.token);
+    updateActiveTripOwner(res.data.user.id);
     setToken(res.data.token);
     setUser(res.data.user);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("tap:auth-login", { detail: res.data.user }));
+    }
   }, []);
 
   const register = useCallback(
@@ -144,16 +153,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         { method: "POST", json: input }
       );
       localStorage.setItem(TOKEN_KEY, res.data.token);
+      updateActiveTripOwner(res.data.user.id);
       setToken(res.data.token);
       setUser(res.data.user);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("tap:auth-login", { detail: res.data.user }));
+      }
     },
     []
   );
 
   const logout = useCallback(() => {
     localStorage.removeItem(TOKEN_KEY);
+    clearActiveTripStorage();
     setToken(null);
     setUser(null);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("tap:auth-logout"));
+    }
   }, []);
 
   const value = useMemo(

@@ -457,7 +457,7 @@ function TripCard({
             href={
               trip.isPublic && trip.shareSlug
                 ? `/shared/${trip.shareSlug}`
-                : "/"
+                : `/?tripId=${trip.id}`
             }
             className="btn btn-secondary flex-1 !py-2 text-[13px]"
           >

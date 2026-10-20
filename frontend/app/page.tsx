@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import SiteHeader from "../components/SiteHeader";
 import PipelinePanel from "../components/PipelinePanel";
@@ -8,7 +8,15 @@ import ItineraryTimeline, {
   countActivities,
 } from "../components/ItineraryTimeline";
 import BudgetSummary from "../components/BudgetSummary";
-import MapView from "../components/MapView";
+import dynamic from "next/dynamic";
+const MapView = dynamic(() => import("../components/MapView"), {
+  ssr: false,
+  loading: () => (
+    <div className="card h-[460px] flex items-center justify-center bg-slate-50 text-slate-400 text-sm">
+      Đang tải bản đồ…
+    </div>
+  ),
+});
 import AIChatSidebar from "../components/AIChatSidebar";
 import {
   IconSparkles,
@@ -22,6 +30,8 @@ import {
   IconLink,
   IconCheck,
   IconBookmark,
+  IconPlus,
+  IconTrash,
 } from "../components/Icons";
 import { EXAMPLE_PROMPTS, MOCK_PLANNER_RESULT } from "../lib/mock";
 import { apiFetch, useAuth } from "../lib/auth";
@@ -38,6 +48,12 @@ import type {
   StatItem,
 } from "../lib/types";
 import { hydrateFromTrip, toPlanPayload, type ApiTrip } from "../lib/tripMapper";
+import {
+  saveActiveTripProgress,
+  getActiveTripProgress,
+  clearActiveTripStorage,
+  updateActiveTripOwner,
+} from "../lib/tripStorage";
 
 type Tab = "timeline" | "map";
 type Phase = "idle" | "loading" | "done";
@@ -47,9 +63,6 @@ type Phase = "idle" | "loading" | "done";
  * "Đi Hội An", "4 người", "tháng 12" → chặn; "2 ngày", "2 đêm", "3N" → qua.
  */
 const DAY_COUNT_RE = /\d+\s*(?:ngày|ngay|đêm|dem|n\b)/i;
-
-/** Key lưu id lịch trình vừa tạo để khôi phục sau refresh. */
-const LAST_TRIP_KEY = "tap_last_trip_id";
 
 /**
  * Trang chủ: nhập yêu cầu → chạy pipeline thật (`POST /api/planner/generate`)
@@ -92,35 +105,179 @@ export default function HomePage() {
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   // Bỏ qua persist lần đầu (khi result mới sinh ra từ pipeline / hydrate)
   const skipPersistRef = useRef(true);
+  const prevUserRef = useRef(user);
 
-  // Khôi phục lịch trình gần nhất sau F5 — không còn mất edit khi refresh
+  /** Đặt lại toàn bộ giao diện và xóa sạch bộ nhớ tạm */
+  const reset = useCallback(() => {
+    setPhase("idle");
+    setResult(null);
+    setOriginalResult(null);
+    setMessage(EXAMPLE_PROMPTS[0]);
+    setNotice(null);
+    setItineraryId(null);
+    setClarification(null);
+    setSaveState("idle");
+    setConfirmedSave(false);
+    setConfirmSaveNotice(null);
+    setShareInfo(null);
+    setShareMsg(null);
+    clearActiveTripStorage();
+    if (typeof window !== "undefined" && window.location.search.includes("tripId")) {
+      window.history.replaceState({}, "", "/");
+    }
+  }, []);
+
+  // Lắng nghe sự kiện đăng xuất từ AuthContext (tất cả các trang / tab)
   useEffect(() => {
-    const savedId = localStorage.getItem(LAST_TRIP_KEY);
-    if (!savedId) return;
-    let cancelled = false;
-    apiFetch<ApiTrip>(`/trips/${savedId}`)
-      .then((trip) => {
-        if (cancelled) return;
-        const adapted = hydrateFromTrip(trip);
-        skipPersistRef.current = true;
-        setResult(adapted);
-        setOriginalResult(JSON.parse(JSON.stringify(adapted)));
-        setItineraryId(savedId);
-        setShareInfo({
-          isPublic: Boolean(trip.isPublic),
-          shareUrl: trip.shareSlug ? `/shared/${trip.shareSlug}` : null,
+    const handleLogoutEvent = () => {
+      reset();
+    };
+
+    window.addEventListener("tap:auth-logout", handleLogoutEvent);
+    return () => {
+      window.removeEventListener("tap:auth-logout", handleLogoutEvent);
+    };
+  }, [reset]);
+
+  // Xử lý khi user thay đổi (đăng nhập tài khoản khác, hoặc đăng xuất)
+  useEffect(() => {
+    const prevUser = prevUserRef.current;
+    prevUserRef.current = user;
+
+    // Trường hợp 1: Người dùng đã đăng nhập vừa đăng xuất
+    if (prevUser && !user) {
+      reset();
+      return;
+    }
+
+    // Trường hợp 2: Đổi sang tài khoản khác (User A -> User B)
+    if (prevUser && user && prevUser.id !== user.id) {
+      reset();
+      return;
+    }
+
+    // Trường hợp 3: Khách (Guest) vừa đăng nhập -> chuyển quyền sở hữu bản nháp hiện tại
+    if (!prevUser && user) {
+      updateActiveTripOwner(user.id);
+    }
+  }, [user, reset]);
+
+  // Khôi phục lịch trình & prompt gần nhất sau khi chuyển tab / refresh hoặc mở từ My Trips
+  useEffect(() => {
+    // 1. Kiểm tra tham số URL (?tripId=...) khi mở từ My Trips
+    const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+    const queryTripId = urlParams?.get("tripId");
+
+    if (queryTripId) {
+      let cancelled = false;
+      apiFetch<{ data: ApiTrip }>(`/trips/${queryTripId}`)
+        .then((res) => {
+          if (cancelled || !res?.data) return;
+          const trip = res.data;
+          const adapted = hydrateFromTrip(trip);
+          skipPersistRef.current = true;
+          setResult(adapted);
+          setOriginalResult(JSON.parse(JSON.stringify(adapted)));
+          setItineraryId(queryTripId);
+          setShareInfo({
+            isPublic: Boolean(trip.isPublic),
+            shareUrl: trip.shareSlug ? `/shared/${trip.shareSlug}` : null,
+          });
+          setSource("live");
+          setPhase("done");
+          saveActiveTripProgress({
+            plan: adapted,
+            phase: "done",
+            itineraryId: queryTripId,
+            userId: user?.id,
+          });
+          // Xóa param trên URL một cách mượt mà
+          if (typeof window !== "undefined" && window.history.replaceState) {
+            window.history.replaceState({}, "", "/");
+          }
+        })
+        .catch((err) => {
+          console.warn("Không tải được trip từ query param:", err);
         });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // 2. Khôi phục từ storage theo logic TTL (24h) & kiểm tra Owner (tránh rò rỉ tài khoản khác)
+    const progress = getActiveTripProgress<PlannerResult>(user?.id ?? null);
+    if (progress) {
+      if (progress.prompt) {
+        setMessage(progress.prompt);
+      }
+      if (progress.plan && progress.plan.days && progress.plan.days.length > 0) {
+        skipPersistRef.current = true;
+        setResult(progress.plan);
+        setOriginalResult(JSON.parse(JSON.stringify(progress.plan)));
         setSource("live");
         setPhase("done");
-      })
-      .catch(() => {
-        // 404 (đã xóa) hoặc lỗi mạng → dọn key, bắt đầu bình thường
-        localStorage.removeItem(LAST_TRIP_KEY);
+        if (progress.itineraryId) {
+          setItineraryId(progress.itineraryId);
+        }
+      } else if (progress.phase === "loading") {
+        setNotice(
+          "Phiên tạo lịch trình trước đó bị gián đoạn do chuyển trang. Yêu cầu của bạn đã được giữ nguyên, hãy bấm 'Tạo lịch trình' để tiếp tục."
+        );
+      }
+
+      // 3. Đồng bộ chi tiết từ database nếu có savedId
+      if (progress.itineraryId) {
+        let cancelled = false;
+        apiFetch<{ data: ApiTrip }>(`/trips/${progress.itineraryId}`)
+          .then((res) => {
+            if (cancelled || !res?.data) return;
+            const trip = res.data;
+            const adapted = hydrateFromTrip(trip);
+            skipPersistRef.current = true;
+            setResult(adapted);
+            setOriginalResult(JSON.parse(JSON.stringify(adapted)));
+            setItineraryId(progress.itineraryId);
+            setShareInfo({
+              isPublic: Boolean(trip.isPublic),
+              shareUrl: trip.shareSlug ? `/shared/${trip.shareSlug}` : null,
+            });
+            setSource("live");
+            setPhase("done");
+            saveActiveTripProgress({
+              plan: adapted,
+              phase: "done",
+              itineraryId: progress.itineraryId,
+              userId: user?.id,
+            });
+          })
+          .catch((err: any) => {
+            // Nếu lỗi 401/403/404 (chuyến đi không thuộc về user này nữa, hoặc đã bị xóa)
+            if (err?.status === 401 || err?.status === 403 || err?.status === 404) {
+              console.info("Chuyến đi không thể truy cập hoặc quyền hạn thay đổi, đặt lại trạng thái.");
+              reset();
+            } else {
+              console.warn("Không đồng bộ được trip từ backend:", err);
+            }
+          });
+        return () => {
+          cancelled = true;
+        };
+      }
+    }
+  }, [user?.id, reset]);
+
+  // Tự động lưu tiến trình kết quả hiện tại vào localStorage (với timestamp & owner)
+  useEffect(() => {
+    if (result && source === "live") {
+      saveActiveTripProgress({
+        plan: result,
+        prompt: message,
+        phase,
+        itineraryId,
+        userId: user?.id,
       });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    }
+  }, [result, source, phase, message, itineraryId, user?.id]);
 
   // Persist edit trên UI → PUT /trips/:id (debounce 600ms)
   useEffect(() => {
@@ -150,6 +307,13 @@ export default function HomePage() {
     setClarification(null);
     setPhase("loading");
     setNotice(null);
+    try {
+      saveActiveTripProgress({
+        phase: "loading",
+        prompt: message,
+        userId: user?.id,
+      });
+    } catch {}
 
     try {
       const res = await apiFetch<ApiPlannerResponse>("/planner/generate", {
@@ -163,8 +327,13 @@ export default function HomePage() {
       setSource("live");
       const newId = res.data.itineraryId ?? null;
       setItineraryId(newId);
-      if (newId) localStorage.setItem(LAST_TRIP_KEY, newId);
-      else localStorage.removeItem(LAST_TRIP_KEY);
+      saveActiveTripProgress({
+        plan: adapted,
+        prompt: message,
+        phase: "done",
+        itineraryId: newId,
+        userId: user?.id,
+      });
       setSaveState("idle");
       setShareInfo(newId ? { isPublic: false, shareUrl: null } : null);
       setShareMsg(null);
@@ -339,21 +508,6 @@ export default function HomePage() {
     }
   };
 
-  function reset() {
-    setPhase("idle");
-    setResult(null);
-    setOriginalResult(null);
-    setNotice(null);
-    setItineraryId(null);
-    setClarification(null);
-    setSaveState("idle");
-    setConfirmedSave(false);
-    setConfirmSaveNotice(null);
-    setShareInfo(null);
-    setShareMsg(null);
-    localStorage.removeItem(LAST_TRIP_KEY);
-  }
-
   /** Xác nhận lưu lịch trình vào chuyến đi của tôi (Cơ sở dữ liệu) */
   async function handleConfirmSave() {
     if (!result) return;
@@ -374,7 +528,10 @@ export default function HomePage() {
         });
         currentId = tripRes.data.id;
         setItineraryId(currentId);
-        localStorage.setItem(LAST_TRIP_KEY, currentId);
+        saveActiveTripProgress({
+          itineraryId: currentId,
+          userId: user?.id,
+        });
       }
 
       await apiFetch(`/trips/${currentId}`, {
@@ -494,7 +651,15 @@ export default function HomePage() {
               <textarea
                 id="prompt"
                 value={message}
-                onChange={(e) => setMessage(e.target.value)}
+                onChange={(e) => {
+                  setMessage(e.target.value);
+                  try {
+                    saveActiveTripProgress({
+                      prompt: e.target.value,
+                      userId: user?.id,
+                    });
+                  } catch {}
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault();
@@ -519,28 +684,41 @@ export default function HomePage() {
                   để tạo
                 </span>
 
-                <button
-                  onClick={phase === "done" ? reset : handleSubmit}
-                  disabled={phase === "loading" || !message.trim()}
-                  className="btn btn-primary !px-5 !py-2.5"
-                >
-                  {phase === "loading" ? (
-                    <>
-                      <Spinner />
-                      Đang chạy pipeline…
-                    </>
-                  ) : phase === "done" ? (
-                    <>
-                      <IconSparkles size={16} />
-                      Tạo lại
-                    </>
-                  ) : (
-                    <>
-                      Tạo lịch trình
-                      <IconArrowRight size={16} />
-                    </>
+                <div className="flex items-center gap-2">
+                  {phase === "done" && (
+                    <button
+                      type="button"
+                      onClick={reset}
+                      className="btn btn-secondary !px-3.5 !py-2.5 text-xs sm:text-sm inline-flex items-center gap-1.5"
+                      title="Xóa tiến trình hiện tại và bắt đầu lại từ đầu"
+                    >
+                      <IconTrash size={15} />
+                      Bắt đầu lại
+                    </button>
                   )}
-                </button>
+                  <button
+                    onClick={handleSubmit}
+                    disabled={phase === "loading" || !message.trim()}
+                    className="btn btn-primary !px-5 !py-2.5"
+                  >
+                    {phase === "loading" ? (
+                      <>
+                        <Spinner />
+                        Đang chạy pipeline…
+                      </>
+                    ) : phase === "done" ? (
+                      <>
+                        <IconSparkles size={16} />
+                        Tạo lịch trình mới
+                      </>
+                    ) : (
+                      <>
+                        Tạo lịch trình
+                        <IconArrowRight size={16} />
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -754,6 +932,16 @@ export default function HomePage() {
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
+                onClick={reset}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+                title="Xóa tiến trình hiện tại và bắt đầu lên lịch trình mới"
+              >
+                <IconPlus size={15} />
+                Tạo chuyến đi mới
+              </button>
+
+              <button
+                type="button"
                 onClick={handleConfirmSave}
                 disabled={isConfirmingSave}
                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold shadow-xs transition-all ${
@@ -793,19 +981,28 @@ export default function HomePage() {
 
           {/* Banner thông báo xác nhận lưu thành công */}
           {confirmedSave && confirmSaveNotice && (
-            <div className="mt-3 flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 animate-fade-up">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 animate-fade-up">
               <div className="flex items-center gap-2">
                 <IconCheck size={16} className="text-emerald-600 shrink-0" />
                 <span>{confirmSaveNotice}</span>
               </div>
-              {!user && (
-                <Link
-                  href="/login"
-                  className="ml-3 font-bold text-emerald-800 underline hover:text-emerald-950 shrink-0"
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={reset}
+                  className="font-bold text-emerald-800 underline hover:text-emerald-950"
                 >
-                  Đăng nhập để đồng bộ
-                </Link>
-              )}
+                  + Lập lịch trình mới
+                </button>
+                {!user && (
+                  <Link
+                    href="/login"
+                    className="font-bold text-emerald-800 underline hover:text-emerald-950 shrink-0"
+                  >
+                    Đăng nhập để đồng bộ
+                  </Link>
+                )}
+              </div>
             </div>
           )}
 
@@ -985,7 +1182,7 @@ export default function HomePage() {
               </div>
 
               <div className="mt-4">
-                {tab === "timeline" ? (
+                <div className={tab === "timeline" ? "block" : "hidden"}>
                   <ItineraryTimeline
                     days={result.days}
                     city={result.intent.city}
@@ -993,9 +1190,14 @@ export default function HomePage() {
                     onDeleteActivity={handleDeleteActivity}
                     onAddActivity={handleAddActivity}
                   />
-                ) : (
-                  <MapView days={result.days} />
-                )}
+                </div>
+                <div className={tab === "map" ? "block" : "hidden"}>
+                  <MapView
+                    days={result.days}
+                    city={result.intent.city}
+                    isVisible={tab === "map"}
+                  />
+                </div>
               </div>
 
               <EnginePanel
@@ -1414,6 +1616,7 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
     route: d.route,
     items: (d.activities ?? []).map((a, i) => ({
       id: `${d.dayIndex}-${i}`,
+      placeId: a.place?.id ?? (a as any).placeId ?? null,
       time: a.time,
       title: a.place?.name ?? a.note ?? "Hoạt động",
       description: a.note || a.place?.address || undefined,

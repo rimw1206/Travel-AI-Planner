@@ -7,12 +7,16 @@ import {
   IconPlus,
   IconUpload,
   IconShield,
+  IconCamera,
+  IconPin,
+  IconTrash,
 } from "../../../components/Icons";
 import { CITIES } from "../../../lib/mockPlaces";
 import { apiFetch } from "../../../lib/auth";
 import { CATEGORY_STYLE, FALLBACK_STYLE, PRICE_SOURCE_LABEL } from "../../../components/PlaceCard";
 import { formatVND } from "../../../lib/format";
 import type { Place } from "../../../lib/types";
+import { compressImageFile } from "../../../lib/imageUtils";
 
 /**
  * Quản lý địa điểm — /admin/places
@@ -30,7 +34,10 @@ function toPayload(p: Place) {
     category: p.category,
     city: p.city,
     address: p.address?.trim() || null,
+    latitude: p.latitude != null && !isNaN(Number(p.latitude)) ? Number(p.latitude) : null,
+    longitude: p.longitude != null && !isNaN(Number(p.longitude)) ? Number(p.longitude) : null,
     description: p.description?.trim() || null,
+    images: p.images ?? [],
     tags: p.tags ?? [],
     priceLevel: p.priceLevel ?? 1,
     avgPriceVnd: p.avgPriceVnd ?? 0,
@@ -470,6 +477,128 @@ function PlaceForm({
               placeholder="check-in, miễn phí, view biển"
             />
           </Field>
+
+          {/* Toạ độ GPS */}
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Vĩ độ (Latitude)">
+              <input
+                type="number"
+                step="any"
+                className="field font-mono"
+                value={form.latitude ?? ""}
+                onChange={(e) =>
+                  set("latitude", e.target.value === "" ? null : Number(e.target.value))
+                }
+                placeholder="16.0544"
+              />
+            </Field>
+            <Field label="Kinh độ (Longitude)">
+              <input
+                type="number"
+                step="any"
+                className="field font-mono"
+                value={form.longitude ?? ""}
+                onChange={(e) =>
+                  set("longitude", e.target.value === "" ? null : Number(e.target.value))
+                }
+                placeholder="108.2022"
+              />
+            </Field>
+          </div>
+
+          {/* Quản lý hình ảnh */}
+          <div className="space-y-2 border-t border-slate-100 pt-3">
+            <label className="block text-sm font-medium text-slate-700">
+              Hình ảnh địa điểm ({Array.isArray(form.images) ? form.images.length : 0})
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="url"
+                id="admin-new-img-url"
+                placeholder="Dán URL ảnh: https://..."
+                className="field flex-1 text-xs"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    const input = e.currentTarget;
+                    if (input.value.trim()) {
+                      const cur = Array.isArray(form.images) ? [...form.images] : [];
+                      set("images", [...cur, { url: input.value.trim(), caption: "" }]);
+                      input.value = "";
+                    }
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const input = document.getElementById("admin-new-img-url") as HTMLInputElement | null;
+                  if (input && input.value.trim()) {
+                    const cur = Array.isArray(form.images) ? [...form.images] : [];
+                    set("images", [...cur, { url: input.value.trim(), caption: "" }]);
+                    input.value = "";
+                  }
+                }}
+                className="btn btn-secondary text-xs shrink-0"
+              >
+                + Thêm URL
+              </button>
+              <label className="btn btn-secondary text-xs shrink-0 cursor-pointer inline-flex items-center gap-1">
+                📁 Tải ảnh
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="sr-only"
+                  onChange={async (e) => {
+                    const files = e.target.files;
+                    if (!files || files.length === 0) return;
+                    const cur = Array.isArray(form.images) ? [...form.images] : [];
+                    const newItems: any[] = [];
+                    for (let i = 0; i < files.length; i++) {
+                      if (!files[i].type.startsWith("image/")) continue;
+                      const base64 = await compressImageFile(files[i]);
+                      if (base64) {
+                        newItems.push({
+                          url: base64,
+                          caption: files[i].name.replace(/\.[^/.]+$/, ""),
+                        });
+                      }
+                    }
+                    if (newItems.length > 0) {
+                      set("images", [...cur, ...newItems]);
+                    }
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+            {Array.isArray(form.images) && form.images.length > 0 && (
+              <div className="grid grid-cols-3 gap-2 pt-2">
+                {form.images.map((img: any, i: number) => {
+                  const url = typeof img === "string" ? img : img?.url;
+                  return (
+                    <div key={i} className="group relative h-20 rounded-lg overflow-hidden border border-slate-200">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={url} alt={`Ảnh ${i + 1}`} className="h-full w-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cur = [...form.images!];
+                          cur.splice(i, 1);
+                          set("images", cur);
+                        }}
+                        className="absolute top-1 right-1 h-5 w-5 bg-rose-600 text-white rounded-full flex items-center justify-center text-xs opacity-80 hover:opacity-100"
+                        title="Xóa ảnh"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="sticky bottom-0 flex justify-end gap-2 border-t border-slate-100 bg-white px-5 py-4">

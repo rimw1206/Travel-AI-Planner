@@ -247,3 +247,11 @@
     break-inside: avoid;
   }
 }
+
+/* Leaflet custom DivIcon & Popups */
+.leaflet-div-icon,
+.custom-leaflet-marker {
+  background: transparent !important;
+  border: none !important;
+}
+

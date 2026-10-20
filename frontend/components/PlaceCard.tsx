@@ -77,24 +77,51 @@ export default function PlaceCard({ place }: { place: Place }) {
   const rating = place.rating ?? 0;
   const free = (place.avgPriceVnd ?? 0) === 0;
 
+  // Lấy ảnh đại diện đầu tiên nếu có
+  const firstImage =
+    Array.isArray(place.images) && place.images.length > 0
+      ? typeof place.images[0] === "string"
+        ? place.images[0]
+        : (place.images[0] as any)?.url
+      : null;
+
   return (
     <Link
       href={`/discover/${slug}`}
       className="card group flex flex-col overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-lift"
     >
-      {/* Thanh màu theo category — thay ảnh bìa */}
-      <div className="relative flex h-20 items-start justify-between p-4 bg-gradient-to-br from-slate-50 to-slate-100">
+      {/* Ảnh bìa địa điểm (nếu có) hoặc nền màu theo danh mục */}
+      <div className="relative flex h-28 items-start justify-between p-3.5 overflow-hidden">
+        {firstImage ? (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={firstImage}
+              alt={place.name}
+              className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-black/20 to-transparent" />
+          </>
+        ) : (
+          <div className="absolute inset-0 bg-gradient-to-br from-slate-50 to-slate-100" />
+        )}
+
         <span
           className={`absolute inset-x-0 top-0 h-1 ${style.dot}`}
           aria-hidden="true"
         />
+
         <span
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${style.chip}`}
+          className={`relative z-10 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold backdrop-blur-md ${
+            firstImage
+              ? "bg-white/95 text-slate-800 border-white/60 shadow-sm"
+              : style.chip
+          }`}
         >
           <style.Icon size={12} />
           {style.label}
         </span>
-        <span className="flex items-center gap-1 rounded-md bg-white/90 px-2 py-1 text-[11px] font-bold tabular-nums text-slate-700 shadow-sm">
+        <span className="relative z-10 flex items-center gap-1 rounded-md bg-white/95 px-2 py-1 text-[11px] font-bold tabular-nums text-slate-700 shadow-sm backdrop-blur-md">
           <IconStarFilled size={11} className="text-amber-400" />
           {rating.toFixed(1)}
         </span>

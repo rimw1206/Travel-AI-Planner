@@ -204,6 +204,22 @@ export const updateTrip = async (req: Request, res: Response, next: NextFunction
           )
         : new Set<string>();
 
+      // Tự động tìm placeId theo tên địa điểm nếu item bị thiếu placeId
+      const tripExisting = await prisma.itinerary.findUnique({
+        where: { id: req.params.id },
+        select: { city: true },
+      });
+      const cityPlaces = tripExisting?.city
+        ? await prisma.place.findMany({
+            where: { city: tripExisting.city },
+            select: { id: true, name: true },
+          })
+        : [];
+      const cityPlaceMap = new Map<string, string>();
+      cityPlaces.forEach((p) => {
+        cityPlaceMap.set(p.name.trim().toLowerCase(), p.id);
+      });
+
       await prisma.$transaction(async (tx) => {
         await tx.itineraryDay.deleteMany({ where: { itineraryId: req.params.id } });
         for (const [idx, d] of planDays.entries()) {
@@ -220,16 +236,23 @@ export const updateTrip = async (req: Request, res: Response, next: NextFunction
               estimatedCostVnd:
                 d.estimatedCostVnd != null ? d.estimatedCostVnd : computedCost,
               items: {
-                create: items.map((it, order) => ({
-                  placeId: it.placeId && existing.has(it.placeId) ? it.placeId : null,
-                  title: it.title ?? null,
-                  description: it.description ?? null,
-                  category: it.category ?? null,
-                  startTime: it.startTime ?? null,
-                  estimatedCostVnd: it.estimatedCostVnd ?? null,
-                  includedInPackage: Boolean(it.includedInPackage),
-                  order,
-                })),
+                create: items.map((it, order) => {
+                  let finalPlaceId =
+                    it.placeId && existing.has(it.placeId) ? it.placeId : null;
+                  if (!finalPlaceId && it.title) {
+                    finalPlaceId = cityPlaceMap.get(it.title.trim().toLowerCase()) || null;
+                  }
+                  return {
+                    placeId: finalPlaceId,
+                    title: it.title ?? null,
+                    description: it.description ?? null,
+                    category: it.category ?? null,
+                    startTime: it.startTime ?? null,
+                    estimatedCostVnd: it.estimatedCostVnd ?? null,
+                    includedInPackage: Boolean(it.includedInPackage),
+                    order,
+                  };
+                }),
               },
             },
           });

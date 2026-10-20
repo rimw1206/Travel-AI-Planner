@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { notFound } from "next/navigation";
 import SiteHeader from "../../../components/SiteHeader";
 import PlaceCard, {
@@ -11,6 +12,8 @@ import PlaceCard, {
   PRICE_SOURCE_LABEL,
 } from "../../../components/PlaceCard";
 import BudgetSummary from "../../../components/BudgetSummary";
+import PlaceImageGallery from "../../../components/PlaceImageGallery";
+import EditPlaceModal from "../../../components/EditPlaceModal";
 import {
   IconArrowLeft,
   IconPin,
@@ -22,10 +25,21 @@ import {
   IconComment,
   IconShield,
   IconCompass,
+  IconEdit,
+  IconCheck,
 } from "../../../components/Icons";
 import { formatVND } from "../../../lib/format";
 import { apiFetch, useAuth } from "../../../lib/auth";
 import type { Place } from "../../../lib/types";
+
+const PlaceDetailMap = dynamic(() => import("../../../components/PlaceDetailMap"), {
+  ssr: false,
+  loading: () => (
+    <div className="h-64 flex items-center justify-center rounded-xl bg-slate-100 text-slate-400 text-xs">
+      Đang tải bản đồ…
+    </div>
+  ),
+});
 
 /** Đánh giá trả về từ GET /api/places/:placeId/reviews (đã duyệt) */
 interface ReviewItem {
@@ -70,6 +84,8 @@ export default function PlaceDetailPage({
     type: "success" | "error";
     text: string;
   } | null>(null);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editNotice, setEditNotice] = useState<string | null>(null);
 
   // Bước 1: lấy địa điểm thật theo id hoặc slug (GET /api/destinations/:idOrSlug)
   useEffect(() => {
@@ -223,6 +239,24 @@ export default function PlaceDetailPage({
           </Link>
         </nav>
 
+        {editNotice && (
+          <div className="mb-5 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800 animate-fade-up">
+            <IconCheck size={16} className="text-emerald-600 shrink-0" />
+            <span>{editNotice}</span>
+          </div>
+        )}
+
+        {/* Thư viện ảnh địa điểm */}
+        <div className="mb-6">
+          <PlaceImageGallery
+            images={place.images}
+            placeName={place.name}
+            categoryLabel={style.label}
+            categoryChip={style.chip}
+            onAddPhotoClick={() => setEditModalOpen(true)}
+          />
+        </div>
+
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           {/* ============ Cột chính ============ */}
           <div className="lg:col-span-2">
@@ -234,16 +268,27 @@ export default function PlaceDetailPage({
                   aria-hidden="true"
                 />
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${style.chip}`}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${style.chip}`}
+                    >
+                      <style.Icon size={12} />
+                      {style.label}
+                    </span>
+                    <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600">
+                      {place.city}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setEditModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 transition-colors"
                   >
-                    <style.Icon size={12} />
-                    {style.label}
-                  </span>
-                  <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600">
-                    {place.city}
-                  </span>
+                    <IconEdit size={13} />
+                    Chỉnh sửa điểm đến
+                  </button>
                 </div>
 
                 <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
@@ -497,39 +542,40 @@ export default function PlaceDetailPage({
               </Link>
             </div>
 
-            <div className="card p-5">
-              <p className="eyebrow flex items-center gap-1.5 text-slate-400">
-                <IconClock size={12} /> Vị trí
-              </p>
-              {/* Placeholder toạ độ — đã có backend /api/map/geocode */}
-              <div className="relative mt-3 h-40 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-                <div
-                  className="absolute inset-0 opacity-60"
-                  style={{
-                    backgroundImage:
-                      "linear-gradient(#cbd5e1 1px, transparent 1px), linear-gradient(90deg, #cbd5e1 1px, transparent 1px)",
-                    backgroundSize: "24px 24px",
-                  }}
-                  aria-hidden="true"
-                />
-                <span className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-600 text-white shadow-lg">
-                    <IconPin size={17} />
-                  </span>
-                  <span className="mt-1 rounded bg-white/95 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 shadow-sm">
-                    {place.name}
-                  </span>
-                </span>
-              </div>
-              {place.latitude && place.longitude ? (
-                <p className="mt-2 font-mono text-[11px] text-slate-400">
-                  {place.latitude.toFixed(4)}, {place.longitude.toFixed(4)}
+            <div className="card p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <p className="eyebrow flex items-center gap-1.5 text-slate-500 font-bold">
+                  <IconPin size={13} className="text-brand-600" /> Bản đồ & Vị trí
                 </p>
-              ) : null}
+                <button
+                  type="button"
+                  onClick={() => setEditModalOpen(true)}
+                  className="text-xs font-semibold text-brand-600 hover:underline"
+                >
+                  Sửa toạ độ
+                </button>
+              </div>
+
+              {/* Bản đồ tương tác Leaflet chi tiết cho địa điểm */}
+              <PlaceDetailMap place={place} />
             </div>
           </aside>
         </div>
       </main>
+
+      {/* Modal chỉnh sửa chi tiết điểm đến và quản lý hình ảnh */}
+      {place && (
+        <EditPlaceModal
+          place={place}
+          isOpen={editModalOpen}
+          onClose={() => setEditModalOpen(false)}
+          onUpdated={(updated) => {
+            setPlace(updated);
+            setEditNotice("Đã cập nhật thông tin và hình ảnh điểm đến thành công!");
+            setTimeout(() => setEditNotice(null), 4000);
+          }}
+        />
+      )}
     </div>
   );
 }

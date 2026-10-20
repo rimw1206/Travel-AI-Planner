@@ -67,6 +67,8 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
             "Đón taxi về khách sạn ven biển Mỹ Khê, cất hành lý và nghỉ ngắn.",
           type: "TRANSPORT",
           costVnd: 150_000,
+          latitude: 16.0538,
+          longitude: 108.1994,
         },
         {
           id: "d1-2",
@@ -75,6 +77,8 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
           description: "Ăn trưa đặc sản Mì Quảng ếch / tôm thịt.",
           type: "RESTAURANT",
           costVnd: 100_000,
+          latitude: 16.0505,
+          longitude: 108.2186,
         },
         {
           id: "d1-3",
@@ -84,6 +88,8 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
             "Thuê xe máy tham quan Chùa Linh Ứng, ngắm toàn cảnh thành phố từ độ cao 69m.",
           type: "ATTRACTION",
           costVnd: 150_000,
+          latitude: 16.1001,
+          longitude: 108.2778,
         },
         {
           id: "d1-4",
@@ -92,6 +98,8 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
           description: "Ăn tối hải sản bình dân gần biển.",
           type: "RESTAURANT",
           costVnd: 750_000,
+          latitude: 16.0963,
+          longitude: 108.2415,
         },
       ],
     },
@@ -107,6 +115,8 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
           description: "Ăn sáng nhẹ nhàng trước khi lên đường.",
           type: "RESTAURANT",
           costVnd: 80_000,
+          latitude: 16.0645,
+          longitude: 108.2208,
         },
         {
           id: "d2-2",
@@ -116,6 +126,8 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
             "Di chuyển vào Hội An, dạo phố cổ, tham quan chùa Cầu và thưởng thức nước Mót.",
           type: "ATTRACTION",
           costVnd: 500_000,
+          latitude: 15.8801,
+          longitude: 108.3273,
         },
         {
           id: "d2-3",
@@ -124,6 +136,8 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
           description: "Thưởng thức cơm gà đặc sản Hội An.",
           type: "RESTAURANT",
           costVnd: 220_000,
+          latitude: 15.8789,
+          longitude: 108.3312,
         },
         {
           id: "d2-4",
@@ -132,6 +146,8 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
           description: "Đi thuyền trên sông Hoài, thả hoa đăng cầu may.",
           type: "ACTIVITY",
           costVnd: 1_000_000,
+          latitude: 15.8765,
+          longitude: 108.3256,
         },
       ],
     },
@@ -147,6 +163,8 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
           description: "Tắm biển sớm, ngắm bình minh trên biển.",
           type: "ATTRACTION",
           costVnd: 0,
+          latitude: 16.0601,
+          longitude: 108.2464,
         },
         {
           id: "d3-2",
@@ -156,6 +174,8 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
             "Mua sắm đặc sản làm quà (chả bò, mực rim) và ăn vặt tại chỗ.",
           type: "ATTRACTION",
           costVnd: 1_000_000,
+          latitude: 16.0694,
+          longitude: 108.2162,
         },
         {
           id: "d3-3",
@@ -164,6 +184,8 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
           description: "Ăn trưa trước khi ra sân bay.",
           type: "RESTAURANT",
           costVnd: 200_000,
+          latitude: 16.0648,
+          longitude: 108.2182,
         },
       ],
     },

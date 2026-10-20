@@ -48,24 +48,27 @@ export interface AutocompleteResult {
 }
 
 export class VietMapService {
-  private apiKey: string;
   private client: AxiosInstance;
 
   constructor() {
-    this.apiKey = config.vietmapApiKey;
     this.client = axios.create({
       baseURL: VIETMAP_BASE_URL,
       timeout: 10000,
     });
   }
 
+  private getApiKey(): string {
+    return process.env.VIETMAP_API_KEY || config.vietmapApiKey || '';
+  }
+
   async getDirections(waypoints: Waypoint[], vehicle: string = 'car'): Promise<RouteInfo | null> {
     try {
+      const apiKey = this.getApiKey();
       const points = waypoints.map(w => `point=${w.lat},${w.lng}`).join('&');
       const response = await this.client.get(`/route`, {
         params: {
           api_version: '1.1',
-          apikey: this.apiKey,
+          apikey: apiKey,
           vehicle,
           points_encoded: false,
         },
@@ -99,32 +102,52 @@ export class VietMapService {
 
   async geocode(address: string): Promise<GeocodeResult[]> {
     try {
+      const apiKey = this.getApiKey();
       const response = await this.client.get(`/search/v3`, {
         params: {
-          apikey: this.apiKey,
+          apikey: apiKey,
           text: address,
           size: 5,
-          focus_point_lat: 16.0,
-          focus_point_lon: 106.0,
         },
       });
 
-      if (!response.data || !response.data.features || response.data.features.length === 0) {
+      const list = Array.isArray(response.data) ? response.data : response.data?.data || [];
+      if (!list || list.length === 0) {
         return [];
       }
 
-      return response.data.features.map((feature: any) => ({
-        name: feature.properties.name || feature.properties.label,
-        label: feature.properties.label,
-        coordinates: {
-          lat: feature.geometry.coordinates[1],
-          lng: feature.geometry.coordinates[0],
-        },
-        confidence: feature.properties.confidence,
-        region: feature.properties.region,
-        county: feature.properties.county,
-        country: feature.properties.country,
-      }));
+      const results: GeocodeResult[] = [];
+      // Lấy chi tiết cho tối đa 3 kết quả để có toạ độ lat/lng chính xác từ place detail
+      for (const item of list.slice(0, 3)) {
+        let lat = item.lat || 0;
+        let lng = item.lng || 0;
+
+        if ((!lat || !lng) && item.ref_id) {
+          try {
+            const detailRes = await this.client.get(`/place/v3`, {
+              params: { apikey: apiKey, refid: item.ref_id },
+            });
+            if (detailRes.data?.lat && detailRes.data?.lng) {
+              lat = detailRes.data.lat;
+              lng = detailRes.data.lng;
+            }
+          } catch {
+            // bỏ qua lỗi nếu không gọi được detail
+          }
+        }
+
+        results.push({
+          name: item.name || item.display || address,
+          label: item.display || item.address || item.name || '',
+          coordinates: { lat, lng },
+          confidence: item.confidence || 1,
+          region: item.boundaries?.[0]?.name || '',
+          county: item.boundaries?.[1]?.name || '',
+          country: 'Vietnam',
+        });
+      }
+
+      return results;
     } catch (error: any) {
       console.error('VietMap Geocode Error:', error.message);
       throw new Error(`Failed to geocode: ${error.message}`);
@@ -133,29 +156,31 @@ export class VietMapService {
 
   async reverseGeocode(lat: number, lng: number): Promise<ReverseGeocodeResult | null> {
     try {
+      const apiKey = this.getApiKey();
       const response = await this.client.get(`/reverse/v3`, {
         params: {
-          apikey: this.apiKey,
-          point_lat: lat,
-          point_lon: lng,
+          apikey: apiKey,
+          lat,
+          lng,
           size: 1,
         },
       });
 
-      if (!response.data || !response.data.features || response.data.features.length === 0) {
+      const list = Array.isArray(response.data) ? response.data : response.data?.data || [];
+      if (!list || list.length === 0) {
         return null;
       }
 
-      const feature = response.data.features[0];
+      const item = list[0];
       return {
-        name: feature.properties.name,
-        label: feature.properties.label,
-        street: feature.properties.street,
-        city: feature.properties.localadmin || feature.properties.county,
-        province: feature.properties.region,
+        name: item.name || item.display || '',
+        label: item.display || item.address || item.name || '',
+        street: item.street || item.address || '',
+        city: item.city || item.boundaries?.find((b: any) => b.type === 1)?.name || '',
+        province: item.province || item.boundaries?.find((b: any) => b.type === 0)?.name || '',
         coordinates: {
-          lat: feature.geometry.coordinates[1],
-          lng: feature.geometry.coordinates[0],
+          lat: item.lat || lat,
+          lng: item.lng || lng,
         },
       };
     } catch (error: any) {
@@ -166,8 +191,9 @@ export class VietMapService {
 
   async autocomplete(text: string, options: { size?: number; lat?: number; lng?: number } = {}): Promise<AutocompleteResult[]> {
     try {
+      const apiKey = this.getApiKey();
       const params: any = {
-        apikey: this.apiKey,
+        apikey: apiKey,
         text,
         size: options.size || 10,
       };
@@ -181,19 +207,16 @@ export class VietMapService {
         params,
       });
 
-      if (!response.data || !response.data.features) {
-        return [];
-      }
-
-      return response.data.features.map((feature: any) => ({
-        name: feature.properties.name,
-        label: feature.properties.label,
+      const list = Array.isArray(response.data) ? response.data : response.data?.data || [];
+      return list.map((item: any) => ({
+        name: item.name || item.display || '',
+        label: item.display || item.address || item.name || '',
         coordinates: {
-          lat: feature.geometry.coordinates[1],
-          lng: feature.geometry.coordinates[0],
+          lat: item.lat || 0,
+          lng: item.lng || 0,
         },
-        type: feature.properties.layer,
-        region: feature.properties.region,
+        type: item.type || 'place',
+        region: item.boundaries?.[0]?.name || '',
       }));
     } catch (error: any) {
       console.error('VietMap Autocomplete Error:', error.message);
