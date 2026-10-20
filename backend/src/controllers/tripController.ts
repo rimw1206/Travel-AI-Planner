@@ -64,9 +64,12 @@ export const listTrips = async (req: Request, res: Response, next: NextFunction)
       orderBy: { createdAt: "desc" },
       include: {
         itineraryDays: {
-          include: { items: { include: { place: true } } }
-        }
-      }
+          orderBy: { dayIndex: "asc" },
+          include: {
+            items: { orderBy: { order: "asc" }, include: { place: true } },
+          },
+        },
+      },
     });
 
     const total = await prisma.itinerary.count({ where: filter });
@@ -91,9 +94,12 @@ export const getTrip = async (req: Request, res: Response, next: NextFunction) =
       where: { id: req.params.id },
       include: {
         itineraryDays: {
-          include: { items: { include: { place: true } } }
-        }
-      }
+          orderBy: { dayIndex: "asc" },
+          include: {
+            items: { orderBy: { order: "asc" }, include: { place: true } },
+          },
+        },
+      },
     });
 
     if (!trip) {

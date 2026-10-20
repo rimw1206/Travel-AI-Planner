@@ -13,7 +13,6 @@ import PlaceCard, {
 } from "../../../components/PlaceCard";
 import BudgetSummary from "../../../components/BudgetSummary";
 import PlaceImageGallery from "../../../components/PlaceImageGallery";
-import EditPlaceModal from "../../../components/EditPlaceModal";
 import {
   IconArrowLeft,
   IconPin,
@@ -25,8 +24,6 @@ import {
   IconComment,
   IconShield,
   IconCompass,
-  IconEdit,
-  IconCheck,
 } from "../../../components/Icons";
 import { formatVND } from "../../../lib/format";
 import { apiFetch, useAuth } from "../../../lib/auth";
@@ -84,8 +81,6 @@ export default function PlaceDetailPage({
     type: "success" | "error";
     text: string;
   } | null>(null);
-  const [editModalOpen, setEditModalOpen] = useState(false);
-  const [editNotice, setEditNotice] = useState<string | null>(null);
 
   // Bước 1: lấy địa điểm thật theo id hoặc slug (GET /api/destinations/:idOrSlug)
   useEffect(() => {
@@ -239,13 +234,6 @@ export default function PlaceDetailPage({
           </Link>
         </nav>
 
-        {editNotice && (
-          <div className="mb-5 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800 animate-fade-up">
-            <IconCheck size={16} className="text-emerald-600 shrink-0" />
-            <span>{editNotice}</span>
-          </div>
-        )}
-
         {/* Thư viện ảnh địa điểm */}
         <div className="mb-6">
           <PlaceImageGallery
@@ -253,7 +241,6 @@ export default function PlaceDetailPage({
             placeName={place.name}
             categoryLabel={style.label}
             categoryChip={style.chip}
-            onAddPhotoClick={() => setEditModalOpen(true)}
           />
         </div>
 
@@ -280,15 +267,6 @@ export default function PlaceDetailPage({
                       {place.city}
                     </span>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setEditModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 transition-colors"
-                  >
-                    <IconEdit size={13} />
-                    Chỉnh sửa điểm đến
-                  </button>
                 </div>
 
                 <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
@@ -337,6 +315,19 @@ export default function PlaceDetailPage({
                     "—"
                   }
                 />
+                {place.openingHours && (
+                  <InfoCell
+                    icon={<IconClock size={15} />}
+                    label="Giờ mở cửa"
+                    value={
+                      typeof place.openingHours === "string"
+                        ? place.openingHours
+                        : (place.openingHours as any)?.open
+                        ? `${(place.openingHours as any).open} - ${(place.openingHours as any).close || ""}`
+                        : "Xem chi tiết"
+                    }
+                  />
+                )}
                 <InfoCell
                   icon={<IconWallet size={15} />}
                   label="Mức giá"
@@ -547,13 +538,6 @@ export default function PlaceDetailPage({
                 <p className="eyebrow flex items-center gap-1.5 text-slate-500 font-bold">
                   <IconPin size={13} className="text-brand-600" /> Bản đồ & Vị trí
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setEditModalOpen(true)}
-                  className="text-xs font-semibold text-brand-600 hover:underline"
-                >
-                  Sửa toạ độ
-                </button>
               </div>
 
               {/* Bản đồ tương tác Leaflet chi tiết cho địa điểm */}
@@ -562,20 +546,6 @@ export default function PlaceDetailPage({
           </aside>
         </div>
       </main>
-
-      {/* Modal chỉnh sửa chi tiết điểm đến và quản lý hình ảnh */}
-      {place && (
-        <EditPlaceModal
-          place={place}
-          isOpen={editModalOpen}
-          onClose={() => setEditModalOpen(false)}
-          onUpdated={(updated) => {
-            setPlace(updated);
-            setEditNotice("Đã cập nhật thông tin và hình ảnh điểm đến thành công!");
-            setTimeout(() => setEditNotice(null), 4000);
-          }}
-        />
-      )}
     </div>
   );
 }

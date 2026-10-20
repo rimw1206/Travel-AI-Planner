@@ -5,6 +5,10 @@ import { parse } from "csv-parse/sync";
 import dotenv from "dotenv";
 import bcrypt from "bcryptjs";
 import { inferPlaceFeatures } from "../services/planner/poiEnricher";
+import { SEED_PLACES } from "./seed/placesData";
+import { SEED_USERS } from "./seed/usersData";
+import { SEED_TRIPS } from "./seed/tripsData";
+import { SEED_POSTS, SEED_REVIEWS } from "./seed/communityData";
 
 dotenv.config();
 
@@ -26,11 +30,11 @@ const CATEGORY_MAP: Record<string, PlaceCategory> = {
   resort: "HOTEL",
   attraction: "ATTRACTION",
   historical: "ATTRACTION",
-  cultural: "ATTRACTION", // Changed to ATTRACTION per feedback
+  cultural: "ATTRACTION",
   other: "ACTIVITY",
 };
 
-function toSlug(name: string, city: string, lat?: string | null, lng?: string | null): string {
+function toSlug(name: string, city: string, lat?: string | number | null, lng?: string | number | null): string {
   const suffix = lat && lng ? `-${Number(lat).toFixed(4)}-${Number(lng).toFixed(4)}` : "";
   return `${name}-${city}${suffix}`
     .normalize("NFD")
@@ -46,10 +50,7 @@ function toSlug(name: string, city: string, lat?: string | null, lng?: string | 
 
 function mapCategory(raw: string): PlaceCategory {
   const mapped = CATEGORY_MAP[raw] || CATEGORY_MAP[raw.toUpperCase()];
-  if (!mapped) {
-    console.warn(`⚠️  Unknown category "${raw}", defaulting to ACTIVITY`);
-    return "ACTIVITY";
-  }
+  if (!mapped) return "ACTIVITY";
   return mapped;
 }
 
@@ -64,9 +65,129 @@ function buildTags(rawCategory: string): string[] {
   return [...new Set(tags)];
 }
 
-async function seedFromCsv(csvPath: string, label: string, isTemplate: boolean = false) {
+/**
+ * Làm sạch dữ liệu cũ để nạp mới toàn bộ cơ sở dữ liệu mẫu chuyên nghiệp
+ */
+async function cleanDatabase() {
+  console.log("🧹 Đang dọn dẹp dữ liệu cũ...");
+  await prisma.reviewHelpful.deleteMany();
+  await prisma.review.deleteMany();
+  await prisma.comment.deleteMany();
+  await prisma.postLike.deleteMany();
+  await prisma.post.deleteMany();
+  await prisma.itineraryItem.deleteMany();
+  await prisma.itineraryDay.deleteMany();
+  await prisma.itinerary.deleteMany();
+  await prisma.place.deleteMany();
+  console.log("✨ Đã dọn dẹp sạch sẽ các bảng phụ thuộc.");
+}
+
+/**
+ * Seed danh sách Users (Admin, Demo, các thành viên cộng đồng)
+ */
+async function seedUsers() {
+  console.log("\n👤 1. Khởi tạo danh sách người dùng...");
+  const userMap = new Map<string, string>();
+
+  for (const u of SEED_USERS) {
+    const passwordHash = await bcrypt.hash(u.passwordPlain, 10);
+    const user = await prisma.user.upsert({
+      where: { email: u.email },
+      update: {
+        name: u.name,
+        role: u.role,
+        passwordHash,
+      },
+      create: {
+        email: u.email,
+        name: u.name,
+        role: u.role,
+        passwordHash,
+      },
+    });
+    userMap.set(u.email, user.id);
+    console.log(`   + [${u.role}] ${u.name} (${u.email}) - Mật khẩu: ${u.passwordPlain}`);
+  }
+
+  return userMap;
+}
+
+/**
+ * Seed bộ địa điểm mẫu cao cấp (SEED_PLACES)
+ */
+async function seedCuratedPlaces() {
+  console.log("\n📍 2. Khởi tạo danh mục địa điểm chất lượng cao...");
+  let count = 0;
+
+  for (const p of SEED_PLACES) {
+    const slug = toSlug(p.name, p.city, p.latitude, p.longitude);
+    const enrichedFeatures = inferPlaceFeatures({
+      name: p.name,
+      category: p.category,
+      tags: p.tags,
+      description: p.description,
+    });
+
+    const mergedFeatures = {
+      ...(enrichedFeatures || {}),
+      ...(p.features || {}),
+    };
+
+    await prisma.place.upsert({
+      where: { slug },
+      update: {
+        name: p.name,
+        category: p.category,
+        city: p.city,
+        address: p.address,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        priceLevel: p.priceLevel,
+        avgPriceVnd: p.avgPriceVnd,
+        priceSource: "MANUAL",
+        priceUpdatedAt: new Date(),
+        description: p.description,
+        images: p.images as any,
+        openingHours: p.openingHours as any,
+        tags: p.tags,
+        rating: p.rating,
+        avgDuration: p.avgDuration,
+        features: mergedFeatures as any,
+      },
+      create: {
+        name: p.name,
+        slug,
+        category: p.category,
+        city: p.city,
+        address: p.address,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        priceLevel: p.priceLevel,
+        avgPriceVnd: p.avgPriceVnd,
+        priceSource: "MANUAL",
+        priceUpdatedAt: new Date(),
+        description: p.description,
+        images: p.images as any,
+        openingHours: p.openingHours as any,
+        tags: p.tags,
+        rating: p.rating,
+        avgDuration: p.avgDuration,
+        features: mergedFeatures as any,
+      },
+    });
+
+    count++;
+  }
+
+  console.log(`   → Đã nạp ${count} địa điểm chất lượng cao vào CSDL.`);
+  return count;
+}
+
+/**
+ * Đọc thêm từ các file CSV bổ sung nếu chưa tồn tại
+ */
+async function seedFromCsv(csvPath: string, label: string) {
   if (!fs.existsSync(csvPath)) {
-    console.log(`⏭️  Bỏ qua ${label} — file không tồn tại: ${csvPath}`);
     return 0;
   }
 
@@ -82,14 +203,14 @@ async function seedFromCsv(csvPath: string, label: string, isTemplate: boolean =
     if (!name || !city) continue;
 
     const slug = toSlug(name, city, row.latitude, row.longitude);
+
+    // Nếu địa điểm đã được nạp bởi danh sách curated, không ghi đè hình ảnh và thông tin đẹp
+    const existing = await prisma.place.findUnique({ where: { slug } });
+    if (existing) continue;
+
     const category = mapCategory(row.category || "other");
     const rawCategory = (row.category || "other").toLowerCase();
-
     const tags = buildTags(rawCategory);
-    const details: Record<string, any> = {};
-    if (rawCategory !== category.toLowerCase()) {
-      details.originalCategory = rawCategory;
-    }
 
     const features = inferPlaceFeatures({
       name,
@@ -98,18 +219,8 @@ async function seedFromCsv(csvPath: string, label: string, isTemplate: boolean =
       description: row.description,
     });
 
-    const updateObj: Prisma.PlaceUpdateInput = {
-      avgPriceVnd: row.avgPriceVnd !== undefined && row.avgPriceVnd !== "" ? Number(row.avgPriceVnd) : undefined,
-      priceLevel: row.priceLevel ? Number(row.priceLevel) : undefined,
-      priceSource: isTemplate ? "MANUAL" : "ESTIMATED_LLM",
-      priceUpdatedAt: new Date(),
-      features: features as any,
-    };
-
-    await prisma.place.upsert({
-      where: { slug },
-      update: updateObj,
-      create: {
+    await prisma.place.create({
+      data: {
         name,
         slug,
         category,
@@ -117,14 +228,14 @@ async function seedFromCsv(csvPath: string, label: string, isTemplate: boolean =
         address: row.address || null,
         latitude: row.latitude ? Number(row.latitude) : null,
         longitude: row.longitude ? Number(row.longitude) : null,
-        priceLevel: row.priceLevel ? Number(row.priceLevel) : null,
+        priceLevel: row.priceLevel ? Number(row.priceLevel) : 1,
         avgPriceVnd: row.avgPriceVnd ? Number(row.avgPriceVnd) : null,
-        priceSource: row.avgPriceVnd ? (isTemplate ? "MANUAL" : "ESTIMATED_LLM") : undefined,
-        priceUpdatedAt: row.avgPriceVnd && isTemplate ? new Date() : null,
+        priceSource: "MANUAL",
+        priceUpdatedAt: new Date(),
         description: row.description || null,
         tags,
         features: features as any,
-        details: Object.keys(details).length > 0 ? details : undefined,
+        rating: 4.5,
       },
     });
 
@@ -134,270 +245,247 @@ async function seedFromCsv(csvPath: string, label: string, isTemplate: boolean =
   return count;
 }
 
-async function seedUsers() {
-  const demoPassword = "Demo@12345";
-  const adminPassword = "Admin@12345";
+/**
+ * Nạp các chuyến đi mẫu hoàn chỉnh (Itinerary + Day + Item) cho user demo
+ */
+async function seedTrips(userMap: Map<string, string>) {
+  console.log("\n🗺️  3. Khởi tạo các chuyến đi mẫu (Chuyến đi của tôi)...");
+  const demoUserId = userMap.get("demo@travel.ai");
+  if (!demoUserId) {
+    console.warn("⚠️ Không tìm thấy user demo@travel.ai");
+    return;
+  }
 
-  const demo = await prisma.user.upsert({
-    where: { email: "demo@travel.ai" },
-    update: {},
-    create: {
-      email: "demo@travel.ai",
-      name: "Người dùng demo",
-      passwordHash: await bcrypt.hash(demoPassword, 10),
-      role: "USER",
-    },
+  // Lấy toàn bộ danh sách địa điểm để map ID
+  const allPlaces = await prisma.place.findMany({
+    select: { id: true, name: true, city: true, category: true, avgPriceVnd: true },
   });
 
-  const admin = await prisma.user.upsert({
-    where: { email: "admin@travel.ai" },
-    update: { role: "ADMIN" },
-    create: {
-      email: "admin@travel.ai",
-      name: "Quản trị viên",
-      passwordHash: await bcrypt.hash(adminPassword, 10),
-      role: "ADMIN",
-    },
-  });
+  const findPlace = (placeName?: string) => {
+    if (!placeName) return null;
+    const cleanSearch = placeName.trim().toLowerCase();
+    return allPlaces.find(
+      (p) =>
+        p.name.toLowerCase() === cleanSearch ||
+        p.name.toLowerCase().includes(cleanSearch) ||
+        cleanSearch.includes(p.name.toLowerCase())
+    );
+  };
 
-  // Chuyển các chuyến đi sẵn có (thuộc user cũ/placeholder) sang user demo
-  const moved = await prisma.itinerary.updateMany({
-    where: { userId: { notIn: [demo.id, admin.id] } },
-    data: { userId: demo.id },
-  });
+  for (const trip of SEED_TRIPS) {
+    const createdItinerary = await prisma.itinerary.create({
+      data: {
+        userId: demoUserId,
+        title: trip.title,
+        city: trip.city,
+        days: trip.days,
+        people: trip.people,
+        totalBudgetVnd: trip.totalBudgetVnd,
+        budgetCapVnd: trip.budgetCapVnd,
+        isPublic: trip.isPublic ?? true,
+        shareSlug: trip.shareSlug,
+      },
+    });
 
-  console.log(`👤 users: demo@travel.ai (${demoPassword}) / admin@travel.ai (${adminPassword})`);
-  console.log(`   → chuyển ${moved.count} chuyến đi cũ sang user demo`);
+    for (const day of trip.itineraryDays) {
+      const createdDay = await prisma.itineraryDay.create({
+        data: {
+          itineraryId: createdItinerary.id,
+          dayIndex: day.dayIndex,
+          estimatedCostVnd: day.estimatedCostVnd,
+        },
+      });
+
+      for (let i = 0; i < day.items.length; i++) {
+        const item = day.items[i];
+        const matchedPlace = findPlace(item.placeName);
+
+        await prisma.itineraryItem.create({
+          data: {
+            itineraryDayId: createdDay.id,
+            placeId: matchedPlace?.id || null,
+            order: i + 1,
+            startTime: item.startTime,
+            estimatedCostVnd: item.estimatedCostVnd,
+            title: item.title,
+            description: item.description,
+            category: item.category,
+            includedInPackage: item.includedInPackage ?? false,
+          },
+        });
+      }
+    }
+
+    console.log(`   + Đã tạo chuyến đi: "${trip.title}" (${trip.days} ngày, ${trip.totalBudgetVnd.toLocaleString("vi-VN")} đ)`);
+  }
 }
 
 /**
- * Dữ liệu cộng đồng: user tác giả, review (approved + vài pending cho hàng đợi
- * admin) và bài viết bảng tin. Idempotent — đã có dữ liệu thì bỏ qua.
+ * Nạp dữ liệu Cộng đồng (Bài viết, Bình luận, Đánh giá, Like, Helpful)
  */
-async function seedCommunity() {
-  const authors = [
-    { email: "lan@travel.ai", name: "Lan Nguyễn" },
-    { email: "minh@travel.ai", name: "Minh Trần" },
-  ];
-  const users = [] as { id: string; name: string | null }[];
-  for (const a of authors) {
-    const u = await prisma.user.upsert({
-      where: { email: a.email },
-      update: {},
-      create: { email: a.email, name: a.name, passwordHash: await bcrypt.hash("Community@123", 10), role: "USER" },
-    });
-    users.push(u);
-  }
-  const demo = await prisma.user.findUnique({ where: { email: "demo@travel.ai" } });
-  if (demo) users.unshift(demo);
+async function seedCommunity(userMap: Map<string, string>) {
+  console.log("\n💬 4. Khởi tạo bài viết, bình luận & đánh giá cộng đồng...");
 
-  // ---- Reviews: tối đa 3 địa điểm mỗi thành phố, đa đều category ----
-  const reviewCount = await prisma.review.count();
-  if (reviewCount === 0) {
-    const places = await prisma.place.findMany({
-      orderBy: [{ city: "asc" }, { name: "asc" }],
-      select: { id: true, category: true, city: true },
+  // 1. Posts & Comments
+  for (const postData of SEED_POSTS) {
+    const authorId = userMap.get(postData.userEmail) || userMap.get("lan.nguyen@travel.ai")!;
+    const post = await prisma.post.create({
+      data: {
+        userId: authorId,
+        title: postData.title,
+        content: postData.content,
+        city: postData.city,
+        days: postData.days,
+        budgetVnd: postData.budgetVnd,
+        tags: postData.tags,
+        featured: postData.featured,
+        likes: postData.likes,
+      },
     });
-    const perCity = new Map<string, number>();
-    const picked: typeof places = [];
-    for (const p of places) {
-      const n = perCity.get(p.city) ?? 0;
-      if (n < 3) {
-        picked.push(p);
-        perCity.set(p.city, n + 1);
+
+    // Likes giả lập
+    for (const [, uid] of userMap) {
+      if (uid !== authorId) {
+        await prisma.postLike.create({
+          data: { postId: post.id, userId: uid },
+        }).catch(() => {});
       }
     }
 
-    const comments: Record<string, string[]> = {
-      RESTAURANT: [
-        "Đồ ăn ngon, giá hợp lý, phục vụ nhanh. Sẽ quay lại lần sau!",
-        "Món đặc sản đúng vị, không gian sạch sẽ. Đi buổi trưa hơi đông.",
-      ],
-      HOTEL: [
-        "Phòng sạch, nhân viên thân thiện, vị trí tiện đi bộ ra trung tâm.",
-        "Giá ổn cho sinh viên, ban công nhìn ra phố cổ rất đẹp.",
-      ],
-      ATTRACTION: [
-        "View đẹp, đáng để ghé. Nên đi buổi sáng cho mát và ít người.",
-        "Kiến trúc ấn tượng, chụp ảnh lên hình đẹp. Vé vào cổng hợp lý.",
-      ],
-      ACTIVITY: [
-        "Trải nghiệm thú vị, hướng dẫn viên nhiệt tình và an toàn.",
-        "Hoạt động vui, phù hợp cho nhóm bạn. Nên đặt trước cuối tuần.",
-      ],
-    };
-
-    for (let i = 0; i < picked.length; i++) {
-      const p = picked[i];
-      const pool = comments[p.category] ?? comments.ATTRACTION;
-      await prisma.review.create({
+    // Comments
+    for (const commentData of postData.comments) {
+      const commentUserId = userMap.get(commentData.userEmail) || authorId;
+      await prisma.comment.create({
         data: {
-          placeId: p.id,
-          userId: users[i % users.length].id,
-          rating: [5, 4, 5, 3, 4][i % 5],
-          comment: pool[i % pool.length],
-          // 2review đầu để PENDING cho hàng đợiadmin, còn lại APPROVED
-          status: i < 2 ? "PENDING" : "APPROVED",
-          helpful: (i * 3) % 13,
+          postId: post.id,
+          userId: commentUserId,
+          content: commentData.content,
         },
       });
     }
-    console.log(`   → ${picked.length} reviews (2 pending, ${picked.length - 2} approved)`);
-  } else {
-    console.log(`   → đã có ${reviewCount} reviews, bỏ qua`);
+
+    console.log(`   + Bài viết: "${post.title}" (${postData.comments.length} bình luận)`);
   }
 
-  // ---- Posts: bảng tin cộng đồng ----
-  const postCount = await prisma.post.count();
-  if (postCount === 0) {
-    const posts = [
-      {
-        title: "3 ngày 2 đêm ở Hội An với 3 triệu đồng",
-        content:
-          "Mình vừa đi Hội An 3 ngày 2 đêm, tổng chi phí khoảng 3 triệu/người. Buổi sáng đi chợ, chiều đạp xe quanh đê, tối đi hội đèn lồng. Ăn uống chủ quán cơm gà và cao lầu — mỗi bữa dưới 50k. Gợi ý: đặt phòng sớm ở khu vực Cẩm Phô cho yên tĩnh.",
-        city: "Hội An", days: 3, budgetVnd: 3_000_000, tags: ["budget", "phố cổ", "ăn uống"], featured: true,
-        likes: 48, comments: 12,
-      },
-      {
-        title: "Lịch trình Huế 2 ngày ghé Đại Nội + Chùa Thiên Mụ",
-        content:
-          "Huế hợp cho chuyến đi 2 ngày. Ngày 1: Đại Nội, sông Hương, ăn bún Huế ở Đông Ba. Ngày 2: Chùa Thiên Mụ, lăng Khải Định, nếu còn thời gian ghé thêm lăng Tự Đức buổi chiều cho mát.",
-        city: "Huế", days: 2, budgetVnd: 2_200_000, tags: ["văn hóa", "lịch sử"], featured: false,
-        likes: 31, comments: 7,
-      },
-      {
-        title: "Nha Trang 3 ngày: tắm biển + đảo khỉ + food tour",
-        content:
-          "Nha Trang đẹp nhất từ tháng 2 đến tháng 8. Ngày tắm biển Trung tâm, ngày đi đảo khỉ, tối còn lại ngồi ăn hải sản đường Trần Phú. Nếu đi 4 người thuê xe máy chia đôi, tiết kiệm khá nhiều.",
-        city: "Nha Trang", days: 3, budgetVnd: 4_500_000, tags: ["biển", "đảo", "food tour"], featured: false,
-        likes: 26, comments: 5,
-      },
-      {
-        title: "Đà Lạt mùa nào đẹp? Gợi ý lịch trình 4 ngày cho couple",
-        content:
-          "Đà Lạt quanh năm mát, nhưng đẹp nhất là mùa hoa (tháng 1-3). Lịch trình 4 ngày của bọn mình: trung tâm + Hồ Xuân Hương, Langbiang, làng Cù Lần, cuối cùng là cà phê view đồi. Đêm lạnh dưới 15 độ nên mang áo ấm.",
-        city: "Đà Lạt", days: 4, budgetVnd: 5_000_000, tags: ["couple", "cà phê", "check-in"], featured: false,
-        likes: 40, comments: 9,
-      },
-      {
-        title: "Ăn gì ở Đà Nẵng buổi tối? Top 5 quán dân bản địa",
-        content:
-          "Bánh tráng cuốn thịt heo ở đường Hải Triều, bún chả cá gần chợ Cồn, nem lụi Nguyễn Văn Thuyết, ốc hút ven biển, và chè trái cây chợ đêm. Tổng cộng chưa tới 300k cho cả nhóm 4 người.",
-        city: "Đà Nẵng", days: 1, budgetVnd: 300_000, tags: ["ăn uống", "đêm"], featured: false,
-        likes: 19, comments: 4,
-      },
-      {
-        title: "Backpacking Hà Nội – Sài Gòn trong 5 ngày với 5 triệu",
-        content:
-          "Ngân sách 5 triệu cho 5 ngày gồm vé tàu lửa Bắc – Nam giường nằm (khoảng 1.2 triệu), phần còn lại ở hostel và ăn đường phố. Gợi ý: giữ 1 ngày trống cho việc đi dạo tùy hứng, đừng xếp lịch quá chặt.",
-        city: "Hà Nội", days: 5, budgetVnd: 5_000_000, tags: ["balo", "tàu hỏa", "budget"], featured: false,
-        likes: 35, comments: 11,
-      },
-    ];
+  // 2. Reviews
+  console.log("\n⭐ 5. Khởi tạo đánh giá địa điểm (Reviews)...");
+  const allPlaces = await prisma.place.findMany({ select: { id: true, name: true } });
 
-    for (let i = 0; i < posts.length; i++) {
-      const p = posts[i];
-      await prisma.post.create({
-        data: {
-          userId: users[i % users.length].id,
-          title: p.title,
-          content: p.content,
-          city: p.city,
-          days: p.days,
-          budgetVnd: p.budgetVnd,
-          tags: p.tags,
-          featured: p.featured,
-          likes: p.likes,
-        },
-      });
-    }
-    console.log(`   → ${posts.length} posts (1 featured)`);
-  } else {
-    console.log(`   → đã có ${postCount} posts, bỏ qua`);
-  }
+  let reviewCount = 0;
+  for (const rev of SEED_REVIEWS) {
+    const place = allPlaces.find(
+      (p) =>
+        p.name.toLowerCase() === rev.placeName.toLowerCase() ||
+        p.name.toLowerCase().includes(rev.placeName.toLowerCase()) ||
+        rev.placeName.toLowerCase().includes(p.name.toLowerCase())
+    );
 
-  // ---- Comments: bình luận thật (thay cho cột bộ đếm giả đã bỏ) ----
-  const commentCount = await prisma.comment.count();
-  if (commentCount === 0) {
-    const posts = await prisma.post.findMany({ select: { id: true }, orderBy: { createdAt: "asc" } });
-    const pool = [
-      "Kinh nghiệm hay, mình đi đúng lịch trình này tháng trước luôn!",
-      "Cảm ơn bạn đã chia sẻ chi tiết tới từng khoản như vậy.",
-      "Cho mình hỏi đặt phòng khu vực này có dễ không ạ?",
-      "Mình thêm 1 địa điểm nữa gần đây: quán cà phê view đồi, rất đáng.",
-      "Ngân sách này hợp lý quá, lên kế hoạch cho cuối tháng này luôn.",
-      "Đi bộ ở khu này buổi tối mát lắm, đi sau6 giờ là vừa vã.",
-      "Ảnh check-in đẹp vậy, chụp bằng điện thoại hay máy ảnh vậy?",
-      "Mình đã đi mùa này, trời mưa nhẹ nhưng vẫn vui, nhớ mang áo mưa.",
-    ];
-    let created = 0;
-    for (let p = 0; p < posts.length; p++) {
-      const n = 2 + (p % 3); //2-4 comment/bài
-      for (let i = 0; i < n; i++) {
-        await prisma.comment.create({
-          data: {
-            postId: posts[p].id,
-            userId: users[(p + i) % users.length].id,
-            content: pool[(p * 3 + i) % pool.length],
-          },
-        });
-        created++;
+    const reviewerId = userMap.get(rev.userEmail);
+    if (!place || !reviewerId) continue;
+
+    const createdReview = await prisma.review.create({
+      data: {
+        placeId: place.id,
+        userId: reviewerId,
+        rating: rev.rating,
+        comment: rev.comment,
+        status: rev.status,
+        helpful: rev.helpful,
+      },
+    });
+
+    // Tạo lượt helpful vote mẫu
+    if (rev.helpful > 0) {
+      const otherUsers = Array.from(userMap.values()).filter((uid) => uid !== reviewerId);
+      for (let i = 0; i < Math.min(rev.helpful, otherUsers.length); i++) {
+        await prisma.reviewHelpful.create({
+          data: { reviewId: createdReview.id, userId: otherUsers[i] },
+        }).catch(() => {});
       }
     }
-    console.log(`   → ${created} comments`);
-  } else {
-    console.log(`   → đã có ${commentCount} comments, bỏ qua`);
+
+    reviewCount++;
   }
+
+  console.log(`   → Đã tạo ${reviewCount} đánh giá chi tiết (${SEED_REVIEWS.filter(r => r.status === "PENDING").length} chờ duyệt, còn lại đã duyệt).`);
+
+  // 3. Tính toán lại rating trung bình cho Place từ review APPROVED
+  console.log("\n📊 6. Đồng bộ điểm đánh giá (Rating) cho địa điểm...");
+  for (const place of allPlaces) {
+    const reviews = await prisma.review.findMany({
+      where: { placeId: place.id, status: "APPROVED" },
+      select: { rating: true },
+    });
+    if (reviews.length > 0) {
+      const avg = reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length;
+      await prisma.place.update({
+        where: { id: place.id },
+        data: { rating: Math.round(avg * 10) / 10 },
+      });
+    }
+  }
+  console.log("   → Đã cập nhật xong rating trung bình.");
 }
 
 async function main() {
   const targetCity = process.argv[2]?.trim().toLowerCase();
 
-  console.log("\n🌱 Bắt đầu seed dữ liệu...\n");
-  if (targetCity) {
-    console.log(`🎯 Chế độ lọc theo thành phố: "${targetCity}"`);
-  }
+  console.log("\n🚀 ========================================================");
+  console.log("🌟 BẮT ĐẦU SEED TOÀN DIỆN CƠ SỞ DỮ LIỆU TRAVEL AI PLANNER");
+  console.log("========================================================\n");
 
-  const dbDir = path.resolve(__dirname, "../../../database");
-
-  let seedFiles = fs
-    .readdirSync(dbDir)
-    .filter((f) => /^(places_seed|places_manual).*\.csv$/.test(f));
-
-  if (targetCity) {
-    const cleanTarget = targetCity.replace(/[-_\s]/g, "");
-    seedFiles = seedFiles.filter((f) => f.replace(/[-_\s]/g, "").includes(cleanTarget));
-    if (seedFiles.length === 0) {
-      console.warn(`⚠️ Không tìm thấy file CSV nào khớp với "${targetCity}" trong database/`);
-    }
-  } else {
-    const templateCount = await seedFromCsv(
-      path.join(dbDir, "places-template.csv"),
-      "places-template.csv",
-      true
-    );
-    console.log(`✅ places-template.csv: ${templateCount} records`);
-  }
-
-  for (const file of seedFiles) {
-    // places_manual* = dữ liệu viết tay → giá là MANUAL (cập nhật được khi seed lại)
-    const isManual = file.startsWith("places_manual");
-    const n = await seedFromCsv(path.join(dbDir, file), file, isManual);
-    console.log(`✅ ${file}: ${n} records`);
-  }
-
-  const total = await prisma.place.count();
   if (!targetCity) {
-    console.log(`\n✅ Seed users...`);
-    await seedUsers();
-    console.log(`✅ Seed cộng đồng (review + post)...`);
-    await seedCommunity();
+    await cleanDatabase();
   }
-  console.log(`\n🎉 Seed hoàn tất! Tổng cộng ${total} places trong database.\n`);
+
+  // 1. Seed Users
+  const userMap = await seedUsers();
+
+  // 2. Seed Curated Places
+  await seedCuratedPlaces();
+
+  // 3. Đọc thêm CSV trong thư mục database nếu có
+  const dbDir = path.resolve(__dirname, "../../../database");
+  if (fs.existsSync(dbDir)) {
+    let seedFiles = fs
+      .readdirSync(dbDir)
+      .filter((f) => /^(places_seed|places_manual).*\.csv$/.test(f));
+
+    if (targetCity) {
+      const cleanTarget = targetCity.replace(/[-_\s]/g, "");
+      seedFiles = seedFiles.filter((f) => f.replace(/[-_\s]/g, "").includes(cleanTarget));
+    }
+
+    for (const file of seedFiles) {
+      const n = await seedFromCsv(path.join(dbDir, file), file);
+      if (n > 0) {
+        console.log(`   + Đã nạp thêm ${n} địa điểm từ file: ${file}`);
+      }
+    }
+  }
+
+  // 4. Seed Trips
+  if (!targetCity) {
+    await seedTrips(userMap);
+    await seedCommunity(userMap);
+  }
+
+  const totalPlaces = await prisma.place.count();
+  const totalTrips = await prisma.itinerary.count();
+  const totalPosts = await prisma.post.count();
+  const totalReviews = await prisma.review.count();
+
+  console.log("\n🎉 ========================================================");
+  console.log("✅ SEED DỮ LIỆU HOÀN TẤT THÀNH CÔNG VƯỢT TRỘI!");
+  console.log("========================================================");
+  console.log(`📍 Tổng số địa điểm (Places):    ${totalPlaces}`);
+  console.log(`🗺️  Tổng số chuyến đi (Trips):     ${totalTrips}`);
+  console.log(`📝 Tổng số bài viết (Posts):     ${totalPosts}`);
+  console.log(`⭐ Tổng số đánh giá (Reviews):   ${totalReviews}`);
+  console.log("========================================================\n");
 }
 
 main()
-
   .catch((e) => {
     console.error("❌ Seed thất bại:", e);
     process.exit(1);

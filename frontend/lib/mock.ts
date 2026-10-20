@@ -194,8 +194,8 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
 
 /** Gợi ý nhập nhanh cho ô textarea trên trang chủ. */
 export const EXAMPLE_PROMPTS = [
-  "Lên lịch trình 3 ngày 2 đêm ở Đà Nẵng cho 2 người, ngân sách 5 triệu",
-  "2 ngày 1 đêm ở Đà Lạt, thích cafe và check-in, budget tiết kiệm",
-  "Food tour Sài Gòn cuối tuần cho 4 người, 2 triệu/người",
-  "Đi Hội An 3 ngày, ưu tiên trải nghiệm văn hoá và ẩm thực địa phương",
+  "Đà Lạt 3 ngày, 2 người, thích cà phê và thiên nhiên",
+  "Đà Nẵng 3 ngày 2 đêm, 4 người, ngân sách vừa phải, thích tắm biển và hải sản",
+  "Hội An 2 ngày 1 đêm, 2 người, thích dạo phố cổ và ẩm thực địa phương",
+  "Huế 2 ngày, thích tham quan di tích lịch sử và thưởng thức đặc sản",
 ];

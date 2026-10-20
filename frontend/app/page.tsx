@@ -64,6 +64,14 @@ type Phase = "idle" | "loading" | "done";
  */
 const DAY_COUNT_RE = /\d+\s*(?:ngày|ngay|đêm|dem|n\b)/i;
 
+/** Các tùy chọn chọn nhanh cho những thông tin backend hỗ trợ */
+const QUICK_OPTIONS = {
+  cities: ["Đà Lạt", "Đà Nẵng", "Hội An", "Nha Trang", "Huế"],
+  days: ["1 ngày", "2 ngày 1 đêm", "3 ngày 2 đêm", "4 ngày 3 đêm"],
+  people: ["1 người", "2 người", "4 người", "Gia đình"],
+  interests: ["Cà phê & chill", "Thiên nhiên", "Ẩm thực", "Check-in", "Văn hóa"],
+};
+
 /**
  * Trang chủ: nhập yêu cầu → chạy pipeline thật (`POST /api/planner/generate`)
  * → hiển thị kết quả.
@@ -86,6 +94,15 @@ export interface ClarificationInfo {
 export default function HomePage() {
   const { user } = useAuth();
   const [message, setMessage] = useState(EXAMPLE_PROMPTS[0]);
+
+  function handleAppendTag(tag: string) {
+    setMessage((prev) => {
+      const trimmed = prev.trim();
+      if (!trimmed) return tag;
+      if (trimmed.toLowerCase().includes(tag.toLowerCase())) return trimmed;
+      return `${trimmed}, ${tag}`;
+    });
+  }
   const [phase, setPhase] = useState<Phase>("idle");
   const [result, setResult] = useState<PlannerResult | null>(null);
   const [originalResult, setOriginalResult] = useState<PlannerResult | null>(null);
@@ -179,6 +196,7 @@ export default function HomePage() {
           setResult(adapted);
           setOriginalResult(JSON.parse(JSON.stringify(adapted)));
           setItineraryId(queryTripId);
+          setMessage(trip.title || `Lịch trình ${trip.city} ${trip.days} ngày`);
           setShareInfo({
             isPublic: Boolean(trip.isPublic),
             shareUrl: trip.shareSlug ? `/shared/${trip.shareSlug}` : null,
@@ -189,8 +207,15 @@ export default function HomePage() {
             plan: adapted,
             phase: "done",
             itineraryId: queryTripId,
+            prompt: trip.title || `Lịch trình ${trip.city} ${trip.days} ngày`,
             userId: user?.id,
           });
+          // Scroll mượt đến kết quả
+          setTimeout(() => {
+            document
+              .getElementById("result")
+              ?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }, 150);
           // Xóa param trên URL một cách mượt mà
           if (typeof window !== "undefined" && window.history.replaceState) {
             window.history.replaceState({}, "", "/");
@@ -626,25 +651,24 @@ export default function HomePage() {
 
         <div className="relative mx-auto max-w-4xl px-4 py-14 sm:px-6 sm:py-20">
           <div className="text-center">
-            <span className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
-              <IconSparkles size={13} />
-              Multi-Agent Neuro-Symbolic Architecture v10
-            </span>
-
-            <h1 className="mt-5 text-3xl font-bold leading-tight tracking-tight text-slate-900 sm:text-5xl">
-              Lên kế hoạch du lịch
-              <span className="text-brand-600"> thông minh & chuẩn xác</span>
+            <h1 className="text-3xl font-bold leading-tight tracking-tight text-slate-900 sm:text-5xl">
+              Lên lịch trình phù hợp với chuyến đi của bạn
             </h1>
 
-            <p className="mx-auto mt-4 max-w-2xl text-[15px] leading-relaxed text-slate-600 sm:text-base">
-              Nhập ngôn ngữ tự nhiên — Hệ thống kết hợp Agent Intent Tối ưu hoá
-              cung đường di chuyển. Không bịa đặt địa điểm, bám sát yêu cầu.
+            <p className="mx-auto mt-3 max-w-2xl text-[15px] leading-relaxed text-slate-600 sm:text-base">
+              Cho biết điểm đến, số ngày và điều bạn thích; bạn có thể chỉnh sửa lịch trình sau khi tạo.
             </p>
           </div>
 
-          {/* Ô nhập yêu cầu */}
+          {/* Ô nhập yêu cầu trọng tâm */}
           <div className="mx-auto mt-8 max-w-3xl">
-            <div className="card p-3 shadow-lift sm:p-4">
+            <div className="card p-4 shadow-lift sm:p-5">
+              {/* Gợi ý thông tin cần nêu */}
+              <div className="mb-2.5 flex items-center gap-1.5 text-xs text-slate-500">
+                <span className="font-semibold text-brand-600">💡 Gợi ý:</span>
+                <span>Nên nêu rõ điểm đến, số ngày, số người, ngân sách và sở thích của bạn.</span>
+              </div>
+
               <label htmlFor="prompt" className="sr-only">
                 Yêu cầu lập lịch trình
               </label>
@@ -667,11 +691,70 @@ export default function HomePage() {
                   }
                 }}
                 rows={3}
-                placeholder="Bạn muốn đi đâu, mấy ngày, ngân sách bao nhiêu?"
-                className="w-full resize-none border-0 bg-transparent px-1 py-2 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
+                placeholder="Ví dụ: Đà Lạt 3 ngày, 2 người, thích cà phê và thiên nhiên"
+                className="w-full resize-none border-0 bg-transparent px-1 py-1 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
               />
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+              {/* Các trường chọn nhanh cho thông tin backend đã hỗ trợ */}
+              <div className="border-t border-slate-100 pt-3 pb-1 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-slate-400 font-medium mr-1">Điểm đến:</span>
+                  {QUICK_OPTIONS.cities.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => handleAppendTag(c)}
+                      className="rounded-md border border-slate-200 bg-slate-50 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2 py-0.5 text-slate-700 transition-colors"
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-slate-400 font-medium mr-1">Thời gian:</span>
+                  {QUICK_OPTIONS.days.map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => handleAppendTag(d)}
+                      className="rounded-md border border-slate-200 bg-slate-50 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2 py-0.5 text-slate-700 transition-colors"
+                    >
+                      {d}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-slate-400 font-medium mr-1">Số người:</span>
+                  {QUICK_OPTIONS.people.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => handleAppendTag(p)}
+                      className="rounded-md border border-slate-200 bg-slate-50 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2 py-0.5 text-slate-700 transition-colors"
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-slate-400 font-medium mr-1">Sở thích:</span>
+                  {QUICK_OPTIONS.interests.map((it) => (
+                    <button
+                      key={it}
+                      type="button"
+                      onClick={() => handleAppendTag(`thích ${it.toLowerCase()}`)}
+                      className="rounded-md border border-slate-200 bg-slate-50 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2 py-0.5 text-slate-700 transition-colors"
+                    >
+                      {it}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 mt-1">
                 <span className="text-xs text-slate-400">
                   Nhấn{" "}
                   <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px]">
@@ -703,8 +786,8 @@ export default function HomePage() {
                   >
                     {phase === "loading" ? (
                       <>
-                        <Spinner />
-                        Đang chạy pipeline…
+                        <Spinner className="h-4 w-4" />
+                        Đang tạo lịch trình…
                       </>
                     ) : phase === "done" ? (
                       <>
@@ -840,24 +923,30 @@ export default function HomePage() {
               </div>
             )}
 
-            {/* Gợi ý nhanh */}
-            <div className="mt-4 flex flex-wrap justify-center gap-2">
-              {EXAMPLE_PROMPTS.slice(1).map((p) => (
-                <button
-                  key={p}
-                  onClick={() => setMessage(p)}
-                  className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
-                >
-                  {p}
-                </button>
-              ))}
+            {/* Ví dụ điền nhanh */}
+            <div className="mt-5 text-center">
+              <p className="text-xs font-medium text-slate-500 mb-2.5">
+                Ví dụ thực tế để điền nhanh:
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {EXAMPLE_PROMPTS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setMessage(p)}
+                    className="rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-600 shadow-2xs transition-all hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 active:scale-98"
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>
       </section>
 
       {/* ============ Trạng thái loading ============ */}
-      {phase === "loading" && <LoadingPanel />}
+      {phase === "loading" && <LoadingPanel message={message} />}
 
       {/* ============ Kết quả ============ */}
       {phase === "done" && !result && notice && (
@@ -1217,8 +1306,8 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* ============ Pipeline ============ */}
-      {phase !== "done" && <PipelinePanel />}
+      {/* ============ Cách hoạt động & Lưu ý dữ liệu ============ */}
+      <PipelinePanel />
 
       {/* ============ Footer ============ */}
       <Footer />
@@ -1230,9 +1319,9 @@ export default function HomePage() {
    Các khối phụ
    ------------------------------------------------------------ */
 
-function Spinner() {
+function Spinner({ className = "h-4 w-4" }: { className?: string }) {
   return (
-    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+    <svg className={`${className} animate-spin`} viewBox="0 0 24 24" fill="none">
       <circle
         className="opacity-25"
         cx="12"
@@ -1250,47 +1339,47 @@ function Spinner() {
   );
 }
 
-function LoadingPanel() {
-  const steps = [
-    "Trích xuất ý định có cấu trúc (Agent 1 - Intent LLM)",
-    "Truy vấn Closed-World & Xây dựng Candidate Pool (PostgreSQL)",
-    "Sinh lịch trình & Tự kiểm duyệt (Agent 2 - Planner with Self-Review)",
-    "Đánh giá ngữ nghĩa độc lập (Agent 3 - Critic LLM, tuỳ chọn)",
-    "Sửa lỗi tất định & Khớp khách sạn neo (Backend Repair Engine)",
-    "Tối ưu hóa thứ tự cung đường & tính cự ly di chuyển (Route Optimizer)",
+function detectDestinationName(msg: string): string {
+  const cities = [
+    "Đà Lạt",
+    "Đà Nẵng",
+    "Nha Trang",
+    "Hội An",
+    "Huế",
+    "Hà Nội",
+    "Sài Gòn",
+    "TP. Hồ Chí Minh",
+    "Phú Quốc",
+    "Quy Nhơn",
+    "Vũng Tàu",
+    "Hạ Long",
+    "Sa Pa",
+    "Ninh Bình",
   ];
+  for (const c of cities) {
+    if (new RegExp(c, "i").test(msg)) {
+      return c;
+    }
+  }
+  return "";
+}
+
+function LoadingPanel({ message }: { message: string }) {
+  const city = detectDestinationName(message);
+  const title = city ? `Đang tạo lịch trình cho ${city}…` : "Đang tạo lịch trình…";
 
   return (
-    <section className="mx-auto max-w-3xl px-4 py-14 sm:px-6">
-      <div className="card animate-fade-up p-6 sm:p-8">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-white">
-            <IconSparkles size={19} />
-          </span>
-          <div>
-            <h2 className="text-[15px] font-semibold text-slate-900">
-              Đang điều phối Multi-Agent Pipeline
-            </h2>
-            <p className="text-xs text-slate-500">
-              6 giai đoạn Neuro-Symbolic · Chống hallucination tuyệt đối
-            </p>
-          </div>
+    <section className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
+      <div className="card animate-fade-up p-8 text-center sm:p-10 shadow-sm border border-slate-200">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50 text-brand-600 mb-4 ring-8 ring-brand-50/50">
+          <Spinner className="h-7 w-7 text-brand-600" />
         </div>
-
-        <ol className="mt-6 space-y-3">
-          {steps.map((s, i) => (
-            <li key={s} className="flex items-center gap-3">
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold text-brand-700">
-                {i + 1}
-              </span>
-              <span className="text-sm text-slate-600">{s}</span>
-              <span
-                className="ml-auto h-1.5 w-1.5 animate-pulse-soft rounded-full bg-brand-500"
-                style={{ animationDelay: `${i * 0.15}s` }}
-              />
-            </li>
-          ))}
-        </ol>
+        <h2 className="text-lg font-bold text-slate-900 sm:text-xl">
+          {title}
+        </h2>
+        <p className="mx-auto mt-2 text-sm leading-relaxed text-slate-600 max-w-md">
+          Hệ thống đang tìm kiếm địa điểm phù hợp trong cơ sở dữ liệu và sắp xếp lịch trình tối ưu. Quá trình này có thể mất vài giây.
+        </p>
       </div>
     </section>
   );
@@ -1729,9 +1818,9 @@ function buildStats(result: PlannerResult | null): StatItem[] {
       hint: "Agent 3 rà soát độc lập",
     },
     {
-      label: "Bịa đặt bị chặn",
+      label: "Lọc địa điểm lạ",
       value: s.hallucinations,
-      hint: "Closed-World Validator",
+      hint: "Bộ kiểm tra dữ liệu",
       tone: s.hallucinations > 0 ? "warn" : "good",
     },
     {

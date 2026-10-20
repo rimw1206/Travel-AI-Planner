@@ -194,6 +194,27 @@ const statusSchema = z.object({
   status: z.enum(["PENDING", "APPROVED", "REJECTED"]),
 });
 
+/** Tính lại điểm rating trung bình cho địa điểm dựa trên các đánh giá ĐÃ DUYỆT (APPROVED) */
+export async function syncPlaceRating(placeId: string): Promise<number | null> {
+  try {
+    const stats = await prisma.review.aggregate({
+      where: { placeId, status: "APPROVED" },
+      _avg: { rating: true },
+      _count: { rating: true },
+    });
+
+    const avg = stats._avg.rating !== null ? Math.round(stats._avg.rating * 10) / 10 : null;
+    await prisma.place.update({
+      where: { id: placeId },
+      data: { rating: avg },
+    });
+    return avg;
+  } catch (err) {
+    console.error("Lỗi đồng bộ rating địa điểm:", err);
+    return null;
+  }
+}
+
 /** PATCH /api/admin/reviews/:id/status — duyệt / từ chối đánh giá */
 export const adminSetReviewStatus = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -210,6 +231,9 @@ export const adminSetReviewStatus = async (req: Request, res: Response, next: Ne
       data: { status: parsed.data.status },
       include: reviewInclude,
     });
+
+    // Tự động tính toán lại rating của địa điểm từ các đánh giá đã duyệt
+    await syncPlaceRating(review.placeId);
 
     res.json({ data: toReviewDto(updated) });
   } catch (error) {

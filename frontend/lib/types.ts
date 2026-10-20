@@ -187,6 +187,7 @@ export interface Place {
   latitude?: number | null;
   longitude?: number | null;
   description?: string | null;
+  openingHours?: string | { open?: string; close?: string; daysOpen?: string[] } | null;
   images?: Array<PlaceImage | string> | null;
   tags: string[];
   /** 1-4, lọc thô ban đầu / fallback */
@@ -196,7 +197,7 @@ export interface Place {
   priceSource?: PriceSource | null;
   priceUpdatedAt?: string | null;
   rating?: number | null;
-  /** extra field cho UI — backend chưa tính, mock bổ sung */
+  /** extra field cho UI — backend tính từ reviews APPROVED */
   reviewCount?: number;
   popularity?: number;
   createdAt?: string;

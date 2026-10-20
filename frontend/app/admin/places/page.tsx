@@ -7,9 +7,6 @@ import {
   IconPlus,
   IconUpload,
   IconShield,
-  IconCamera,
-  IconPin,
-  IconTrash,
 } from "../../../components/Icons";
 import { CITIES } from "../../../lib/mockPlaces";
 import { apiFetch } from "../../../lib/auth";
@@ -26,18 +23,34 @@ import { compressImageFile } from "../../../lib/imageUtils";
  * role ADMIN; đọc thì công khai.
  */
 
-/** Chỉ gửi các field có trong model Place — Prisma từ chối field lạ. */
+/** Chỉ gửi các field cho phép trong whitelist — slug và rating do server tự động xử lý. */
 function toPayload(p: Place) {
   return {
     name: p.name.trim(),
-    slug: p.slug?.trim() || undefined,
     category: p.category,
     city: p.city,
     address: p.address?.trim() || null,
+    openingHours: p.openingHours
+      ? typeof p.openingHours === "string"
+        ? p.openingHours.trim()
+        : JSON.stringify(p.openingHours)
+      : null,
     latitude: p.latitude != null && !isNaN(Number(p.latitude)) ? Number(p.latitude) : null,
     longitude: p.longitude != null && !isNaN(Number(p.longitude)) ? Number(p.longitude) : null,
     description: p.description?.trim() || null,
-    images: p.images ?? [],
+    images: Array.isArray(p.images)
+      ? p.images
+          .map((img: any) => {
+            if (typeof img === "string") {
+              return { url: img.trim(), caption: null };
+            }
+            return {
+              url: String(img?.url || "").trim(),
+              caption: img?.caption ? String(img.caption).trim() : null,
+            };
+          })
+          .filter((img) => Boolean(img.url))
+      : [],
     tags: p.tags ?? [],
     priceLevel: p.priceLevel ?? 1,
     avgPriceVnd: p.avgPriceVnd ?? 0,
@@ -433,15 +446,19 @@ function PlaceForm({
               />
             </Field>
 
-            <Field label="Đánh giá">
+            <Field label="Giờ mở cửa (Opening Hours)">
               <input
-                type="number"
-                min={0}
-                max={5}
-                step={0.1}
+                type="text"
                 className="field"
-                value={form.rating ?? 0}
-                onChange={(e) => set("rating", Number(e.target.value))}
+                value={
+                  typeof form.openingHours === "string"
+                    ? form.openingHours
+                    : form.openingHours
+                    ? JSON.stringify(form.openingHours)
+                    : ""
+                }
+                onChange={(e) => set("openingHours", e.target.value)}
+                placeholder="Ví dụ: 07:30 - 22:00 hoặc Mở cả ngày"
               />
             </Field>
           </div>
@@ -577,10 +594,18 @@ function PlaceForm({
               <div className="grid grid-cols-3 gap-2 pt-2">
                 {form.images.map((img: any, i: number) => {
                   const url = typeof img === "string" ? img : img?.url;
+                  const caption = typeof img === "object" ? img?.caption : "";
                   return (
-                    <div key={i} className="group relative h-20 rounded-lg overflow-hidden border border-slate-200">
+                    <div
+                      key={i}
+                      className="group relative h-24 rounded-lg overflow-hidden border border-slate-200 bg-slate-100"
+                    >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={url} alt={`Ảnh ${i + 1}`} className="h-full w-full object-cover" />
+                      <img
+                        src={url}
+                        alt={caption || `Ảnh ${i + 1}`}
+                        className="h-full w-full object-cover"
+                      />
                       <button
                         type="button"
                         onClick={() => {
@@ -588,11 +613,16 @@ function PlaceForm({
                           cur.splice(i, 1);
                           set("images", cur);
                         }}
-                        className="absolute top-1 right-1 h-5 w-5 bg-rose-600 text-white rounded-full flex items-center justify-center text-xs opacity-80 hover:opacity-100"
+                        className="absolute top-1 right-1 h-5 w-5 bg-slate-900/70 hover:bg-rose-600 text-white rounded-full flex items-center justify-center text-xs transition-colors shadow-sm"
                         title="Xóa ảnh"
                       >
                         ✕
                       </button>
+                      {caption && (
+                        <div className="absolute inset-x-0 bottom-0 bg-slate-900/60 px-1.5 py-0.5 truncate text-[10px] text-white">
+                          {caption}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

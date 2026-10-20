@@ -82,7 +82,7 @@ export default function PlaceCard({ place }: { place: Place }) {
     Array.isArray(place.images) && place.images.length > 0
       ? typeof place.images[0] === "string"
         ? place.images[0]
-        : (place.images[0] as any)?.url
+        : (place.images[0] as any)?.url || null
       : null;
 
   return (

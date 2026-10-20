@@ -1,6 +1,126 @@
 import { Request, Response, NextFunction } from 'express';
+import { z } from 'zod';
 import { prisma } from '../db/prismaClient';
-import { Prisma, PlaceCategory } from '@prisma/client';
+import { Prisma, PlaceCategory, PriceSource } from '@prisma/client';
+
+/**
+ * Chuyển đổi tên tiếng Việt có dấu thành slug URL thân thiện
+ */
+export function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)+/g, '');
+}
+
+/**
+ * Tạo slug duy nhất tự động trên máy chủ, tránh trùng lặp
+ */
+export async function generateUniqueSlug(name: string, currentPlaceId?: string): Promise<string> {
+  const baseSlug = slugify(name) || 'dia-diem';
+  let candidate = baseSlug;
+  let counter = 1;
+
+  while (true) {
+    const existing = await prisma.place.findFirst({
+      where: {
+        slug: candidate,
+        ...(currentPlaceId ? { id: { not: currentPlaceId } } : {}),
+      },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      return candidate;
+    }
+
+    counter++;
+    candidate = `${baseSlug}-${counter}`;
+  }
+}
+
+export interface NormalizedPlaceImage {
+  url: string;
+  caption: string | null;
+}
+
+export function normalizeImages(rawImages: any[] | null | undefined): NormalizedPlaceImage[] | null {
+  if (rawImages === undefined) return null;
+  if (!rawImages || !Array.isArray(rawImages)) return [];
+
+  return rawImages
+    .map((img) => {
+      if (typeof img === 'string') {
+        return {
+          url: img.trim(),
+          caption: null,
+        };
+      }
+      return {
+        url: String(img?.url || '').trim(),
+        caption: img?.caption ? String(img.caption).trim() : null,
+      };
+    })
+    .filter((img) => Boolean(img.url));
+}
+
+// ======================== Validation Schemas (Zod) ========================
+
+const placeImageInputSchema = z.union([
+  z.string().trim().min(1, 'URL ảnh không được để trống'),
+  z.object({
+    url: z.string().trim().min(1, 'URL ảnh không được để trống'),
+    caption: z.string().trim().max(255).optional().nullable(),
+  }),
+]);
+
+const openingHoursInputSchema = z.union([
+  z.string().trim().max(255, 'Giờ mở cửa tối đa 255 ký tự'),
+  z.record(z.any()),
+]).optional().nullable();
+
+/**
+ * Schema tạo địa điểm mới — Whitelist nghiêm ngặt, từ chối mọi trường lạ
+ */
+export const createPlaceSchema = z.object({
+  name: z.string({ required_error: 'Tên địa điểm là bắt buộc' }).trim().min(1, 'Tên không được để trống').max(255, 'Tên tối đa 255 ký tự'),
+  category: z.nativeEnum(PlaceCategory, { errorMap: () => ({ message: 'Danh mục không hợp lệ' }) }),
+  city: z.string({ required_error: 'Thành phố là bắt buộc' }).trim().min(1, 'Thành phố không được để trống').max(100, 'Thành phố tối đa 100 ký tự'),
+  address: z.string().trim().max(500, 'Địa chỉ tối đa 500 ký tự').optional().nullable(),
+  latitude: z.number().min(-90, 'Vĩ độ từ -90 đến 90').max(90, 'Vĩ độ từ -90 đến 90').optional().nullable(),
+  longitude: z.number().min(-180, 'Kinh độ từ -180 đến 180').max(180, 'Kinh độ từ -180 đến 180').optional().nullable(),
+  description: z.string().trim().max(5000, 'Mô tả tối đa 5000 ký tự').optional().nullable(),
+  openingHours: openingHoursInputSchema,
+  priceLevel: z.number().int().min(1, 'Mức giá từ 1 đến 4').max(4, 'Mức giá từ 1 đến 4').optional().nullable(),
+  avgPriceVnd: z.number().int().min(0, 'Giá không được âm').max(2_000_000_000, 'Giá tối đa 2 tỷ VND').optional().nullable(),
+  priceSource: z.nativeEnum(PriceSource, { errorMap: () => ({ message: 'Nguồn giá không hợp lệ' }) }).optional().nullable(),
+  tags: z.array(z.string().trim().min(1).max(50)).max(30, 'Tối đa 30 nhãn').optional(),
+  images: z.array(placeImageInputSchema).max(50, 'Tối đa 50 ảnh').optional().nullable(),
+}).strict({ message: 'Chứa trường không được phép chỉnh sửa hoặc không tồn tại' });
+
+/**
+ * Schema cập nhật địa điểm — Chỉ các trường trong whitelist, không nhận rating/slug trực tiếp
+ */
+export const updatePlaceSchema = z.object({
+  name: z.string().trim().min(1, 'Tên không được để trống').max(255, 'Tên tối đa 255 ký tự').optional(),
+  category: z.nativeEnum(PlaceCategory, { errorMap: () => ({ message: 'Danh mục không hợp lệ' }) }).optional(),
+  city: z.string().trim().min(1, 'Thành phố không được để trống').max(100, 'Thành phố tối đa 100 ký tự').optional(),
+  address: z.string().trim().max(500, 'Địa chỉ tối đa 500 ký tự').optional().nullable(),
+  latitude: z.number().min(-90, 'Vĩ độ từ -90 đến 90').max(90, 'Vĩ độ từ -90 đến 90').optional().nullable(),
+  longitude: z.number().min(-180, 'Kinh độ từ -180 đến 180').max(180, 'Kinh độ từ -180 đến 180').optional().nullable(),
+  description: z.string().trim().max(5000, 'Mô tả tối đa 5000 ký tự').optional().nullable(),
+  openingHours: openingHoursInputSchema,
+  priceLevel: z.number().int().min(1, 'Mức giá từ 1 đến 4').max(4, 'Mức giá từ 1 đến 4').optional().nullable(),
+  avgPriceVnd: z.number().int().min(0, 'Giá không được âm').max(2_000_000_000, 'Giá tối đa 2 tỷ VND').optional().nullable(),
+  priceSource: z.nativeEnum(PriceSource, { errorMap: () => ({ message: 'Nguồn giá không hợp lệ' }) }).optional().nullable(),
+  tags: z.array(z.string().trim().min(1).max(50)).max(30, 'Tối đa 30 nhãn').optional(),
+  images: z.array(placeImageInputSchema).max(50, 'Tối đa 50 ảnh').optional().nullable(),
+}).strict({ message: 'Chứa trường không được phép chỉnh sửa (slug và rating được hệ thống tự động quản lý)' });
+
+// ======================== Controllers ========================
 
 export const listPlaces = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -35,8 +155,6 @@ export const listPlaces = async (req: Request, res: Response, next: NextFunction
       where.name = { contains: search, mode: 'insensitive' };
     }
 
-    // Postgres mặc định NULLS FIRST khi DESC, nên nếu không ép null xuống cuối
-    // thì "-rating"/"avgPriceVnd" sẽ trả về hàng loạt bản ghi chưa có dữ liệu.
     const orderBy: Prisma.PlaceOrderByWithRelationInput = {};
     const desc = sort.startsWith('-');
     const field = desc ? sort.substring(1) : sort;
@@ -46,7 +164,7 @@ export const listPlaces = async (req: Request, res: Response, next: NextFunction
     if (field === 'popularity' || field === 'rating') {
       orderBy.rating = { sort: dir, nulls };
     } else if (field === 'createdAt') {
-      orderBy.createdAt = dir; // createdAt luôn có giá trị nên không cần nulls
+      orderBy.createdAt = dir;
     } else if (field === 'avgPriceVnd') {
       orderBy.avgPriceVnd = { sort: dir, nulls };
     }
@@ -91,19 +209,19 @@ export const findNearbyPlaces = async (req: Request, res: Response, next: NextFu
         latitude: { gte: lat - maxDeg, lte: lat + maxDeg },
         longitude: { gte: lng - maxDeg, lte: lng + maxDeg },
       },
-      take: 100
+      take: 100,
     });
     
     const R = 6371e3;
-    const d2r = Math.PI/180;
+    const d2r = Math.PI / 180;
     const filtered = rawPlaces.filter(p => {
       if (!p.latitude || !p.longitude) return false;
       const dLat = (p.latitude - lat) * d2r;
       const dLng = (p.longitude - lng) * d2r;
-      const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
-                Math.cos(lat*d2r) * Math.cos(p.latitude*d2r) *
-                Math.sin(dLng/2) * Math.sin(dLng/2);
-      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+      const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(lat * d2r) * Math.cos(p.latitude * d2r) *
+                Math.sin(dLng / 2) * Math.sin(dLng / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
       return R * c <= maxDistance;
     }).slice(0, 20);
 
@@ -116,89 +234,136 @@ export const findNearbyPlaces = async (req: Request, res: Response, next: NextFu
 export const getPlace = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { idOrSlug } = req.params;
-    let place;
 
-    if (idOrSlug.match(/^[0-9a-fA-F]{24,25}$/) || idOrSlug.startsWith('c')) {
-      place = await prisma.place.findFirst({
-        where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] }
-      });
-    } else {
-      place = await prisma.place.findFirst({
-        where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] }
-      });
-    }
+    const place = await prisma.place.findFirst({
+      where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] },
+      include: {
+        _count: {
+          select: {
+            reviews: { where: { status: 'APPROVED' } },
+          },
+        },
+      },
+    });
 
     if (!place) {
       return res.status(404).json({ error: 'Destination not found' });
     }
 
-    res.json({ data: place });
+    const { _count, ...rest } = place;
+    res.json({
+      data: {
+        ...rest,
+        reviewCount: _count?.reviews ?? 0,
+      },
+    });
   } catch (error) {
     next(error);
   }
 };
 
+/**
+ * POST /api/destinations — Tạo mới địa điểm (Chỉ Admin)
+ * Slug được máy chủ tự sinh từ Tên địa điểm. Rating do đánh giá sinh ra, không nhận từ client.
+ */
 export const createPlace = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const data = req.body;
-    if (!data.slug && data.name) {
-      data.slug = data.name
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/đ/g, 'd')
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)/g, '');
+    const parsed = createPlaceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstError = parsed.error.issues[0];
+      return res.status(400).json({
+        error: firstError ? `${firstError.path.join('.')}: ${firstError.message}` : 'Dữ liệu không hợp lệ',
+        details: parsed.error.issues,
+      });
     }
-    const place = await prisma.place.create({ data });
+
+    const { images, openingHours, ...validData } = parsed.data;
+    const slug = await generateUniqueSlug(validData.name);
+    const normalizedImages = normalizeImages(images);
+
+    const place = await prisma.place.create({
+      data: {
+        ...validData,
+        slug,
+        openingHours: openingHours ? (openingHours as any) : Prisma.DbNull,
+        images: normalizedImages ? (normalizedImages as any) : Prisma.DbNull,
+        rating: null, // Rating được tính từ đánh giá, không gán tùy ý khi tạo
+      },
+    });
+
     res.status(201).json({ data: place });
   } catch (error) {
     next(error);
   }
 };
 
+/**
+ * PUT /api/destinations/:id — Cập nhật địa điểm (Chỉ Admin)
+ * Chỉ chấp nhận các trường trong whitelist.
+ * Slug được máy chủ cập nhật tự động nếu đổi tên.
+ * Rating tính từ đánh giá, không nhận từ client.
+ */
 export const updatePlace = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
-    const body = req.body;
 
-    const data: Prisma.PlaceUpdateInput = {};
-    if (typeof body.name === 'string') data.name = body.name.trim();
-    if (typeof body.slug === 'string') data.slug = body.slug.trim();
-    if (body.category && Object.values(PlaceCategory).includes(body.category)) {
-      data.category = body.category as PlaceCategory;
+    const existingPlace = await prisma.place.findUnique({
+      where: { id },
+    });
+    if (!existingPlace) {
+      return res.status(404).json({ error: 'Không tìm thấy địa điểm để cập nhật' });
     }
-    if (typeof body.city === 'string') data.city = body.city.trim();
-    if (body.address !== undefined) data.address = body.address ? String(body.address).trim() : null;
-    if (body.latitude !== undefined) {
-      data.latitude = body.latitude === null || body.latitude === '' ? null : Number(body.latitude);
+
+    const parsed = updatePlaceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstError = parsed.error.issues[0];
+      return res.status(400).json({
+        error: firstError ? `${firstError.path.join('.')}: ${firstError.message}` : 'Dữ liệu không hợp lệ',
+        details: parsed.error.issues,
+      });
     }
-    if (body.longitude !== undefined) {
-      data.longitude = body.longitude === null || body.longitude === '' ? null : Number(body.longitude);
+
+    const updateData: Prisma.PlaceUpdateInput = {};
+    const input = parsed.data;
+
+    // 1. Cập nhật tên và tự động sinh slug mới trên máy chủ nếu tên thay đổi
+    if (input.name !== undefined) {
+      updateData.name = input.name;
+      if (input.name !== existingPlace.name) {
+        updateData.slug = await generateUniqueSlug(input.name, existingPlace.id);
+      }
     }
-    if (body.description !== undefined) {
-      data.description = body.description ? String(body.description).trim() : null;
+
+    // 2. Các trường thông tin cơ bản
+    if (input.category !== undefined) updateData.category = input.category;
+    if (input.city !== undefined) updateData.city = input.city;
+    if (input.address !== undefined) updateData.address = input.address;
+    if (input.latitude !== undefined) updateData.latitude = input.latitude;
+    if (input.longitude !== undefined) updateData.longitude = input.longitude;
+    if (input.description !== undefined) updateData.description = input.description;
+    if (input.openingHours !== undefined) {
+      updateData.openingHours = input.openingHours ? (input.openingHours as any) : Prisma.DbNull;
     }
-    if (body.images !== undefined) data.images = body.images;
-    if (Array.isArray(body.tags)) data.tags = body.tags;
-    if (body.priceLevel !== undefined) {
-      data.priceLevel = body.priceLevel === null ? null : Number(body.priceLevel);
+
+    // 3. Mức giá và chi phí
+    if (input.priceLevel !== undefined) updateData.priceLevel = input.priceLevel;
+    if (input.avgPriceVnd !== undefined) updateData.avgPriceVnd = input.avgPriceVnd;
+    if (input.priceSource !== undefined) updateData.priceSource = input.priceSource;
+
+    // 4. Nhãn tags
+    if (input.tags !== undefined) updateData.tags = input.tags;
+
+    // 5. Cấu trúc ảnh (nhiều ảnh gồm ảnh bìa và các ảnh chi tiết)
+    if (input.images !== undefined) {
+      const normalizedImages = normalizeImages(input.images);
+      updateData.images = normalizedImages ? (normalizedImages as any) : Prisma.DbNull;
     }
-    if (body.avgPriceVnd !== undefined) {
-      data.avgPriceVnd = body.avgPriceVnd === null ? null : Number(body.avgPriceVnd);
-    }
-    if (body.priceSource !== undefined) data.priceSource = body.priceSource;
-    if (body.rating !== undefined) {
-      data.rating = body.rating === null ? null : Number(body.rating);
-    }
-    if (body.openingHours !== undefined) data.openingHours = body.openingHours;
-    if (body.features !== undefined) data.features = body.features;
-    if (body.details !== undefined) data.details = body.details;
 
     const place = await prisma.place.update({
       where: { id },
-      data,
+      data: updateData,
     });
+
     res.json({ data: place });
   } catch (error) {
     next(error);

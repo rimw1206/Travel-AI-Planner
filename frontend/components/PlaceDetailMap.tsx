@@ -274,14 +274,7 @@ export default function PlaceDetailMap({
 
       <div ref={mapContainerRef} className={`w-full ${className} z-0`} />
 
-      {!hasCoords && (
-        <div className="absolute inset-x-3 bottom-12 z-10 rounded-lg border border-amber-200 bg-amber-50/95 p-2.5 text-xs text-amber-900 shadow-sm backdrop-blur-sm">
-          <p className="font-semibold">Toạ độ chi tiết chưa được cập nhật</p>
-          <p className="mt-0.5 text-[11px] text-amber-800">
-            Đang hiển thị vị trí trung tâm {place.city}. Bạn có thể cập nhật toạ độ GPS chính xác trong phần Chỉnh sửa.
-          </p>
-        </div>
-      )}
+
 
       {isPickingMode && (
         <div className="absolute inset-x-3 bottom-12 z-10 flex items-center justify-between rounded-lg border border-brand-200 bg-white/95 px-3 py-2 text-xs text-brand-900 shadow-md backdrop-blur-sm">
