@@ -205,11 +205,16 @@ export async function buildPlacePool(intent: ExtractedIntent): Promise<PlacePool
   }
 
   const d = Math.max(1, intent.days);
+  // Cung cấp đủ địa điểm độc nhất cho mọi số ngày (1 đến 14 ngày), tránh thiếu quán ăn khi loại trùng lặp
+  const maxMain = 2 * d + 4;              // Cần 2*d bữa chính + 4 quán dự phòng (VD: 7 ngày = 18 quán, 14 ngày = 32 quán)
+  const maxCafe = Math.ceil(1.5 * d) + 3; // Bữa sáng + ăn vặt
+  const maxAttr = Math.ceil(2.5 * d) + 4; // Hoạt động tham quan các buổi
+
   return {
     hotels: hotels.slice(0, Math.min(4, hotels.length)),
-    mainDining: mainDining.slice(0, Math.min(8 * d, mainDining.length)),
-    cafeAndSnacks: cafeAndSnacks.slice(0, Math.min(6 * d, cafeAndSnacks.length)),
-    attractions: attractions.slice(0, Math.min(8 * d, attractions.length)),
+    mainDining: mainDining.slice(0, Math.min(maxMain, mainDining.length)),
+    cafeAndSnacks: cafeAndSnacks.slice(0, Math.min(maxCafe, cafeAndSnacks.length)),
+    attractions: attractions.slice(0, Math.min(maxAttr, attractions.length)),
   };
 }
 

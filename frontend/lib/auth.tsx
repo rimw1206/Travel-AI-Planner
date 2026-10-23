@@ -17,7 +17,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { clearActiveTripStorage, updateActiveTripOwner } from "./tripStorage";
+import { clearActiveTripStorage, updateActiveTripOwner, getGuestToken } from "./tripStorage";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api";
@@ -65,6 +65,8 @@ export async function apiFetch<T = unknown>(
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
+  const guestToken = getGuestToken();
+  if (guestToken) headers["x-guest-token"] = guestToken;
   if (json !== undefined) headers["Content-Type"] = "application/json";
 
   const res = await fetch(`${API_BASE_URL}${path}`, {

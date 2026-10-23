@@ -91,7 +91,7 @@ export async function runPlanner(
       const slotList = t.slots
         .map(
           (s) =>
-            `        {"slot": "${s.slot}", "placeId": "COPY_EXACT_ID_FROM_POOL", "note": "ghi chú ngắn 5 từ"}`
+            `        {"slot": "${s.slot}", "placeId": "COPY_EXACT_ID_FROM_POOL", "note": "ghi chú"}`
         )
         .join(",\n");
       return `    {\n      "dayIndex": ${t.dayIndex},\n      "theme": "Chủ đề Ngày ${t.dayIndex}",\n      "assignments": [\n${slotList}\n      ]\n    }`;
@@ -136,10 +136,6 @@ ${slotDesc}
 
 ═══ OUTPUT FORMAT (CHỈ TRẢ VỀ JSON THUẦN, KHÔNG MARKDOWN, ĐỦ ${intent.days} NGÀY) ═══
 {
-  "thoughtProcess": {
-    "intentAnalysis": "Tóm tắt: ${intent.days} ngày, các yêu cầu đặc biệt của khách",
-    "selfReviewNotes": "Tự rà soát: Đã điền đủ ${intent.days} ngày chưa? Các slot bắt buộc đã có đúng ID chưa?"
-  },
   "title": "Tên chuyến đi hấp dẫn ngắn gọn",
   "days": [
 ${expectedDaysSkeleton}

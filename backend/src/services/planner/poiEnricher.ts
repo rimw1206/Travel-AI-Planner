@@ -347,21 +347,28 @@ export function formatCandidateWithFeatures(
   isMealMatch: boolean = false
 ): string {
   const feat = inferPlaceFeatures(place);
-  const stars = isMustVisit ? " ⭐⭐ (BẮT BUỘC/ƯU TIÊN CAO)" : isMealMatch ? " ⭐" : "";
+  const stars = isMustVisit ? " ⭐⭐(BẮT BUỘC)" : isMealMatch ? " ⭐" : "";
   
   const timeLabels = feat.best_time
     .map((t) => (t === "morning" ? "Sáng" : t === "afternoon" ? "Chiều" : "Tối"))
     .join("/");
 
-  const parts = [
-    `    ${place.id}  "${place.name}"`,
-    `[${place.tags.join(",")}]${stars}`,
-    `| Khung giờ vàng: [${timeLabels}]`,
-  ];
+  // Lọc bỏ các tag chung chung, giữ tối đa 3 tag nhận diện đặc trưng
+  const GENERIC_TAGS = new Set([
+    "point_of_interest",
+    "establishment",
+    "tourist_attraction",
+    "vietnam",
+    "vietnamese",
+    "food",
+    "place_of_worship",
+  ]);
+  const cleanTags = (place.tags || [])
+    .filter((t) => !GENERIC_TAGS.has(t.toLowerCase()))
+    .slice(0, 3)
+    .join(",");
 
-  if (feat.highlights) {
-    parts.push(`| Điểm nhấn: ${feat.highlights}`);
-  }
+  const tagPart = cleanTags ? ` [${cleanTags}]` : "";
 
-  return parts.join(" ");
+  return `    ${place.id} "${place.name}"${tagPart} | Giờ: [${timeLabels}]${stars}`;
 }

@@ -8,6 +8,8 @@ import { apiFetch } from "../lib/auth";
 interface ChatMessage {
   role: "user" | "ai";
   text: string;
+  requiresConfirmation?: boolean;
+  summary?: string;
 }
 
 interface TripPayload {
@@ -60,6 +62,7 @@ export default function AIChatSidebar({
 }) {
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
+  const [pendingAction, setPendingAction] = useState<any>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: "ai",
@@ -72,6 +75,46 @@ export default function AIChatSidebar({
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isTyping]);
+
+  const handleConfirmAction = (confirmed: boolean) => {
+    if (!pendingAction || isTyping) return;
+    setIsTyping(true);
+
+    apiFetch<{
+      data: {
+        response: string;
+        applied?: boolean;
+        requiresConfirmation?: boolean;
+        pendingAction?: any;
+        itinerary?: TripPayload;
+      };
+    }>("/planner/chat", {
+      method: "POST",
+      json: {
+        message: confirmed ? "Xác nhận đồng ý thay đổi" : "Hủy thao tác",
+        confirmed,
+        pendingAction,
+        itineraryId: itineraryId ?? undefined,
+      },
+    })
+      .then((res) => {
+        setMessages((prev) => [...prev, { role: "ai", text: res.data.response }]);
+        setPendingAction(null);
+        if (res.data.itinerary && onTripUpdated) {
+          onTripUpdated(res.data.itinerary);
+        }
+      })
+      .catch((error) => {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: "ai",
+            text: `Lỗi: ${error instanceof Error ? error.message : "không xác định"}.`,
+          },
+        ]);
+      })
+      .finally(() => setIsTyping(false));
+  };
 
   const send = (raw: string) => {
     const text = raw.trim();
@@ -87,13 +130,41 @@ export default function AIChatSidebar({
     }));
 
     apiFetch<{
-      data: { response: string; applied?: boolean; itinerary?: TripPayload };
+      data: {
+        response: string;
+        applied?: boolean;
+        requiresConfirmation?: boolean;
+        pendingAction?: any;
+        summary?: string;
+        itinerary?: TripPayload;
+      };
     }>("/planner/chat", {
       method: "POST",
-      json: { message: text, history, itineraryId: itineraryId ?? undefined },
+      json: {
+        message: text,
+        history,
+        itineraryId: itineraryId ?? undefined,
+        pendingAction: pendingAction || undefined,
+      },
     })
       .then((res) => {
-        setMessages((prev) => [...prev, { role: "ai", text: res.data.response }]);
+        const isConfirm = Boolean(res.data.requiresConfirmation && res.data.pendingAction);
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: "ai",
+            text: res.data.response,
+            requiresConfirmation: isConfirm,
+            summary: res.data.summary,
+          },
+        ]);
+
+        if (isConfirm) {
+          setPendingAction(res.data.pendingAction);
+        } else {
+          setPendingAction(null);
+        }
+
         if (res.data.itinerary && onTripUpdated) {
           onTripUpdated(res.data.itinerary);
         }
@@ -158,7 +229,46 @@ export default function AIChatSidebar({
                   : "rounded-bl-xs border border-slate-200/80 bg-white text-slate-800"
               }`}
             >
-              {msg.text}
+              <div>{msg.text}</div>
+
+              {/* Action Box xác nhận nếu tin nhắn này yêu cầu confirm */}
+              {msg.role === "ai" &&
+                msg.requiresConfirmation &&
+                i === messages.length - 1 &&
+                pendingAction && (
+                  <div className="mt-2.5 rounded-xl border border-amber-200/90 bg-amber-50/90 p-2.5 text-amber-950 shadow-2xs">
+                    <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-amber-900">
+                      <span className="flex h-4 w-4 items-center justify-center rounded-full bg-amber-200 text-[10px] font-bold text-amber-900">
+                        !
+                      </span>
+                      <span>Xác nhận thay đổi lịch trình</span>
+                    </div>
+                    {msg.summary && (
+                      <p className="mt-1 text-[11.5px] font-semibold text-amber-800">
+                        {msg.summary}
+                      </p>
+                    )}
+                    <div className="mt-2 flex items-center gap-2">
+                      <button
+                        onClick={() => handleConfirmAction(true)}
+                        disabled={isTyping}
+                        className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                        Đồng ý thay đổi
+                      </button>
+                      <button
+                        onClick={() => handleConfirmAction(false)}
+                        disabled={isTyping}
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                      >
+                        Hủy
+                      </button>
+                    </div>
+                  </div>
+                )}
             </div>
 
             {msg.role === "user" && (

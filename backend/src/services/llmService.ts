@@ -17,7 +17,7 @@ const GEMINI_KEY = process.env.GEMINI_API_KEY || "";
  * model trên Colab có thể chết/treo vô hạn. Không timeout → request /generate
  * treo mãi (đã gặp thực tế: 300s không phản hồi).
  */
-const LLM_TIMEOUT_MS = parseInt(process.env.LLM_TIMEOUT_MS || "60000", 10);
+const LLM_TIMEOUT_MS = parseInt(process.env.LLM_TIMEOUT_MS || "120000", 10);
 
 // Dynamic import vì @gradio/client có thể chưa cài
 let gradioClient: any = null;
@@ -27,7 +27,7 @@ let gradioClient: any = null;
  * COLAB_COOLDOWN_MS (mặc định 5 phút) — tránh mỗi request pipeline đều
  * "chờ 60s rồi mới fallback" khi model trên Colab đã chết.
  */
-const COLAB_COOLDOWN_MS = parseInt(process.env.COLAB_COOLDOWN_MS || "300000", 10);
+const COLAB_COOLDOWN_MS = parseInt(process.env.COLAB_COOLDOWN_MS || "15000", 10);
 let colabFailUntil = 0;
 
 async function getGradioClient() {
@@ -80,7 +80,7 @@ export async function callLLM(prompt: string): Promise<string> {
     } catch (err: any) {
       colabFailUntil = Date.now() + COLAB_COOLDOWN_MS;
       console.warn(
-        `⚠️  Colab call failed: ${err.message}. Dừng thử Colab ${Math.round(COLAB_COOLDOWN_MS / 60000)} phút. Trying Gemini...`
+        `⚠️  Colab call failed: ${err.message}. Dừng thử Colab ${Math.round(COLAB_COOLDOWN_MS / 1000)}s. Trying Gemini...`
       );
     }
   }

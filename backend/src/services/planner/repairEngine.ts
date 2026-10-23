@@ -511,6 +511,23 @@ export function validateAndRepair(
           }
         }
 
+        // Level 3: Nếu slot BẮT BUỘC mà cạn kiệt candidate hoàn toàn mới (chuyến đi dài ngày hơn số quán/điểm có trong DB)
+        // -> Cho phép tái sử dụng địa điểm chưa ghé trong ngày hôm nay để đảm bảo không bị bỏ trống slot bắt buộc
+        if (!fallback && slotDef.required) {
+          const usedTodayIds = new Set(activities.map((a) => a.placeId));
+          const reusable = sourcePlaces.filter(
+            (c) =>
+              !usedTodayIds.has(c.id) &&
+              checkSemanticSafe(c, slotDef.slot, intent) &&
+              !reservedForEvening(c, slotDef.slot, intent)
+          );
+          const sortedReusable = sortByProximity(reusable, refLat, refLng);
+          if (sortedReusable.length > 0) {
+            fallback = sortedReusable[0];
+            note = "Backend đề xuất (Ghé lại điểm tiêu biểu)";
+          }
+        }
+
         if (fallback) {
           place = fallback;
           usedIds.add(place.id);

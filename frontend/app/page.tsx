@@ -343,6 +343,7 @@ export default function HomePage() {
         phase: "done",
         itineraryId: newId,
         userId: user?.id,
+        guestToken: res.data.guestToken ?? null,
       });
       setSaveState("idle");
       setShareInfo(newId ? { isPublic: false, shareUrl: null } : null);
@@ -513,7 +514,30 @@ export default function HomePage() {
 
   const handleResetOriginal = () => {
     if (originalResult) {
-      setResult(JSON.parse(JSON.stringify(originalResult)));
+      const restored = JSON.parse(JSON.stringify(originalResult));
+      setResult(restored);
+      saveActiveTripProgress({
+        plan: restored,
+        prompt: message,
+        phase: "done",
+        itineraryId: itineraryId ?? undefined,
+        userId: user?.id,
+      });
+      if (itineraryId) {
+        apiFetch(`/trips/${itineraryId}`, {
+          method: "PUT",
+          json: {
+            title: restored.title,
+            city: restored.intent.city,
+            days: restored.intent.days,
+            people: restored.intent.people,
+            totalBudgetVnd: restored.budgetSummary?.totalBudgetVnd,
+            plan: toPlanPayload(restored),
+          },
+        }).catch((e) => console.warn("Lỗi sync khôi phục bản gốc lên server:", e));
+      }
+      setNotice("Đã khôi phục về lịch trình gốc do AI tạo ban đầu.");
+      setTimeout(() => setNotice(null), 4000);
     }
   };
 
@@ -606,12 +630,11 @@ export default function HomePage() {
     }
   }
 
-  /** Chat sidebar áp edit xong → thay result bằng bản mới nhất từ DB */
+  /** Chat sidebar áp edit xong → thay result bằng bản mới nhất từ DB (vẫn giữ nguyên originalResult để có thể khôi phục) */
   const handleTripUpdated = (trip: ApiTrip) => {
     const adapted = hydrateFromTrip(trip);
     skipPersistRef.current = true;
     setResult(adapted);
-    setOriginalResult(JSON.parse(JSON.stringify(adapted)));
     setSaveState("idle");
   };
 
@@ -1170,9 +1193,13 @@ export default function HomePage() {
                   {originalResult && (
                     <button
                       onClick={handleResetOriginal}
-                      className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:border-brand-300 hover:text-brand-600 transition-colors"
+                      className="group inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-brand-300 hover:text-brand-600 hover:bg-brand-50/50 transition-all shadow-xs"
                       title="Khôi phục về lịch trình gốc do AI sinh ban đầu"
                     >
+                      <svg className="h-3 w-3 text-slate-400 group-hover:text-brand-600 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                        <path d="M3 3v5h5" />
+                      </svg>
                       Khôi phục bản gốc
                     </button>
                   )}
@@ -1566,6 +1593,7 @@ function Footer() {
 interface ApiPlannerResponse {
   data: {
     itineraryId: string;
+    guestToken?: string;
     intent: PlannerResult["intent"];
     pool: PlannerResult["pool"];
     itinerary: {

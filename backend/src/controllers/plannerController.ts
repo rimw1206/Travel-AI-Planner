@@ -11,8 +11,9 @@ import {
 import {
   classifyEditIntent,
   applyItineraryEdit,
+  previewItineraryEdit,
 } from "../services/itineraryEditor";
-import { AuthUser } from "../middleware/auth";
+import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middleware/auth";
 import { cityFromMessage } from "../services/planner/intentAgent";
 import { getSystemSettings } from "../services/settingsService";
 
@@ -167,10 +168,14 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       },
     });
 
+    const isGuest = !req.user;
+    const guestToken = isGuest ? signGuestTripToken(itinerary.id) : undefined;
+
     // Response bao gồm cả validation errors, unmet requirements và metadata pipeline
     res.status(201).json({
       data: {
         itineraryId: itinerary.id,
+        guestToken,
         intent: result.intent,
         pool: result.pool,
         itinerary: result.itinerary,
@@ -243,63 +248,150 @@ export const getStatus = async (_req: Request, res: Response, next: NextFunction
 };
 
 // ============================================================
-// POST /api/planner/chat — Chat + phân loại & thực thi EditIntent
+// POST /api/planner/chat — Chat + phân loại, hỏi xác nhận & thực thi EditIntent
 // ============================================================
 export const chat = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { message, history = [], itineraryId } = req.body;
-    if (!message) {
+    const { message, history = [], itineraryId, confirmed, pendingAction } = req.body;
+    if (!message && confirmed === undefined) {
       return res.status(400).json({ error: 'Thiếu trường "message".' });
     }
 
-    // Nếu đang mở 1 lịch trình → phân loại ý định chỉnh sửa trước
+    // Nếu đang mở 1 lịch trình → xử lý xác nhận hoặc phân loại ý định chỉnh sửa
     if (itineraryId && typeof itineraryId === "string") {
       const trip = await prisma.itinerary.findUnique({
         where: { id: itineraryId },
-        select: { id: true, userId: true },
+        select: { id: true, userId: true, isPublic: true, user: { select: { email: true } } },
       });
       if (!trip) {
         return res.status(404).json({ error: "Không tìm thấy lịch trình." });
       }
-      // Chỉ chủ sở hữu (hoặc admin) mới sửa được
+      // Kiểm tra quyền chỉnh sửa: User sở hữu hoặc Khách vãng lai có guestToken hợp lệ
       const user = req.user as AuthUser | undefined;
-      if (!user || (user.role !== "ADMIN" && trip.userId !== user.id)) {
-        return res.status(403).json({ error: "Không có quyền chỉnh sửa lịch trình này" });
+      const isGuestOwner = trip.user?.email === "guest@travel.ai" && verifyGuestTripToken(req, trip.id);
+
+      if (!user) {
+        if (!isGuestOwner) {
+          return res.status(401).json({
+            error: "Vui lòng đăng nhập hoặc cung cấp guest token hợp lệ để chỉnh sửa lịch trình này",
+          });
+        }
+      } else {
+        if (trip.user?.email === "guest@travel.ai") {
+          // Chỉ cho phép claim lịch trình sang user nếu người đó có guestToken của trip (tránh cướp trip của khách khác)
+          if (!isGuestOwner && trip.isPublic === false && user.role !== "ADMIN") {
+            return res.status(403).json({ error: "Không có quyền chỉnh sửa lịch trình của khách khác" });
+          }
+          await prisma.itinerary.update({
+            where: { id: trip.id },
+            data: { userId: user.id },
+          });
+        } else if (user.role !== "ADMIN" && trip.userId !== user.id) {
+          return res.status(403).json({ error: "Không có quyền chỉnh sửa lịch trình này" });
+        }
       }
 
-      const action = await classifyEditIntent(message, history);
-      if (action.action !== "NONE") {
-        const applied = await applyItineraryEdit(itineraryId, action, message);
-        const updated = await prisma.itinerary.findUnique({
-          where: { id: itineraryId },
-          include: {
-            itineraryDays: {
-              orderBy: { dayIndex: "asc" },
-              include: {
-                items: {
-                  orderBy: { order: "asc" },
-                  include: { place: true },
+      const normMsg = (message || "").trim().toLowerCase();
+      const isAgreement =
+        confirmed === true ||
+        /^(đúng|đồng ý|dong y|xác nhận|xac nhan|ok|oke|chấp nhận|chap nhan|áp dụng|ap dung|yes|y|chuẩn|chuan|được|duoc|thực hiện|thuc hien|tiến hành|tien hanh|ừ|uh|có|co)$/i.test(normMsg) ||
+        /^(đồng ý|xác nhận|áp dụng|thực hiện|tiến hành)/i.test(normMsg);
+
+      const isRejection =
+        confirmed === false ||
+        /^(hủy|huy|thôi|thoi|không|khong|hủy bỏ|huy bo|dừng|dung|bỏ qua|bo qua|giữ nguyên|giu nguyen|no|n|cancel)$/i.test(normMsg) ||
+        /^(hủy|không áp dụng|thôi không)/i.test(normMsg);
+
+      // A. Nếu có pendingAction đang chờ xác nhận:
+      if (pendingAction && typeof pendingAction === "object" && pendingAction.action) {
+        if (isAgreement) {
+          const applied = await applyItineraryEdit(itineraryId, pendingAction, message || "Xác nhận");
+          const updated = await prisma.itinerary.findUnique({
+            where: { id: itineraryId },
+            include: {
+              itineraryDays: {
+                orderBy: { dayIndex: "asc" },
+                include: {
+                  items: {
+                    orderBy: { order: "asc" },
+                    include: { place: true },
+                  },
                 },
               },
             },
-          },
-        });
+          });
+          return res.json({
+            data: {
+              response: applied.ok
+                ? `✅ ${applied.message}`
+                : `Chưa áp dụng được: ${applied.message}`,
+              intent: applied.applied ?? pendingAction,
+              applied: applied.ok,
+              requiresConfirmation: false,
+              pendingAction: null,
+              itinerary: updated,
+              timestamp: new Date().toISOString(),
+            },
+          });
+        }
+
+        if (isRejection) {
+          return res.json({
+            data: {
+              response: "Đã hủy thao tác. Lịch trình của bạn được giữ nguyên.",
+              intent: pendingAction,
+              applied: false,
+              requiresConfirmation: false,
+              pendingAction: null,
+              timestamp: new Date().toISOString(),
+            },
+          });
+        }
+        // Nếu người dùng không đồng ý cũng không từ chối (hỏi câu khác) → bỏ qua pendingAction cũ và xử lý câu hỏi mới bên dưới
+      }
+
+      // B. Phân loại ý định tin nhắn mới:
+      const action = await classifyEditIntent(message, history);
+      if (action.action !== "NONE") {
+        // Tạo câu hỏi xác nhận kèm bản xem trước (Preview)
+        const preview = await previewItineraryEdit(itineraryId, action, message);
+        if (!preview.canApply) {
+          return res.json({
+            data: {
+              response: preview.message,
+              intent: action,
+              applied: false,
+              requiresConfirmation: false,
+              pendingAction: null,
+              timestamp: new Date().toISOString(),
+            },
+          });
+        }
+
         return res.json({
           data: {
-            response: applied.ok
-              ? applied.message
-              : `Chưa áp dụng được: ${applied.message}`,
-            intent: applied.applied ?? action,
-            applied: applied.ok,
-            itinerary: updated,
+            response: preview.message,
+            intent: action,
+            applied: false,
+            requiresConfirmation: true,
+            pendingAction: preview.action,
+            summary: preview.summary,
             timestamp: new Date().toISOString(),
           },
         });
       }
+
       // action === NONE → rơi xuống chat thường với ngữ cảnh lịch trình
       const response = await chatWithContext(message, history, { itineraryId });
       return res.json({
-        data: { response, intent: action, applied: false, timestamp: new Date().toISOString() },
+        data: {
+          response,
+          intent: action,
+          applied: false,
+          requiresConfirmation: false,
+          pendingAction: null,
+          timestamp: new Date().toISOString(),
+        },
       });
     }
 

@@ -82,3 +82,27 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   req.user = user;
   next();
 }
+
+/** Cấp token chứng nhận quyền sở hữu chuyến đi cho khách vãng lai (hạn 30 ngày) */
+export function signGuestTripToken(itineraryId: string): string {
+  return jwt.sign(
+    { itineraryId, role: "GUEST" },
+    env.jwtSecret,
+    { expiresIn: "30d" }
+  );
+}
+
+/** Kiểm tra guest token có quyền thao tác trên itineraryId này không */
+export function verifyGuestTripToken(req: Request, itineraryId: string): boolean {
+  const token =
+    (req.headers["x-guest-token"] as string) ||
+    (req.body?.guestToken as string) ||
+    (req.query?.guestToken as string);
+  if (!token) return false;
+  try {
+    const payload = jwt.verify(token, env.jwtSecret) as any;
+    return Boolean(payload && payload.role === "GUEST" && payload.itineraryId === itineraryId);
+  } catch {
+    return false;
+  }
+}

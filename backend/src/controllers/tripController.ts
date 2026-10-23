@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { randomBytes } from 'crypto';
 import { prisma } from '../db/prismaClient';
-import { AuthUser } from '../middleware/auth';
+import { AuthUser, verifyGuestTripToken } from '../middleware/auth';
 
 /**
  * Kiểm tra quyền sửa/xóa chuyến đi: chỉ chủ sở hữu hoặc admin.
@@ -13,23 +13,29 @@ async function assertCanModify(
 ): Promise<{ trip: { id: string; userId: string } } | null> {
   const trip = await prisma.itinerary.findUnique({
     where: { id: req.params.id },
-    select: { id: true, userId: true, user: { select: { email: true } } },
+    select: { id: true, userId: true, isPublic: true, user: { select: { email: true } } },
   });
   if (!trip) {
     res.status(404).json({ error: 'Trip not found' });
     return null;
   }
   const user = req.user as AuthUser | undefined;
+  const isGuestOwner = trip.user?.email === 'guest@travel.ai' && verifyGuestTripToken(req, trip.id);
+
   if (!user) {
-    // Cho phép guest chỉnh sửa/lưu chuyến đi do guest tạo
-    if (trip.user?.email === 'guest@travel.ai') {
+    // Chỉ cho phép guest chỉnh sửa chuyến đi của chính mình nếu có guestToken hợp lệ
+    if (isGuestOwner) {
       return { trip };
     }
-    res.status(401).json({ error: 'Vui lòng đăng nhập để chỉnh sửa chuyến đi này' });
+    res.status(401).json({ error: 'Vui lòng đăng nhập hoặc cung cấp guest token hợp lệ để chỉnh sửa chuyến đi này' });
     return null;
   }
-  // Nếu chuyến đi trước đó thuộc tài khoản guest, tự động chuyển quyền sở hữu sang user vừa đăng nhập
+  // Nếu chuyến đi trước đó thuộc tài khoản guest, tự động chuyển quyền sở hữu sang user vừa đăng nhập (nếu là chủ sở hữu guestToken)
   if (trip.user?.email === 'guest@travel.ai') {
+    if (!isGuestOwner && trip.isPublic === false && user.role !== 'ADMIN') {
+      res.status(403).json({ error: 'Không có quyền chỉnh sửa chuyến đi của khách khác' });
+      return null;
+    }
     await prisma.itinerary.update({
       where: { id: trip.id },
       data: { userId: user.id },
@@ -93,6 +99,7 @@ export const getTrip = async (req: Request, res: Response, next: NextFunction) =
     const trip = await prisma.itinerary.findUnique({
       where: { id: req.params.id },
       include: {
+        user: { select: { email: true } },
         itineraryDays: {
           orderBy: { dayIndex: "asc" },
           include: {
@@ -106,11 +113,12 @@ export const getTrip = async (req: Request, res: Response, next: NextFunction) =
       return res.status(404).json({ error: 'Trip not found' });
     }
 
-    // Riêng tư: chỉ owner/admin (hoặc ai cũng được nếu trip đang công khai).
-    // Không token + trip riêng tư → 404 (không tiết lộ sự tồn tại).
+    // Riêng tư: chỉ owner/admin hoặc khách vãng lai sở hữu chuyến đi đó (có guestToken)
     const user = req.user as AuthUser | undefined;
     const isOwner = user && (user.role === 'ADMIN' || trip.userId === user.id);
-    if (!isOwner && !trip.isPublic) {
+    const isGuestOwner = trip.user?.email === 'guest@travel.ai' && verifyGuestTripToken(req, trip.id);
+
+    if (!isOwner && !trip.isPublic && !isGuestOwner) {
       if (!user) {
         return res.status(404).json({ error: 'Trip not found' });
       }

@@ -12,6 +12,7 @@ export const ACTIVE_PROMPT_KEY = "tap_active_prompt";
 export const ACTIVE_PHASE_KEY = "tap_active_phase";
 export const ACTIVE_SAVED_AT_KEY = "tap_active_saved_at";
 export const ACTIVE_OWNER_KEY = "tap_active_owner_id";
+export const GUEST_TOKEN_KEY = "tap_guest_token";
 
 /** Mặc định bản nháp có hiệu lực trong 24 giờ kể từ lần cập nhật gần nhất */
 export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -23,6 +24,13 @@ export interface SavedTripProgress<T = any> {
   itineraryId: string | null;
   savedAt: number;
   ownerId: string;
+  guestToken?: string | null;
+}
+
+/** Lấy guest token nếu có */
+export function getGuestToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(GUEST_TOKEN_KEY);
 }
 
 /**
@@ -38,6 +46,7 @@ export function clearActiveTripStorage(): void {
     localStorage.removeItem(ACTIVE_PHASE_KEY);
     localStorage.removeItem(ACTIVE_SAVED_AT_KEY);
     localStorage.removeItem(ACTIVE_OWNER_KEY);
+    localStorage.removeItem(GUEST_TOKEN_KEY);
   } catch (err) {
     console.warn("Không thể dọn dẹp bộ nhớ tạm lịch trình:", err);
   }
@@ -52,12 +61,21 @@ export function saveActiveTripProgress(data: {
   phase?: "idle" | "loading" | "done";
   itineraryId?: string | null;
   userId?: string | null;
+  guestToken?: string | null;
 }): void {
   if (typeof window === "undefined") return;
   try {
     const now = Date.now();
     localStorage.setItem(ACTIVE_SAVED_AT_KEY, String(now));
     localStorage.setItem(ACTIVE_OWNER_KEY, data.userId ?? "guest");
+
+    if (data.guestToken !== undefined) {
+      if (data.guestToken) {
+        localStorage.setItem(GUEST_TOKEN_KEY, data.guestToken);
+      } else {
+        localStorage.removeItem(GUEST_TOKEN_KEY);
+      }
+    }
 
     if (data.phase !== undefined) {
       localStorage.setItem(ACTIVE_PHASE_KEY, data.phase);
@@ -150,6 +168,7 @@ export function getActiveTripProgress<T = any>(
       itineraryId,
       savedAt,
       ownerId: currentUserId ?? ownerId,
+      guestToken: localStorage.getItem(GUEST_TOKEN_KEY),
     };
   } catch (err) {
     console.warn("Lỗi khi đọc tiến trình lịch trình:", err);
