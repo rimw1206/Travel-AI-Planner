@@ -338,6 +338,7 @@ async function seedCommunity(userMap: Map<string, string>) {
         days: postData.days,
         budgetVnd: postData.budgetVnd,
         tags: postData.tags,
+        images: postData.images || [],
         featured: postData.featured,
         likes: postData.likes,
       },

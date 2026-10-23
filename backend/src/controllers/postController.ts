@@ -10,6 +10,7 @@ const postCreateSchema = z.object({
   days: z.number().int().min(1).max(30).optional(),
   budgetVnd: z.number().int().min(0).max(1_000_000_000).optional(),
   tags: z.array(z.string().trim().min(1).max(30)).max(8).optional(),
+  images: z.array(z.string().trim()).max(10).optional(),
 });
 
 const commentSchema = z.object({
@@ -30,6 +31,7 @@ function toPostDto(p: {
   budgetVnd: number;
   likes: number;
   tags: string[];
+  images?: string[];
   featured: boolean;
   createdAt: Date;
   user: { name: string | null; email: string };
@@ -52,6 +54,7 @@ function toPostDto(p: {
     /** Bài này đã được user hiện tại thích chưa (cần optionalAuth) */
     likedByMe: (p.likedBy?.length ?? 0) > 0,
     tags: p.tags,
+    images: p.images ?? [],
     featured: p.featured,
     createdAt: p.createdAt.toISOString(),
   };
@@ -118,6 +121,7 @@ export const createPost = async (req: Request, res: Response, next: NextFunction
         days: parsed.data.days ?? 1,
         budgetVnd: parsed.data.budgetVnd ?? 0,
         tags: parsed.data.tags ?? [],
+        images: parsed.data.images ?? [],
       },
       include: buildInclude(req.user!.id),
     });

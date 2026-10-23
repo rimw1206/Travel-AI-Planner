@@ -15,6 +15,7 @@ export interface SeedPost {
   days: number;
   budgetVnd: number;
   tags: string[];
+  images?: string[];
   featured: boolean;
   likes: number;
   comments: { userEmail: string; content: string }[];
@@ -35,6 +36,11 @@ Dưới đây là một số mẹo mình đúc kết được:
     days: 3,
     budgetVnd: 2300000,
     tags: ["đà lạt", "săn mây", "tiết kiệm", "ẩm thực", "check-in"],
+    images: [
+      "https://images.unsplash.com/photo-1570789210967-2cac24afeb00?w=1200&q=80",
+      "https://images.unsplash.com/photo-1528127269322-539801943592?w=1200&q=80",
+      "https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=1200&q=80"
+    ],
     featured: true,
     likes: 64,
     comments: [
@@ -71,6 +77,11 @@ Tips sống ảo: Ở Hội An các bạn nên mặc đồ tone màu trắng, be
     days: 3,
     budgetVnd: 3500000,
     tags: ["đà nẵng", "hội an", "couple", "nhiếp ảnh", "biển mỹ khê"],
+    images: [
+      "https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?w=1200&q=80",
+      "https://images.unsplash.com/photo-1583417319070-4a69db38a482?w=1200&q=80",
+      "https://images.unsplash.com/photo-1540959733332-eab4deabeeaf?w=1200&q=80"
+    ],
     featured: true,
     likes: 82,
     comments: [
@@ -102,6 +113,10 @@ Lưu ý: Đại Nội rất rộng và ít bóng râm ở sân triều nghi, m�
     days: 2,
     budgetVnd: 1800000,
     tags: ["huế", "đại nội", "lăng tẩm", "văn hóa", "di sản unesco"],
+    images: [
+      "https://images.unsplash.com/photo-1569154941061-e231b4725ef1?w=1200&q=80",
+      "https://images.unsplash.com/photo-1584551246679-0daf3d275d0f?w=1200&q=80"
+    ],
     featured: false,
     likes: 45,
     comments: [
@@ -132,6 +147,11 @@ Tổng chi phí ăn uống chỉ khoảng 350k - 400k/người mà no nê căng 
     days: 1,
     budgetVnd: 500000,
     tags: ["hà nội", "food tour", "phở bát đàn", "cà phê trứng", "ẩm thực"],
+    images: [
+      "https://images.unsplash.com/photo-1509042239860-f550ce710b93?w=1200&q=80",
+      "https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?w=1200&q=80",
+      "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=1200&q=80"
+    ],
     featured: false,
     likes: 56,
     comments: [
@@ -157,6 +177,10 @@ Tối đến nhất định phải ghé đường tháp Bà ăn bánh căn hải
     days: 3,
     budgetVnd: 3200000,
     tags: ["nha trang", "hòn mun", "lặn biển", "hải sản", "biển đảo"],
+    images: [
+      "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=1200&q=80",
+      "https://images.unsplash.com/photo-1544551763-46a013bb70d5?w=1200&q=80"
+    ],
     featured: false,
     likes: 39,
     comments: [
@@ -176,6 +200,10 @@ Khoảng 16h45 đón tàu từ bến Bạch Đằng đi bến Bình An hoặc Li
     days: 1,
     budgetVnd: 100000,
     tags: ["sài gòn", "waterbus", "hoàng hôn", "landmark 81", "bến bạch đằng"],
+    images: [
+      "https://images.unsplash.com/photo-1583417658709-322197e97495?w=1200&q=80",
+      "https://images.unsplash.com/photo-1508804185872-d7badad00f7d?w=1200&q=80"
+    ],
     featured: false,
     likes: 51,
     comments: [

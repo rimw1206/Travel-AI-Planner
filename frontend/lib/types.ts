@@ -222,6 +222,7 @@ export interface PlaceReview {
 export interface CommunityPost {
   id: string;
   title: string;
+  content?: string;
   excerpt: string;
   authorName: string;
   city: string;
@@ -233,6 +234,7 @@ export interface CommunityPost {
   /** user hiện tại đã thích bài này chưa (cần đăng nhập) */
   likedByMe?: boolean;
   tags: string[];
+  images?: string[];
   createdAt: string;
   featured: boolean;
 }

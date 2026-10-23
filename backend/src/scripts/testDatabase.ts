@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, Prisma } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
@@ -20,7 +20,7 @@ async function testDatabase() {
     const hasImages = await prisma.place.count({
       where: {
         city: c,
-        NOT: { images: { equals: null } },
+        NOT: { images: { equals: Prisma.AnyNull } },
       },
     });
     console.log(`   + ${c.padEnd(16)}: ${String(count).padStart(3)} địa điểm (có ảnh đẹp: ${hasImages})`);

@@ -32,6 +32,10 @@ import {
   IconBookmark,
   IconPlus,
   IconTrash,
+  IconPrinter,
+  IconCopy,
+  IconChevronDown,
+  IconChevronUp,
 } from "../components/Icons";
 import { EXAMPLE_PROMPTS, MOCK_PLANNER_RESULT } from "../lib/mock";
 import { apiFetch, useAuth } from "../lib/auth";
@@ -58,12 +62,6 @@ import {
 type Tab = "timeline" | "map";
 type Phase = "idle" | "loading" | "done";
 
-/**
- * Chốt chặn số ngày — GIỐNG hệt backend (plannerController.DAY_COUNT_RE)
- * "Đi Hội An", "4 người", "tháng 12" → chặn; "2 ngày", "2 đêm", "3N" → qua.
- */
-const DAY_COUNT_RE = /\d+\s*(?:ngày|ngay|đêm|dem|n\b)/i;
-
 /** Các tùy chọn chọn nhanh cho những thông tin backend hỗ trợ */
 const QUICK_OPTIONS = {
   cities: ["Đà Lạt", "Đà Nẵng", "Hội An", "Nha Trang", "Huế"],
@@ -72,14 +70,6 @@ const QUICK_OPTIONS = {
   interests: ["Cà phê & chill", "Thiên nhiên", "Ẩm thực", "Check-in", "Văn hóa"],
 };
 
-/**
- * Trang chủ: nhập yêu cầu → chạy pipeline thật (`POST /api/planner/generate`)
- * → hiển thị kết quả.
- *
- * Response thật là `{ data: { intent, pool, itinerary }, meta }` — khác shape UI
- * nên được chuyển qua `adaptPlan()`. Nếu pipeline lỗi (thiếu API key, LLM
- * không phản hồi…) thì rơi về kết quả mẫu và ghi rõ trong giao diện.
- */
 export interface ClarificationInfo {
   code: string;
   error?: string;
@@ -103,6 +93,7 @@ export default function HomePage() {
       return `${trimmed}, ${tag}`;
     });
   }
+
   const [phase, setPhase] = useState<Phase>("idle");
   const [result, setResult] = useState<PlannerResult | null>(null);
   const [originalResult, setOriginalResult] = useState<PlannerResult | null>(null);
@@ -120,6 +111,8 @@ export default function HomePage() {
     shareUrl: string | null;
   } | null>(null);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
+  const [showEngineDetails, setShowEngineDetails] = useState(false);
+
   // Bỏ qua persist lần đầu (khi result mới sinh ra từ pipeline / hydrate)
   const skipPersistRef = useRef(true);
   const prevUserRef = useRef(user);
@@ -138,13 +131,14 @@ export default function HomePage() {
     setConfirmSaveNotice(null);
     setShareInfo(null);
     setShareMsg(null);
+    setShowEngineDetails(false);
     clearActiveTripStorage();
     if (typeof window !== "undefined" && window.location.search.includes("tripId")) {
       window.history.replaceState({}, "", "/");
     }
   }, []);
 
-  // Lắng nghe sự kiện đăng xuất từ AuthContext (tất cả các trang / tab)
+  // Lắng nghe sự kiện đăng xuất từ AuthContext
   useEffect(() => {
     const handleLogoutEvent = () => {
       reset();
@@ -161,27 +155,23 @@ export default function HomePage() {
     const prevUser = prevUserRef.current;
     prevUserRef.current = user;
 
-    // Trường hợp 1: Người dùng đã đăng nhập vừa đăng xuất
     if (prevUser && !user) {
       reset();
       return;
     }
 
-    // Trường hợp 2: Đổi sang tài khoản khác (User A -> User B)
     if (prevUser && user && prevUser.id !== user.id) {
       reset();
       return;
     }
 
-    // Trường hợp 3: Khách (Guest) vừa đăng nhập -> chuyển quyền sở hữu bản nháp hiện tại
     if (!prevUser && user) {
       updateActiveTripOwner(user.id);
     }
   }, [user, reset]);
 
-  // Khôi phục lịch trình & prompt gần nhất sau khi chuyển tab / refresh hoặc mở từ My Trips
+  // Khôi phục lịch trình & prompt gần nhất
   useEffect(() => {
-    // 1. Kiểm tra tham số URL (?tripId=...) khi mở từ My Trips
     const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
     const queryTripId = urlParams?.get("tripId");
 
@@ -210,13 +200,11 @@ export default function HomePage() {
             prompt: trip.title || `Lịch trình ${trip.city} ${trip.days} ngày`,
             userId: user?.id,
           });
-          // Scroll mượt đến kết quả
           setTimeout(() => {
             document
               .getElementById("result")
               ?.scrollIntoView({ behavior: "smooth", block: "start" });
           }, 150);
-          // Xóa param trên URL một cách mượt mà
           if (typeof window !== "undefined" && window.history.replaceState) {
             window.history.replaceState({}, "", "/");
           }
@@ -229,7 +217,6 @@ export default function HomePage() {
       };
     }
 
-    // 2. Khôi phục từ storage theo logic TTL (24h) & kiểm tra Owner (tránh rò rỉ tài khoản khác)
     const progress = getActiveTripProgress<PlannerResult>(user?.id ?? null);
     if (progress) {
       if (progress.prompt) {
@@ -250,7 +237,6 @@ export default function HomePage() {
         );
       }
 
-      // 3. Đồng bộ chi tiết từ database nếu có savedId
       if (progress.itineraryId) {
         let cancelled = false;
         apiFetch<{ data: ApiTrip }>(`/trips/${progress.itineraryId}`)
@@ -276,7 +262,6 @@ export default function HomePage() {
             });
           })
           .catch((err: any) => {
-            // Nếu lỗi 401/403/404 (chuyến đi không thuộc về user này nữa, hoặc đã bị xóa)
             if (err?.status === 401 || err?.status === 403 || err?.status === 404) {
               console.info("Chuyến đi không thể truy cập hoặc quyền hạn thay đổi, đặt lại trạng thái.");
               reset();
@@ -291,7 +276,7 @@ export default function HomePage() {
     }
   }, [user?.id, reset]);
 
-  // Tự động lưu tiến trình kết quả hiện tại vào localStorage (với timestamp & owner)
+  // Tự động lưu tiến trình kết quả hiện tại vào localStorage
   useEffect(() => {
     if (result && source === "live") {
       saveActiveTripProgress({
@@ -365,7 +350,6 @@ export default function HomePage() {
       setConfirmedSave(false);
       setConfirmSaveNotice(null);
     } catch (err: any) {
-      // Bắt các phản hồi Clarification (422) từ backend: thiếu ngày, thiếu thành phố, vượt maxDays...
       const payload = err?.payload as ClarificationInfo | undefined;
       if (
         payload &&
@@ -575,8 +559,8 @@ export default function HomePage() {
       setSaveState("saved");
       setConfirmSaveNotice(
         user
-          ? "Lịch trình đã được xác nhận và lưu vào danh sách Chuyến đi của bạn thành công!"
-          : "Lịch trình đã được xác nhận lưu trên trình duyệt của bạn! Đăng nhập để đồng bộ vào tài khoản của bạn."
+          ? "Đã lưu lịch trình thành công vào Chuyến đi của tôi!"
+          : "Đã lưu lịch trình trên trình duyệt! Bạn hãy đăng nhập để đồng bộ vĩnh viễn vào tài khoản."
       );
     } catch (err: any) {
       console.error("Lỗi khi xác nhận lưu lịch trình:", err);
@@ -588,7 +572,7 @@ export default function HomePage() {
     }
   }
 
-  /** Bật/tắt chia sẻ công khai — PATCH /trips/:id/share. Bật xong tự copy link. */
+  /** Bật/tắt chia sẻ công khai */
   async function handleToggleShare() {
     if (!itineraryId || !shareInfo) return;
     const nextPublic = !shareInfo.isPublic;
@@ -606,23 +590,23 @@ export default function HomePage() {
         if (navigator.clipboard) {
           navigator.clipboard.writeText(abs).catch(() => undefined);
         }
-        setShareMsg("Đã bật chia sẻ — liên kết đã được sao chép.");
+        setShareMsg("Đã bật chia sẻ công khai — liên kết đã được sao chép vào bộ nhớ tạm!");
       } else {
-        setShareMsg("Đã tắt chia sẻ — liên kết không còn truy cập được.");
+        setShareMsg("Đã chuyển về riêng tư — liên kết chia sẻ đã tắt.");
       }
     } catch (err) {
       const status = (err as { status?: number }).status;
       setShareMsg(
         status === 401
-          ? "Đăng nhập để chia sẻ lịch trình của bạn."
+          ? "Bạn vui lòng đăng nhập để sử dụng tính năng chia sẻ lịch trình."
           : err instanceof Error
             ? err.message
-            : "Không đổi được trạng thái chia sẻ."
+            : "Không thay đổi được trạng thái chia sẻ."
       );
     }
   }
 
-  /** Chat sidebar áp edit xong → thay result bằng bản mới nhất từ DB. */
+  /** Chat sidebar áp edit xong → thay result bằng bản mới nhất từ DB */
   const handleTripUpdated = (trip: ApiTrip) => {
     const adapted = hydrateFromTrip(trip);
     skipPersistRef.current = true;
@@ -634,44 +618,51 @@ export default function HomePage() {
   const stats = useMemo<StatItem[]>(() => buildStats(result), [result]);
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-slate-50 flex flex-col">
       <SiteHeader active="/" variant="glass" />
 
-      {/* ============ Hero ============ */}
+      {/* ============ Hero Section ============ */}
       <section className="relative overflow-hidden border-b border-slate-200 bg-white">
-        {/* Nền trang trí */}
+        {/* Nền gradient hiện đại */}
         <div
-          className="pointer-events-none absolute inset-0 opacity-[0.35]"
+          className="pointer-events-none absolute inset-0 opacity-[0.4]"
           aria-hidden="true"
           style={{
             backgroundImage:
-              "radial-gradient(circle at 15% 20%, #c7d2fe 0, transparent 45%), radial-gradient(circle at 85% 15%, #fde68a 0, transparent 40%)",
+              "radial-gradient(circle at 18% 25%, #c7d2fe 0, transparent 40%), radial-gradient(circle at 82% 15%, #fde68a 0, transparent 35%)",
           }}
         />
 
-        <div className="relative mx-auto max-w-4xl px-4 py-14 sm:px-6 sm:py-20">
+        <div className="relative mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
           <div className="text-center">
-            <h1 className="text-3xl font-bold leading-tight tracking-tight text-slate-900 sm:text-5xl">
-              Lên lịch trình phù hợp với chuyến đi của bạn
+            <span className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50/90 px-3.5 py-1 text-xs font-semibold text-brand-700 shadow-2xs">
+              <IconSparkles size={14} className="text-brand-600" />
+              Đồ án tốt nghiệp: Trợ lý AI Lập kế hoạch du lịch
+            </span>
+
+            <h1 className="mt-4 text-3xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-4xl md:text-5xl">
+              Lên lịch trình du lịch thông minh cùng AI
             </h1>
 
             <p className="mx-auto mt-3 max-w-2xl text-[15px] leading-relaxed text-slate-600 sm:text-base">
-              Cho biết điểm đến, số ngày và điều bạn thích; bạn có thể chỉnh sửa lịch trình sau khi tạo.
+              Nhập điểm đến, thời gian và sở thích của bạn bằng ngôn ngữ tự nhiên.
+              Hệ thống sẽ xây dựng hành trình bám sát dữ liệu thực tế và hỗ trợ tinh chỉnh tức thì.
             </p>
           </div>
 
-          {/* Ô nhập yêu cầu trọng tâm */}
-          <div className="mx-auto mt-8 max-w-3xl">
-            <div className="card p-4 shadow-lift sm:p-5">
-              {/* Gợi ý thông tin cần nêu */}
-              <div className="mb-2.5 flex items-center gap-1.5 text-xs text-slate-500">
-                <span className="font-semibold text-brand-600">💡 Gợi ý:</span>
-                <span>Nên nêu rõ điểm đến, số ngày, số người, ngân sách và sở thích của bạn.</span>
+          {/* Khung nhập liệu thông minh */}
+          <div className="mx-auto mt-7 max-w-3xl">
+            <div className="card p-4 sm:p-5 shadow-lift border-slate-200">
+              <div className="mb-2 flex items-center justify-between text-xs text-slate-500">
+                <span className="flex items-center gap-1.5 font-medium text-slate-700">
+                  <span className="text-brand-600">✨</span>
+                  Nhập tự do theo cách của bạn:
+                </span>
+                <span className="hidden sm:inline-block text-slate-400">
+                  Ctrl + Enter để tạo nhanh
+                </span>
               </div>
 
-              <label htmlFor="prompt" className="sr-only">
-                Yêu cầu lập lịch trình
-              </label>
               <textarea
                 id="prompt"
                 value={message}
@@ -691,20 +682,22 @@ export default function HomePage() {
                   }
                 }}
                 rows={3}
-                placeholder="Ví dụ: Đà Lạt 3 ngày, 2 người, thích cà phê và thiên nhiên"
+                placeholder="Ví dụ: Đà Lạt 3 ngày 2 đêm, 2 người, ngân sách 5 triệu, thích cà phê chill và ngắm thiên nhiên..."
                 className="w-full resize-none border-0 bg-transparent px-1 py-1 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
               />
 
-              {/* Các trường chọn nhanh cho thông tin backend đã hỗ trợ */}
+              {/* Các thẻ chọn nhanh gợi ý */}
               <div className="border-t border-slate-100 pt-3 pb-1 space-y-2 text-xs">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-slate-400 font-medium mr-1">Điểm đến:</span>
+                  <span className="text-slate-400 font-medium mr-1 flex items-center gap-1">
+                    <IconPin size={12} /> Điểm đến:
+                  </span>
                   {QUICK_OPTIONS.cities.map((c) => (
                     <button
                       key={c}
                       type="button"
                       onClick={() => handleAppendTag(c)}
-                      className="rounded-md border border-slate-200 bg-slate-50 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2 py-0.5 text-slate-700 transition-colors"
+                      className="rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2.5 py-1 text-slate-700 font-medium transition-all"
                     >
                       {c}
                     </button>
@@ -712,13 +705,15 @@ export default function HomePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-slate-400 font-medium mr-1">Thời gian:</span>
+                  <span className="text-slate-400 font-medium mr-1 flex items-center gap-1">
+                    <IconCalendar size={12} /> Thời gian:
+                  </span>
                   {QUICK_OPTIONS.days.map((d) => (
                     <button
                       key={d}
                       type="button"
                       onClick={() => handleAppendTag(d)}
-                      className="rounded-md border border-slate-200 bg-slate-50 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2 py-0.5 text-slate-700 transition-colors"
+                      className="rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2.5 py-1 text-slate-700 font-medium transition-all"
                     >
                       {d}
                     </button>
@@ -726,13 +721,15 @@ export default function HomePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-slate-400 font-medium mr-1">Số người:</span>
+                  <span className="text-slate-400 font-medium mr-1 flex items-center gap-1">
+                    <IconUsers size={12} /> Số người:
+                  </span>
                   {QUICK_OPTIONS.people.map((p) => (
                     <button
                       key={p}
                       type="button"
                       onClick={() => handleAppendTag(p)}
-                      className="rounded-md border border-slate-200 bg-slate-50 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2 py-0.5 text-slate-700 transition-colors"
+                      className="rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2.5 py-1 text-slate-700 font-medium transition-all"
                     >
                       {p}
                     </button>
@@ -740,13 +737,15 @@ export default function HomePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-slate-400 font-medium mr-1">Sở thích:</span>
+                  <span className="text-slate-400 font-medium mr-1 flex items-center gap-1">
+                    <IconTag size={12} /> Sở thích:
+                  </span>
                   {QUICK_OPTIONS.interests.map((it) => (
                     <button
                       key={it}
                       type="button"
                       onClick={() => handleAppendTag(`thích ${it.toLowerCase()}`)}
-                      className="rounded-md border border-slate-200 bg-slate-50 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2 py-0.5 text-slate-700 transition-colors"
+                      className="rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2.5 py-1 text-slate-700 font-medium transition-all"
                     >
                       {it}
                     </button>
@@ -754,17 +753,10 @@ export default function HomePage() {
                 </div>
               </div>
 
+              {/* Toolbar hành động submit */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 mt-1">
                 <span className="text-xs text-slate-400">
-                  Nhấn{" "}
-                  <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px]">
-                    Ctrl
-                  </kbd>{" "}
-                  +{" "}
-                  <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px]">
-                    Enter
-                  </kbd>{" "}
-                  để tạo
+                  Hệ thống bám sát dữ liệu thực tế tại các thành phố
                 </span>
 
                 <div className="flex items-center gap-2">
@@ -772,8 +764,8 @@ export default function HomePage() {
                     <button
                       type="button"
                       onClick={reset}
-                      className="btn btn-secondary !px-3.5 !py-2.5 text-xs sm:text-sm inline-flex items-center gap-1.5"
-                      title="Xóa tiến trình hiện tại và bắt đầu lại từ đầu"
+                      className="btn btn-secondary !px-3.5 !py-2 text-xs sm:text-sm inline-flex items-center gap-1.5"
+                      title="Xóa tiến trình hiện tại và làm mới"
                     >
                       <IconTrash size={15} />
                       Bắt đầu lại
@@ -782,7 +774,7 @@ export default function HomePage() {
                   <button
                     onClick={handleSubmit}
                     disabled={phase === "loading" || !message.trim()}
-                    className="btn btn-primary !px-5 !py-2.5"
+                    className="btn btn-primary !px-5 !py-2.5 shadow-sm hover:shadow-md"
                   >
                     {phase === "loading" ? (
                       <>
@@ -792,11 +784,12 @@ export default function HomePage() {
                     ) : phase === "done" ? (
                       <>
                         <IconSparkles size={16} />
-                        Tạo lịch trình mới
+                        Tạo lại lịch trình
                       </>
                     ) : (
                       <>
-                        Tạo lịch trình
+                        <IconSparkles size={16} />
+                        Tạo lịch trình AI
                         <IconArrowRight size={16} />
                       </>
                     )}
@@ -805,11 +798,11 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Hộp AI Clarification thông minh */}
+            {/* Hộp Clarification thông minh khi thiếu thông tin */}
             {clarification && (
               <div
                 role="status"
-                className="card mt-4 animate-fade-up border-brand-200 bg-brand-50/80 p-5 shadow-sm"
+                className="card mt-4 animate-fade-up border-brand-200 bg-brand-50/90 p-5 shadow-sm"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
@@ -818,7 +811,7 @@ export default function HomePage() {
                     </span>
                     <div>
                       <p className="text-[15px] font-semibold text-brand-950">
-                        AI cần làm rõ: {clarification.ask_user}
+                        Cần thêm thông tin: {clarification.ask_user}
                       </p>
                       <p className="mt-1 text-xs leading-relaxed text-brand-700">
                         {clarification.missing_fields?.includes("city") &&
@@ -839,7 +832,6 @@ export default function HomePage() {
                   </button>
                 </div>
 
-                {/* Các nút gợi ý thông minh */}
                 <div className="mt-4 space-y-3">
                   {clarification.missing_fields?.includes("city") && (
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -873,7 +865,7 @@ export default function HomePage() {
                               };
                             });
                           }}
-                          className="rounded-full border border-brand-200 bg-white px-3 py-1 text-xs font-medium text-brand-800 shadow-2xs transition-all hover:border-brand-400 hover:bg-brand-100 hover:scale-105"
+                          className="rounded-full border border-brand-200 bg-white px-3 py-1 text-xs font-medium text-brand-800 shadow-2xs transition-all hover:border-brand-400 hover:bg-brand-100"
                         >
                           📍 {c}
                         </button>
@@ -912,7 +904,7 @@ export default function HomePage() {
                               };
                             });
                           }}
-                          className="rounded-full border border-brand-200 bg-white px-3 py-1 text-xs font-medium text-brand-800 shadow-2xs transition-all hover:border-brand-400 hover:bg-brand-100 hover:scale-105"
+                          className="rounded-full border border-brand-200 bg-white px-3 py-1 text-xs font-medium text-brand-800 shadow-2xs transition-all hover:border-brand-400 hover:bg-brand-100"
                         >
                           ⏱️ {d}
                         </button>
@@ -923,20 +915,20 @@ export default function HomePage() {
               </div>
             )}
 
-            {/* Ví dụ điền nhanh */}
+            {/* Ví dụ điền nhanh mẫu */}
             <div className="mt-5 text-center">
-              <p className="text-xs font-medium text-slate-500 mb-2.5">
-                Ví dụ thực tế để điền nhanh:
+              <p className="text-xs font-medium text-slate-500 mb-2">
+                Hoặc thử các câu lệnh mẫu thực tế:
               </p>
               <div className="flex flex-wrap justify-center gap-2">
-                {EXAMPLE_PROMPTS.map((p) => (
+                {EXAMPLE_PROMPTS.slice(0, 3).map((p) => (
                   <button
                     key={p}
                     type="button"
                     onClick={() => setMessage(p)}
-                    className="rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-600 shadow-2xs transition-all hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 active:scale-98"
+                    className="rounded-full border border-slate-200 bg-white px-3.5 py-1 text-xs font-medium text-slate-600 shadow-2xs transition-all hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
                   >
-                    {p}
+                    "{p.length > 55 ? p.slice(0, 55) + "…" : p}"
                   </button>
                 ))}
               </div>
@@ -948,7 +940,7 @@ export default function HomePage() {
       {/* ============ Trạng thái loading ============ */}
       {phase === "loading" && <LoadingPanel message={message} />}
 
-      {/* ============ Kết quả ============ */}
+      {/* ============ Thông báo lỗi / không có dữ liệu ============ */}
       {phase === "done" && !result && notice && (
         <section className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
           <div
@@ -974,180 +966,145 @@ export default function HomePage() {
         </section>
       )}
 
+      {/* ============ Khu vực hiển thị kết quả ============ */}
       {phase === "done" && result && (
-        <section id="result" className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-          <ResultHeader result={result} source={source} />
-
-          {notice && (
-            <p
-              role="alert"
-              className="mt-4 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800"
-            >
-              <IconShield size={15} />
-              {notice}
-            </p>
-          )}
-
-          {/* Thanh hành động chính: Xác nhận lưu lịch trình & Xem Chuyến đi */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-200 bg-white p-4 shadow-sm sm:p-5">
-            <div className="flex items-center gap-3">
-              <span
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${
-                  confirmedSave
-                    ? "bg-emerald-100 text-emerald-700"
-                    : "bg-brand-50 text-brand-600"
-                }`}
-              >
-                {confirmedSave ? (
-                  <IconCheck size={22} />
-                ) : (
-                  <IconBookmark size={22} />
-                )}
-              </span>
+        <section id="result" className="mx-auto max-w-6xl px-4 py-8 sm:px-6 flex-1">
+          {/* Action Toolbar hợp nhất: Trạng thái, Lưu, Chia sẻ, In ấn, Mới */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs mb-6">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 sm:text-base">
-                  {confirmedSave
-                    ? "✓ Lịch trình đã được xác nhận lưu!"
-                    : "Xác nhận lưu lịch trình chuyến đi"}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  {confirmedSave
-                    ? "Dữ liệu đã được lưu trữ an toàn trong CSDL, bạn có thể xem lại hoặc chỉnh sửa bất kỳ lúc nào."
-                    : "Lưu toàn bộ điểm đến, chi phí và lộ trình vào danh sách chuyến đi của bạn."}
-                </p>
+                <div className="flex items-center gap-2">
+                  <span className="eyebrow flex items-center gap-1.5 text-brand-600">
+                    <IconSparkles size={13} /> Hành trình được đề xuất
+                  </span>
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                      source === "live"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        : "border-accent-200 bg-accent-50 text-accent-700"
+                    }`}
+                  >
+                    {source === "live" ? "Dữ liệu thực từ Pipeline" : "Dữ liệu mẫu"}
+                  </span>
+                </div>
+                <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+                  {result.title}
+                </h1>
               </div>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={reset}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 transition-colors"
-                title="Xóa tiến trình hiện tại và bắt đầu lên lịch trình mới"
-              >
-                <IconPlus size={15} />
-                Tạo chuyến đi mới
-              </button>
-
-              <button
-                type="button"
-                onClick={handleConfirmSave}
-                disabled={isConfirmingSave}
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold shadow-xs transition-all ${
-                  confirmedSave
-                    ? "bg-emerald-600 text-white hover:bg-emerald-700 ring-2 ring-emerald-200"
-                    : "bg-brand-600 text-white hover:bg-brand-700 hover:shadow-md ring-2 ring-brand-200"
-                }`}
-              >
-                {isConfirmingSave ? (
-                  <>
-                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                    Đang lưu vào CSDL...
-                  </>
-                ) : confirmedSave ? (
-                  <>
-                    <IconCheck size={16} />
-                    Đã xác nhận lưu
-                  </>
-                ) : (
-                  <>
-                    <IconBookmark size={16} />
-                    Xác nhận lưu lịch trình
-                  </>
-                )}
-              </button>
-
-              {confirmedSave && (
-                <Link
-                  href="/my-trips"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 hover:border-brand-400 hover:bg-brand-50 hover:text-brand-700 transition-colors"
+              {/* Nhóm nút hành động thống nhất */}
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Nút In ấn / Xuất PDF */}
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-slate-300 hover:bg-slate-50 transition-colors"
+                  title="In hoặc lưu lịch trình dưới dạng PDF"
                 >
-                  Xem trong Chuyến đi của tôi →
-                </Link>
-              )}
-            </div>
-          </div>
+                  <IconPrinter size={15} className="text-slate-500" />
+                  In / Xuất PDF
+                </button>
 
-          {/* Banner thông báo xác nhận lưu thành công */}
-          {confirmedSave && confirmSaveNotice && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 animate-fade-up">
-              <div className="flex items-center gap-2">
-                <IconCheck size={16} className="text-emerald-600 shrink-0" />
-                <span>{confirmSaveNotice}</span>
-              </div>
-              <div className="flex items-center gap-3 shrink-0">
+                {/* Nút Chia sẻ link */}
+                {source === "live" && itineraryId && (
+                  <button
+                    type="button"
+                    onClick={handleToggleShare}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                      shareInfo?.isPublic
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                        : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+                    }`}
+                    title="Bật/tắt chế độ chia sẻ công khai"
+                  >
+                    <IconLink size={14} />
+                    {shareInfo?.isPublic ? "Đang chia sẻ (Bấm tắt)" : "Chia sẻ link"}
+                  </button>
+                )}
+
+                {/* Nút Xác nhận lưu */}
+                <button
+                  type="button"
+                  onClick={handleConfirmSave}
+                  disabled={isConfirmingSave}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition-all shadow-2xs ${
+                    confirmedSave
+                      ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                      : "bg-brand-600 text-white hover:bg-brand-700 hover:shadow-sm"
+                  }`}
+                >
+                  {isConfirmingSave ? (
+                    <>
+                      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                      Đang lưu...
+                    </>
+                  ) : confirmedSave ? (
+                    <>
+                      <IconCheck size={15} />
+                      Đã lưu vào Chuyến đi
+                    </>
+                  ) : (
+                    <>
+                      <IconBookmark size={15} />
+                      Lưu chuyến đi
+                    </>
+                  )}
+                </button>
+
+                {/* Tạo mới */}
                 <button
                   type="button"
                   onClick={reset}
-                  className="font-bold text-emerald-800 underline hover:text-emerald-950"
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+                  title="Tạo lịch trình mới"
                 >
-                  + Lập lịch trình mới
+                  <IconPlus size={14} />
+                  Mới
                 </button>
-                {!user && (
+              </div>
+            </div>
+
+            {/* Thông báo phản hồi lưu hoặc chia sẻ */}
+            {(confirmSaveNotice || shareMsg || saveState !== "idle") && (
+              <div className="mt-3.5 pt-3.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2">
+                  {confirmedSave && (
+                    <span className="flex items-center gap-1 text-emerald-700 font-medium">
+                      <IconCheck size={14} /> {confirmSaveNotice}
+                    </span>
+                  )}
+                  {shareMsg && (
+                    <span className="text-slate-600 bg-slate-100 px-2.5 py-1 rounded-md">
+                      {shareMsg}
+                    </span>
+                  )}
+                  {saveState === "saving" && (
+                    <span className="text-slate-500">Đang lưu thay đổi trực tiếp…</span>
+                  )}
+                  {saveState === "saved" && !confirmSaveNotice && (
+                    <span className="text-emerald-600 font-medium">✓ Đã đồng bộ thay đổi</span>
+                  )}
+                </div>
+
+                {confirmedSave && (
                   <Link
-                    href="/login"
-                    className="font-bold text-emerald-800 underline hover:text-emerald-950 shrink-0"
+                    href="/my-trips"
+                    className="font-bold text-brand-600 hover:text-brand-700 underline"
                   >
-                    Đăng nhập để đồng bộ
+                    Xem trong Chuyến đi của tôi →
                   </Link>
                 )}
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
-          {/* Chia sẻ công khai / riêng tư */}
-          {source === "live" && itineraryId && shareInfo && (
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-              <button
-                onClick={handleToggleShare}
-                className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium transition-colors ${
-                  shareInfo.isPublic
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                    : "border-slate-200 bg-white text-slate-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
-                }`}
-              >
-                <IconLink size={14} />
-                {shareInfo.isPublic ? "Đang công khai — bấm để tắt" : "Chia sẻ công khai"}
-              </button>
-              {shareInfo.isPublic && shareInfo.shareUrl && (
-                <button
-                  onClick={() => {
-                    navigator.clipboard
-                      ?.writeText(`${window.location.origin}${shareInfo.shareUrl}`)
-                      .then(() => setShareMsg("Đã sao chép liên kết chia sẻ."))
-                      .catch(() => undefined);
-                  }}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-600 transition-colors hover:border-brand-300 hover:text-brand-700"
-                >
-                  <IconLink size={13} className="mr-1 inline" />
-                  Sao chép link /shared/{shareInfo.shareUrl.split("/").pop()}
-                </button>
-              )}
-              {shareMsg && <span className="text-slate-500">{shareMsg}</span>}
-            </div>
-          )}
+          {/* Result Header & Chip Thông số */}
+          <ResultHeader result={result} />
 
-          {/* Trạng thái lưu khi chỉnh sửa trên UI */}
-          {source === "live" && itineraryId && saveState !== "idle" && (
-            <p
-              aria-live="polite"
-              className={`mt-2 text-xs ${
-                saveState === "error" ? "text-rose-600" : "text-slate-500"
-              }`}
-            >
-              {saveState === "saving"
-                ? "Đang lưu thay đổi…"
-                : saveState === "saved"
-                  ? "✓ Đã lưu thay đổi vào chuyến đi của bạn"
-                  : "⚠ Không lưu được thay đổi (kiểm tra đăng nhập)"}
-            </p>
-          )}
-
-          {/* Grid: nội dung 2/3 + chat 1/3 */}
+          {/* Grid Layout: Timeline/Map (2/3) + AI Chat Sidebar (1/3) */}
           <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <div className="lg:col-span-2">
-              {/* Chỉ hiện thẻ ngân sách khi biết ngân sách (kết quả mẫu) —
-                  pipeline thật chỉ trả tổng chi phí, không trả hạn mức. */}
+            <div className="lg:col-span-2 space-y-5">
+              {/* Thẻ Ngân sách */}
               {result.budgetSummary.totalBudgetVnd > 0 && (
                 <BudgetSummary
                   data={result.budgetSummary}
@@ -1162,7 +1119,7 @@ export default function HomePage() {
 
               {/* Thẻ Khách sạn lưu trú */}
               {result.hotel && (
-                <div className="mt-4 rounded-xl border border-brand-200 bg-brand-50/60 p-4 shadow-sm">
+                <div className="rounded-xl border border-brand-200 bg-brand-50/60 p-4 shadow-2xs">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2">
@@ -1171,8 +1128,7 @@ export default function HomePage() {
                         </span>
                         {result.accommodation?.distanceToAnchorKm != null && (
                           <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                            📍 Cách{" "}
-                            {result.accommodation.anchorName || "điểm neo"}{" "}
+                            📍 Cách {result.accommodation.anchorName || "điểm neo"}{" "}
                             {result.accommodation.distanceToAnchorKm} km
                           </span>
                         )}
@@ -1188,7 +1144,7 @@ export default function HomePage() {
                     </div>
                     {result.hotel.avgPriceVnd && (
                       <div className="text-right">
-                        <span className="inline-block rounded-lg border border-brand-200 bg-white px-3 py-1 text-xs font-bold tabular-nums text-brand-700 shadow-sm">
+                        <span className="inline-block rounded-lg border border-brand-200 bg-white px-3 py-1 text-xs font-bold tabular-nums text-brand-700 shadow-2xs">
                           {formatVND(result.hotel.avgPriceVnd)}/đêm
                         </span>
                         {result.accommodation && (
@@ -1205,39 +1161,19 @@ export default function HomePage() {
                 </div>
               )}
 
-              {/* Tab switch & Actions */}
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2.5">
+              {/* Thanh chuyển chế độ xem: Timeline / Bản đồ */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                <div className="flex items-center gap-2">
                   <h2 className="text-lg font-bold tracking-tight text-slate-900">
-                    Chi tiết hành trình
+                    Lịch trình chi tiết từng ngày
                   </h2>
-                  <button
-                    type="button"
-                    onClick={handleConfirmSave}
-                    disabled={isConfirmingSave}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors ${
-                      confirmedSave
-                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
-                        : "bg-brand-600 text-white hover:bg-brand-700"
-                    }`}
-                    title="Xác nhận lưu chuyến đi này vào CSDL"
-                  >
-                    {isConfirmingSave ? (
-                      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                    ) : confirmedSave ? (
-                      <IconCheck size={13} />
-                    ) : (
-                      <IconBookmark size={13} />
-                    )}
-                    {confirmedSave ? "Đã lưu" : "Xác nhận lưu"}
-                  </button>
                   {originalResult && (
                     <button
                       onClick={handleResetOriginal}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-500 hover:border-brand-300 hover:text-brand-600 transition-colors shadow-xs"
-                      title="Hoàn tác tất cả chỉnh sửa và khôi phục lịch trình ban đầu"
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:border-brand-300 hover:text-brand-600 transition-colors"
+                      title="Khôi phục về lịch trình gốc do AI sinh ban đầu"
                     >
-                      Khôi phục lịch trình gốc
+                      Khôi phục bản gốc
                     </button>
                   )}
                 </div>
@@ -1270,7 +1206,8 @@ export default function HomePage() {
                 </div>
               </div>
 
-              <div className="mt-4">
+              {/* View Timeline hoặc Bản đồ */}
+              <div className="mt-2">
                 <div className={tab === "timeline" ? "block" : "hidden"}>
                   <ItineraryTimeline
                     days={result.days}
@@ -1289,34 +1226,72 @@ export default function HomePage() {
                 </div>
               </div>
 
-              <EnginePanel
-                stats={stats}
-                unmet={result.unmetRequirements}
-                errors={result.validationErrors}
-              />
+              {/* Báo cáo kiểm định AI & Số liệu Pipeline (Dành cho hội đồng & kiểm thử) */}
+              <div className="mt-8 border-t border-slate-200/80 pt-6">
+                <button
+                  type="button"
+                  onClick={() => setShowEngineDetails((v) => !v)}
+                  className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left transition-colors hover:bg-slate-50 shadow-2xs"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-brand-600">
+                      <IconShield size={16} />
+                    </span>
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Báo cáo kiểm định AI &amp; Số liệu Pipeline
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Chi tiết đo lường 6 bước pipeline, tỉ lệ tự động hóa của LLM và quy tắc chống ảo giác
+                      </p>
+                    </div>
+                  </div>
+                  <span className="flex items-center gap-1 text-xs font-semibold text-brand-600">
+                    {showEngineDetails ? "Thu gọn" : "Xem chi tiết"}
+                    {showEngineDetails ? (
+                      <IconChevronUp size={15} />
+                    ) : (
+                      <IconChevronDown size={15} />
+                    )}
+                  </span>
+                </button>
+
+                {showEngineDetails && (
+                  <div className="mt-3 animate-fade-up">
+                    <EnginePanel
+                      stats={stats}
+                      unmet={result.unmetRequirements}
+                      errors={result.validationErrors}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
 
+            {/* Cột phải (1/3): Khung AI Chat tinh chỉnh */}
             <div className="lg:col-span-1">
-              <AIChatSidebar
-                itineraryId={source === "live" ? itineraryId : null}
-                onTripUpdated={handleTripUpdated}
-              />
+              <div className="sticky top-20">
+                <AIChatSidebar
+                  itineraryId={source === "live" ? itineraryId : null}
+                  onTripUpdated={handleTripUpdated}
+                />
+              </div>
             </div>
           </div>
         </section>
       )}
 
-      {/* ============ Cách hoạt động & Lưu ý dữ liệu ============ */}
+      {/* ============ Cách hoạt động & Kiến trúc Multi-Agent ============ */}
       <PipelinePanel />
 
-      {/* ============ Footer ============ */}
+      {/* ============ Footer chuyên nghiệp ============ */}
       <Footer />
     </div>
   );
 }
 
 /* ------------------------------------------------------------
-   Các khối phụ
+   Các thành phần phụ trợ
    ------------------------------------------------------------ */
 
 function Spinner({ className = "h-4 w-4" }: { className?: string }) {
@@ -1378,7 +1353,7 @@ function LoadingPanel({ message }: { message: string }) {
           {title}
         </h2>
         <p className="mx-auto mt-2 text-sm leading-relaxed text-slate-600 max-w-md">
-          Hệ thống đang tìm kiếm địa điểm phù hợp trong cơ sở dữ liệu và sắp xếp lịch trình tối ưu. Quá trình này có thể mất vài giây.
+          Hệ thống đang truy xuất Candidate Pool từ cơ sở dữ liệu và tối ưu hóa tuyến đường di chuyển. Quá trình này diễn ra trong vài giây...
         </p>
       </div>
     </section>
@@ -1387,10 +1362,8 @@ function LoadingPanel({ message }: { message: string }) {
 
 function ResultHeader({
   result,
-  source,
 }: {
   result: PlannerResult;
-  source: "live" | "sample";
 }) {
   const acts = countActivities(result.days);
 
@@ -1403,7 +1376,7 @@ function ResultHeader({
     {
       icon: <IconCalendar size={13} />,
       label: "Thời lượng",
-      value: `${result.intent.days} ngày ${result.intent.days - 1} đêm`,
+      value: `${result.intent.days} ngày ${Math.max(result.intent.days - 1, 0)} đêm`,
     },
     {
       icon: <IconUsers size={13} />,
@@ -1412,66 +1385,45 @@ function ResultHeader({
     },
     {
       icon: <IconWallet size={13} />,
-      label: "Tổng ước tính",
+      label: "Tổng dự toán",
       value: formatVND(result.budgetSummary.estimatedTotalCostVnd),
     },
     {
       icon: <IconTag size={13} />,
       label: "Hoạt động",
-      value: `${acts} điểm`,
+      value: `${acts} điểm dừng`,
     },
   ];
 
   return (
-    <header className="animate-fade-up">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <p className="eyebrow flex items-center gap-1.5 text-brand-600">
-            <IconSparkles size={12} /> Kết quả đã tạo
-          </p>
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-            {result.title}
-          </h1>
-        </div>
-
-        <span
-          className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold ${
-            source === "live"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-              : "border-accent-200 bg-accent-50 text-accent-700"
-          }`}
-        >
-          {source === "live" ? "Kết quả thật từ pipeline" : "Dữ liệu mẫu"}
-        </span>
-      </div>
-
+    <header className="animate-fade-up mb-4">
       {/* Chip thông số */}
-      <div className="mt-4 flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2.5">
         {chips.map((c) => (
           <span
             key={c.label}
-            className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[13px] text-slate-600"
+            className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-[13px] text-slate-600 shadow-2xs"
           >
             <span className="text-slate-400">{c.icon}</span>
-            <span className="text-slate-400">{c.label}:</span>
-            <span className="font-semibold text-slate-900">{c.value}</span>
+            <span className="text-slate-400 font-medium">{c.label}:</span>
+            <span className="font-bold text-slate-900">{c.value}</span>
           </span>
         ))}
       </div>
 
-      {/* Giải thích từ LLM #2 */}
-      <div className="mt-4 rounded-xl border border-brand-100 bg-brand-50/70 p-4">
-        <p className="eyebrow text-brand-600">Diễn giải từ hệ thống</p>
-        <p className="mt-1.5 text-sm leading-relaxed text-slate-700">
+      {/* Diễn giải từ hệ thống AI */}
+      <div className="mt-3.5 rounded-xl border border-brand-100 bg-brand-50/70 p-4 shadow-2xs">
+        <p className="eyebrow text-brand-600">Gợi ý từ trợ lý du lịch AI</p>
+        <p className="mt-1 text-sm leading-relaxed text-slate-700 font-medium">
           {result.explanation}
         </p>
       </div>
 
-      {/* Trạng thái ràng buộc & yêu cầu */}
+      {/* Trạng thái ràng buộc & yêu cầu (4-State Constraints) */}
       {result.constraintsSummary && result.constraintsSummary.length > 0 && (
-        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+        <div className="mt-3.5 rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
           <p className="eyebrow text-slate-500 mb-2.5">
-            Kiểm định ràng buộc yêu cầu (4-State Constraints)
+            Kiểm tra ràng buộc chuyến đi (4-State Constraints Verification)
           </p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {result.constraintsSummary.map((c) => {
@@ -1530,31 +1482,29 @@ function EnginePanel({
   unmet?: string[];
   errors?: string[];
 }) {
-  const hasIssues = (unmet?.length ?? 0) + (errors?.length ?? 0) > 0;
-
   return (
-    <section className="card mt-6 overflow-hidden" aria-labelledby="engine-h">
-      <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-5 py-4">
-        <h2
+    <section className="card overflow-hidden border-slate-200" aria-labelledby="engine-h">
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-5 py-3.5">
+        <h3
           id="engine-h"
-          className="flex items-center gap-2 text-[15px] font-semibold text-slate-900"
+          className="flex items-center gap-2 text-sm font-semibold text-slate-900"
         >
           <span className="text-brand-600">
-            <IconShield size={17} />
+            <IconShield size={16} />
           </span>
-          Số liệu pipeline
-        </h2>
-        <span className="eyebrow text-slate-400">Đo lường từng bước</span>
+          Thông số Multi-Agent Pipeline v10
+        </h3>
+        <span className="eyebrow text-slate-400">Đo lường thời gian thực</span>
       </div>
 
-      <div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-4">
         {stats.map((s) => (
-          <div key={s.label} className="bg-white p-4">
+          <div key={s.label} className="bg-white p-3.5">
             <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
               {s.label}
             </p>
             <p
-              className={`mt-1 text-xl font-bold tabular-nums tracking-tight ${
+              className={`mt-1 text-lg font-bold tabular-nums tracking-tight ${
                 s.tone === "good"
                   ? "text-emerald-600"
                   : s.tone === "warn"
@@ -1565,77 +1515,44 @@ function EnginePanel({
               {s.value}
             </p>
             {s.hint && (
-              <p className="mt-0.5 text-[11px] text-slate-400">{s.hint}</p>
+              <p className="mt-0.5 text-[10.5px] text-slate-400">{s.hint}</p>
             )}
           </div>
         ))}
       </div>
-
-      {/* {hasIssues && (
-        <div className="border-t border-slate-100 p-5">
-          <div className="flex items-start gap-2.5">
-            <span className="mt-0.5 shrink-0 text-amber-500">
-              <IconShield size={16} />
-            </span>
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-slate-900">
-                Cảnh báo từ bộ kiểm tra
-              </p>
-              <ul className="mt-2 space-y-1.5">
-                {(errors ?? []).map((e) => (
-                  <li
-                    key={e}
-                    className="text-[13px] leading-relaxed text-rose-600"
-                  >
-                    • {e}
-                  </li>
-                ))}
-                {(unmet ?? []).map((u) => (
-                  <li
-                    key={u}
-                    className="text-[13px] leading-relaxed text-amber-700"
-                  >
-                    • {u}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </div>
-      )} */}
     </section>
   );
 }
 
 function Footer() {
   return (
-    <footer className="border-t border-slate-200 bg-white">
+    <footer className="mt-auto border-t border-slate-200 bg-white">
       <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 py-8 sm:flex-row sm:px-6">
         <div className="text-center sm:text-left">
-          <p className="text-sm font-semibold text-slate-900">
+          <p className="text-sm font-bold text-slate-900">
             Travel AI Planner
           </p>
           <p className="mt-0.5 text-xs text-slate-500">
-            LLM hiểu &amp; diễn giải · code tự dựng phần lõi thuật toán
+            Đồ án tốt nghiệp CNTT · Multi-Agent Pipeline &amp; Closed-World Database
           </p>
         </div>
 
-        <nav className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-slate-500">
-          <a href="#result" className="transition-colors hover:text-brand-600">
-            Lịch trình
-          </a>
-          <a
-            href="/my-trips"
-            className="transition-colors hover:text-brand-600"
-          >
+        <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-medium text-slate-500">
+          <Link href="/" className="transition-colors hover:text-brand-600">
+            Lập lịch trình
+          </Link>
+          <Link href="/discover" className="transition-colors hover:text-brand-600">
+            Khám phá
+          </Link>
+          <Link href="/community" className="transition-colors hover:text-brand-600">
+            Cộng đồng
+          </Link>
+          <Link href="/my-trips" className="transition-colors hover:text-brand-600">
             Chuyến đi của tôi
-          </a>
-          <a href="/shared" className="transition-colors hover:text-brand-600">
-            Ví dụ chia sẻ
-          </a>
-          <a href="/login" className="transition-colors hover:text-brand-600">
-            Đăng nhập
-          </a>
+          </Link>
+          <Link href="/login" className="transition-colors hover:text-brand-600">
+            Tài khoản
+          </Link>
         </nav>
       </div>
     </footer>
@@ -1690,10 +1607,6 @@ interface ApiPlannerResponse {
   meta?: { validationErrors?: string[]; unmetRequirements?: string[] };
 }
 
-/**
- * Pipeline thật trả `itinerary.days[].activities[]` với object `place` lồng nhau,
- * còn UI cần `days[].items[]` phẳng. Đồng bộ `filledByFallback` và `route` từ Backend v10.
- */
 function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
   const { intent, pool, itinerary } = res.data;
   const total = itinerary.totalCost ?? 0;
@@ -1724,9 +1637,6 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
   const backendFilled = raw.backendFilled ?? 0;
   const hallucinated = raw.plannerHallucinated ?? 0;
   const semanticHard = raw.plannerSemanticHard ?? 0;
-  const hasRequirementIssues =
-    (itinerary.unmetRequirements?.length ?? 0) > 0 ||
-    (itinerary.validationErrors?.length ?? 0) > 0;
 
   const stats: PlannerStats = {
     plannerTotal,
@@ -1745,7 +1655,6 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
       : 0,
   };
 
-  // Ước tính trần ngân sách tham khảo theo mức phân loại (VND/người/ngày)
   const perPersonDaily =
     intent.budget === "low"
       ? 500000
@@ -1790,7 +1699,6 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
   };
 }
 
-/** Dựng danh sách stat từ PlannerResult (bỏ qua nếu chưa có stats). */
 function buildStats(result: PlannerResult | null): StatItem[] {
   if (!result?.stats) return [];
   const s = result.stats;
@@ -1815,12 +1723,12 @@ function buildStats(result: PlannerResult | null): StatItem[] {
     {
       label: "Lỗi Critic bắt được",
       value: s.criticCaught,
-      hint: "Agent 3 rà soát độc lập",
+      hint: "Agent #3 rà soát độc lập",
     },
     {
-      label: "Lọc địa điểm lạ",
+      label: "Chống ảo giác (Closed Guard)",
       value: s.hallucinations,
-      hint: "Bộ kiểm tra dữ liệu",
+      hint: "Chặn địa điểm ngoài cơ sở dữ liệu",
       tone: s.hallucinations > 0 ? "warn" : "good",
     },
     {
@@ -1829,7 +1737,7 @@ function buildStats(result: PlannerResult | null): StatItem[] {
       hint: "Quy tắc chống lặp địa điểm",
     },
     {
-      label: "Sai ngữ nghĩa chặn",
+      label: "Lọc sai ngữ nghĩa",
       value: s.plannerSemanticHard,
       hint: "Lọc quán ăn vặt/sai bữa",
       tone: s.plannerSemanticHard > 0 ? "warn" : "good",
@@ -1837,7 +1745,7 @@ function buildStats(result: PlannerResult | null): StatItem[] {
     {
       label: "Slot bỏ qua",
       value: s.skippedSlots,
-      hint: "Slot tùy chọn không bắt buộc",
+      hint: "Slot tùy chọn linh hoạt",
       tone: s.skippedSlots > 0 ? "warn" : "good",
     },
   ];

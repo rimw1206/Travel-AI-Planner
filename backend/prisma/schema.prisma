@@ -177,6 +177,7 @@ model Post {
   budgetVnd Int      @default(0)        // ngân sách tham khảo
   likes     Int      @default(0)        // tổng lượt thích (chống trùng bằng PostLike)
   tags      String[] @default([])
+  images    String[] @default([])
   featured  Boolean  @default(false)    // bài nổi bật trên trang cộng đồng
   createdAt DateTime @default(now())
 
