@@ -74,6 +74,7 @@ export interface ClarificationInfo {
   code: string;
   error?: string;
   ask_user: string;
+  unsupported_city?: string;
   missing_fields: string[];
   suggestions?: {
     cities?: string[];
@@ -357,7 +358,8 @@ export default function HomePage() {
         (payload.code === "MISSING_DAYS" ||
           payload.code === "MISSING_CITY" ||
           payload.code === "MISSING_DESTINATION_AND_DAYS" ||
-          payload.code === "EXCEEDED_MAX_DAYS")
+          payload.code === "EXCEEDED_MAX_DAYS" ||
+          payload.code === "UNSUPPORTED_CITY")
       ) {
         setClarification(payload);
         setPhase("idle");
@@ -834,11 +836,15 @@ export default function HomePage() {
                     </span>
                     <div>
                       <p className="text-[15px] font-semibold text-brand-950">
-                        Cần thêm thông tin: {clarification.ask_user}
+                        {clarification.code === "UNSUPPORTED_CITY"
+                          ? "Điểm đến chưa có dữ liệu"
+                          : `Cần thêm thông tin: ${clarification.ask_user}`}
                       </p>
                       <p className="mt-1 text-xs leading-relaxed text-brand-700">
-                        {clarification.missing_fields?.includes("city") &&
-                        clarification.missing_fields?.includes("days")
+                        {clarification.code === "UNSUPPORTED_CITY"
+                          ? clarification.ask_user
+                          : clarification.missing_fields?.includes("city") &&
+                            clarification.missing_fields?.includes("days")
                           ? "Bấm vào các gợi ý dưới đây để bổ sung nhanh điểm đến và thời gian:"
                           : clarification.missing_fields?.includes("city")
                           ? "Bấm chọn nhanh điểm đến bạn muốn ghé thăm:"
@@ -874,7 +880,19 @@ export default function HomePage() {
                         <button
                           key={c}
                           onClick={() => {
-                            setMessage((prev) => `${prev.trim()} đi ${c}`);
+                            if (clarification.code === "UNSUPPORTED_CITY" && clarification.unsupported_city) {
+                              const oldCity = clarification.unsupported_city;
+                              const escaped = oldCity.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                              const regex = new RegExp(`(?:đi|đến|tại|ở|du lịch)?\\s*${escaped}`, "gi");
+                              setMessage((prev) => {
+                                if (new RegExp(escaped, "i").test(prev)) {
+                                  return prev.replace(regex, `đi ${c}`).replace(new RegExp(escaped, "gi"), c);
+                                }
+                                return `${prev.trim()} đi ${c}`;
+                              });
+                            } else {
+                              setMessage((prev) => `${prev.trim()} đi ${c}`);
+                            }
                             setClarification((prev) => {
                               if (!prev) return null;
                               const rem = prev.missing_fields.filter(

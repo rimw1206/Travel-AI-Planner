@@ -16,6 +16,37 @@ const CITY_ALIASES: Array<{ canonical: string; aliases: string[] }> = [
   { canonical: "Huế", aliases: ["hue", "huế"] },
   { canonical: "Hội An", aliases: ["hoi an", "hội an"] },
   { canonical: "Hà Nội", aliases: ["ha noi", "hà nội"] },
+  { canonical: "TP. Hồ Chí Minh", aliases: ["tp ho chi minh", "ho chi minh", "tp hcm", "tphcm", "sai gon", "sài gòn"] },
+];
+
+const KNOWN_OTHER_DESTINATIONS: Array<{ canonical: string; aliases: string[] }> = [
+  { canonical: "Quy Nhơn", aliases: ["quy nhon", "quy nhơn", "binh dinh", "bình định"] },
+  { canonical: "Phú Quốc", aliases: ["phu quoc", "phú quốc", "kien giang", "kiên giang"] },
+  { canonical: "Vũng Tàu", aliases: ["vung tau", "vũng tàu", "ba ria", "bà rịa"] },
+  { canonical: "Sa Pa", aliases: ["sa pa", "sapa", "lao cai", "lào cai"] },
+  { canonical: "Hạ Long", aliases: ["ha long", "hạ long", "quang ninh", "quảng ninh"] },
+  { canonical: "Ninh Bình", aliases: ["ninh binh", "ninh bình", "trang an", "tràng an"] },
+  { canonical: "Cần Thơ", aliases: ["can tho", "cần thơ"] },
+  { canonical: "Phan Thiết", aliases: ["phan thiet", "phan thiết", "mui ne", "mũi né", "binh thuan", "bình thuận"] },
+  { canonical: "Hải Phòng", aliases: ["hai phong", "hải phòng", "cat ba", "cát bà"] },
+  { canonical: "Buôn Ma Thuột", aliases: ["buon ma thuot", "buôn ma thuột", "dak lak", "đắk lắk"] },
+  { canonical: "Tuy Hòa", aliases: ["tuy hoa", "tuy hòa", "phu yen", "phú yên"] },
+  { canonical: "Đồng Hới", aliases: ["dong hoi", "đồng hới", "quang binh", "quảng bình", "phong nha"] },
+  { canonical: "Côn Đảo", aliases: ["con dao", "côn đảo"] },
+  { canonical: "Bảo Lộc", aliases: ["bao loc", "bảo lộc"] },
+  { canonical: "Hà Giang", aliases: ["ha giang", "hà giang", "dong van", "đồng văn"] },
+  { canonical: "Cao Bằng", aliases: ["cao bang", "cao bằng", "ban gioc", "bản giốc"] },
+  { canonical: "Mộc Châu", aliases: ["moc chau", "mộc châu", "son la", "sơn la"] },
+  { canonical: "An Giang", aliases: ["an giang", "chau doc", "châu đốc"] },
+  { canonical: "Tây Ninh", aliases: ["tay ninh", "tây ninh"] },
+  { canonical: "Bến Tre", aliases: ["ben tre", "bến tre"] },
+  { canonical: "Đà Bắc", aliases: ["da bac", "đà bắc", "hoa binh", "hòa bình"] },
+  { canonical: "Bangkok", aliases: ["bangkok", "băng cốc"] },
+  { canonical: "Singapore", aliases: ["singapore", "sing"] },
+  { canonical: "Tokyo", aliases: ["tokyo"] },
+  { canonical: "Seoul", aliases: ["seoul"] },
+  { canonical: "Paris", aliases: ["paris"] },
+  { canonical: "Bali", aliases: ["bali"] },
 ];
 
 function normalized(text: string): string {
@@ -76,6 +107,50 @@ export function cityFromMessage(message: string): string | null {
     });
 
     if (matchesAlias) return city.canonical;
+  }
+
+  return null;
+}
+
+/**
+ * Nhận diện ứng viên thành phố / điểm đến (kể cả thành phố chưa có dữ liệu trong DB).
+ * Giúp phân biệt rõ: Người dùng chưa nhập thành phố (MISSING_CITY) vs đã nhập nhưng hệ thống chưa có dữ liệu (UNSUPPORTED_CITY).
+ */
+export function detectAnyCityCandidate(message: string): string | null {
+  // 1. Kiểm tra các thành phố chính
+  const supported = cityFromMessage(message);
+  if (supported) return supported;
+
+  const text = normalized(message);
+
+  // 2. Kiểm tra các điểm đến phổ biến khác
+  for (const item of KNOWN_OTHER_DESTINATIONS) {
+    for (const alias of item.aliases) {
+      const normAlias = normalized(alias);
+      if (text.includes(normAlias)) {
+        return item.canonical;
+      }
+    }
+  }
+
+  // 3. Regex bóc tách địa danh sau động từ du lịch / di chuyển
+  // VD: "đi Quy Nhơn", "du lịch Sapa", "đến Cần Thơ", "khám phá Paris"
+  const travelPattern = /(?:du lich|du lịch|di|đi|den|đến|ve|về|kham pha|khám phá|o|ở|tai|tại)\s+([a-zA-ZÀ-Ỹà-ỹ0-9\s]{2,20}?)(?=\s+(?:\d+\s*(?:ngay|ngày|dem|đêm|n\b)|trong|vao|vào|cung|cùng|voi|với|tam|tầm|khoang|khoảng|$))/i;
+  const match = message.match(travelPattern);
+  if (match && match[1]) {
+    const candidate = match[1].trim();
+    const candidateNorm = normalized(candidate);
+    const stopWords = [
+      "choi", "chơi", "nghi", "nghỉ", "tour", "bui", "bụi",
+      "bien", "biển", "nui", "núi", "dao", "đảo",
+      "khach san", "khách sạn", "homestay", "resort",
+      "ban be", "bạn bè", "nguoi yeu", "người yêu", "gia dinh", "gia đình",
+      "du lich", "du lịch", "phuot", "phượt", "tham quan",
+      "nghi duong", "nghỉ dưỡng", "cong tac", "công tác", "xa", "ngay", "ngày"
+    ];
+    if (candidate.length >= 2 && !stopWords.includes(candidateNorm)) {
+      return candidate.charAt(0).toUpperCase() + candidate.slice(1);
+    }
   }
 
   return null;

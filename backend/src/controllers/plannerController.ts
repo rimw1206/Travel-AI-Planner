@@ -14,7 +14,7 @@ import {
   previewItineraryEdit,
 } from "../services/itineraryEditor";
 import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middleware/auth";
-import { cityFromMessage } from "../services/planner/intentAgent";
+import { cityFromMessage, detectAnyCityCandidate } from "../services/planner/intentAgent";
 import { getSystemSettings } from "../services/settingsService";
 
 /** Regex chốt chặn số ngày — GIỐNG hệt frontend (page.tsx) để không lệch khi sửa. */
@@ -75,10 +75,11 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
     // 2. Kiểm tra điểm đến (thành phố)
     const explicitCity = typeof city === "string" && city.trim().length > 0 ? city.trim() : null;
     const detectedCity = explicitCity || cityFromMessage(message);
+    const candidateCity = detectedCity || detectAnyCityCandidate(message);
 
     // 3. Chốt chặn Clarification: hỏi lại ngay nếu thiếu thông tin cốt lõi
     const missing_fields: Array<"city" | "days"> = [];
-    if (!detectedCity) missing_fields.push("city");
+    if (!candidateCity) missing_fields.push("city");
     if (!hasDaysInMessage) missing_fields.push("days");
 
     if (missing_fields.length > 0) {
@@ -108,6 +109,31 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       });
     }
 
+    // 3b. Kiểm tra thành phố có trong CSDL không (UNSUPPORTED_CITY)
+    const targetCity = detectedCity || candidateCity!;
+    const placeCount = await prisma.place.count({
+      where: {
+        city: {
+          equals: targetCity,
+          mode: "insensitive",
+        },
+      },
+    });
+
+    if (placeCount === 0) {
+      return res.status(422).json({
+        code: "UNSUPPORTED_CITY",
+        error: `Chưa có dữ liệu địa điểm cho "${targetCity}".`,
+        ask_user: `Hệ thống đã nhận diện điểm đến là "${targetCity}", tuy nhiên hiện tại cơ sở dữ liệu chưa có đủ dữ liệu địa điểm du lịch cho khu vực này. Bạn có muốn đổi sang các điểm đến sẵn sàng dưới đây không?`,
+        unsupported_city: targetCity,
+        missing_fields: ["city"],
+        suggestions: {
+          cities: SUPPORTED_CITIES,
+          days: ["1 ngày", "2 ngày 1 đêm", "3 ngày 2 đêm", "4 ngày 3 đêm"],
+        },
+      });
+    }
+
     // 4. Kiểm tra giới hạn số ngày tối đa (theo cấu hình hệ thống)
     const settings = await getSystemSettings();
     const finalDays =
@@ -128,7 +154,7 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
 
     const result: PlannerResult = await generateTripPlan({
       message,
-      city: detectedCity!,
+      city: targetCity,
       days: finalDays,
       people,
       budget,
@@ -189,7 +215,17 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
     });
   } catch (error) {
     if (error instanceof CityDataUnavailableError) {
-      return res.status(422).json({ error: error.message, city: error.city });
+      return res.status(422).json({
+        code: "UNSUPPORTED_CITY",
+        error: error.message,
+        ask_user: `Hiện tại cơ sở dữ liệu chưa có đủ dữ liệu địa điểm cho "${error.city}". Bạn vui lòng chọn một trong các điểm đến đã sẵn sàng dưới đây nhé!`,
+        unsupported_city: error.city,
+        missing_fields: ["city"],
+        suggestions: {
+          cities: SUPPORTED_CITIES,
+          days: ["1 ngày", "2 ngày 1 đêm", "3 ngày 2 đêm", "4 ngày 3 đêm"],
+        },
+      });
     }
     next(error);
   }

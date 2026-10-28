@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import type { Activity, DayPlan, ActivityType, Place } from "../lib/types";
 import { formatVND } from "../lib/format";
 import { apiFetch } from "../lib/auth";
@@ -10,6 +10,7 @@ import {
   IconTrash,
   IconPlus,
   IconCheck,
+  IconAlert,
 } from "./Icons";
 
 export type { Activity, DayPlan };
@@ -212,6 +213,7 @@ export default function ItineraryTimeline({
                       activityIndex={index}
                       places={places}
                       city={city}
+                      days={days}
                       onUpdateActivity={onUpdateActivity}
                       onDeleteActivity={onDeleteActivity}
                     />
@@ -227,6 +229,7 @@ export default function ItineraryTimeline({
                       dayIndex={day.dayIndex}
                       places={places}
                       city={city}
+                      days={days}
                       onSave={(newAct) => {
                         onAddActivity(day.dayIndex, newAct);
                         setAddingDayIndex(null);
@@ -252,17 +255,188 @@ export default function ItineraryTimeline({
   );
 }
 
+/** Chuẩn hóa tên địa điểm để so khớp không phân biệt hoa thường, dấu, khoảng trắng */
+export function normalizePlaceName(name: string): string {
+  return (name ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/đ/g, "d")
+    .replace(/[^a-z0-9]/g, "")
+    .trim();
+}
+
+export interface DuplicateMatch {
+  dayIndex: number;
+  activityIndex: number;
+  title: string;
+  time?: string;
+  matchType: "place_id" | "name";
+}
+
+/**
+ * Kiểm tra xem một hoạt động hoặc địa điểm có phải là nơi lưu trú (khách sạn, homestay, resort) hay không.
+ * Nơi lưu trú KHÔNG tính trùng lặp vì du khách có thể ở lại nhiều ngày trong cùng một chuyến đi.
+ */
+export function isHotelActivity(
+  act: { type?: ActivityType; costIncludedInAccommodation?: boolean; placeId?: string | null },
+  places?: Place[]
+): boolean {
+  if (act.type === "HOTEL" || Boolean(act.costIncludedInAccommodation)) {
+    return true;
+  }
+  if (act.placeId && places) {
+    const p = places.find((pl) => pl.id === act.placeId);
+    if (p && p.category === "HOTEL") {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Kiểm tra xem địa điểm đang chỉnh sửa hoặc thêm mới có bị trùng với các địa điểm khác
+ * trong lịch trình hay không. (Loại trừ các địa điểm lưu trú)
+ */
+export function findDuplicateActivities({
+  days,
+  targetPlaceId,
+  targetTitle,
+  targetType,
+  excludeDayIndex,
+  excludeActivityIndex,
+  places,
+}: {
+  days?: DayPlan[];
+  targetPlaceId?: string | null;
+  targetTitle: string;
+  targetType?: ActivityType;
+  excludeDayIndex?: number;
+  excludeActivityIndex?: number;
+  places?: Place[];
+}): DuplicateMatch[] {
+  if (!days || days.length === 0) return [];
+
+  // Địa điểm lưu trú (HOTEL) không tính là trùng lặp
+  if (targetType === "HOTEL") return [];
+  const targetPlaceObj = targetPlaceId && places ? places.find((p) => p.id === targetPlaceId) : null;
+  if (targetPlaceObj?.category === "HOTEL") return [];
+
+  const normTarget = normalizePlaceName(targetTitle);
+  const normTargetPlaceName = targetPlaceObj ? normalizePlaceName(targetPlaceObj.name) : "";
+
+  // Nếu cả title và placeId đều rỗng thì không có gì để kiểm tra
+  if (!normTarget && !targetPlaceId && !normTargetPlaceName) return [];
+
+  const duplicates: DuplicateMatch[] = [];
+  const visitedKeys = new Set<string>();
+
+  days.forEach((day) => {
+    (day.items || []).forEach((act, actIdx) => {
+      // Bỏ qua chính hoạt động đang chỉnh sửa
+      if (
+        excludeDayIndex !== undefined &&
+        excludeActivityIndex !== undefined &&
+        day.dayIndex === excludeDayIndex &&
+        actIdx === excludeActivityIndex
+      ) {
+        return;
+      }
+
+      // Địa điểm lưu trú (khách sạn/nghỉ dưỡng) KHÔNG tính trùng lặp
+      if (isHotelActivity(act, places)) {
+        return;
+      }
+
+      const key = `${day.dayIndex}-${actIdx}`;
+      if (visitedKeys.has(key)) return;
+
+      // 1. So khớp theo placeId từ cơ sở dữ liệu
+      if (targetPlaceId && act.placeId && targetPlaceId === act.placeId) {
+        visitedKeys.add(key);
+        duplicates.push({
+          dayIndex: day.dayIndex,
+          activityIndex: actIdx,
+          title: act.title,
+          time: act.time,
+          matchType: "place_id",
+        });
+        return;
+      }
+
+      // 2. So khớp theo tên chuẩn hóa của hoạt động
+      const normActTitle = normalizePlaceName(act.title);
+      const isExactNameMatch =
+        (normTarget && normActTitle && normTarget === normActTitle) ||
+        (normTargetPlaceName && normActTitle && normTargetPlaceName === normActTitle);
+
+      if (isExactNameMatch) {
+        visitedKeys.add(key);
+        duplicates.push({
+          dayIndex: day.dayIndex,
+          activityIndex: actIdx,
+          title: act.title,
+          time: act.time,
+          matchType: "name",
+        });
+        return;
+      }
+
+      // 3. Nếu hoạt động đã có trong lịch trình liên kết với CSDL, so khớp với tên gốc trong CSDL
+      if (act.placeId && places) {
+        const existingPlaceObj = places.find((p) => p.id === act.placeId);
+        if (existingPlaceObj) {
+          const normExistingPlaceName = normalizePlaceName(existingPlaceObj.name);
+          if (
+            (normTarget && normTarget === normExistingPlaceName) ||
+            (normTargetPlaceName && normTargetPlaceName === normExistingPlaceName)
+          ) {
+            visitedKeys.add(key);
+            duplicates.push({
+              dayIndex: day.dayIndex,
+              activityIndex: actIdx,
+              title: act.title,
+              time: act.time,
+              matchType: "name",
+            });
+            return;
+          }
+        }
+      }
+
+      // 4. So khớp bao hàm nếu chuỗi đủ dài (từ 6 ký tự trở lên)
+      if (normTarget.length >= 6 && normActTitle.length >= 6) {
+        if (normTarget.includes(normActTitle) || normActTitle.includes(normTarget)) {
+          visitedKeys.add(key);
+          duplicates.push({
+            dayIndex: day.dayIndex,
+            activityIndex: actIdx,
+            title: act.title,
+            time: act.time,
+            matchType: "name",
+          });
+          return;
+        }
+      }
+    });
+  });
+
+  return duplicates;
+}
+
 /** Bộ chọn địa điểm có sẵn từ cơ sở dữ liệu theo thành phố đã xác định */
 function PlacePickerSelect({
   places,
   selectedPlaceId,
   city,
   onSelect,
+  usedPlaceIds,
 }: {
   places: Place[];
   selectedPlaceId?: string | null;
   city?: string;
   onSelect: (place: Place | null) => void;
+  usedPlaceIds?: Set<string>;
 }) {
   if (!places || places.length === 0) return null;
 
@@ -279,9 +453,15 @@ function PlacePickerSelect({
           Chọn địa điểm từ CSDL ({city || "thành phố"}) — {places.length} điểm
         </label>
         {selectedPlaceId && (
-          <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100/90 px-2 py-0.5 rounded-full">
-            ✓ Đã liên kết CSDL
-          </span>
+          usedPlaceIds?.has(selectedPlaceId) ? (
+            <span className="text-[10px] font-semibold text-amber-800 bg-amber-100/90 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+              ⚠️ Đã có trong lịch trình
+            </span>
+          ) : (
+            <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100/90 px-2 py-0.5 rounded-full">
+              ✓ Đã liên kết CSDL
+            </span>
+          )
         )}
       </div>
 
@@ -303,29 +483,41 @@ function PlacePickerSelect({
         </option>
         {attractions.length > 0 && (
           <optgroup label={`🏛️ Điểm tham quan & Check-in (${attractions.length})`}>
-            {attractions.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}` : "• Miễn phí"}
-              </option>
-            ))}
+            {attractions.map((p) => {
+              const isUsed = usedPlaceIds?.has(p.id);
+              return (
+                <option key={p.id} value={p.id}>
+                  {isUsed ? "⚠️ [Đã có trong lịch trình] " : ""}
+                  {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}` : "• Miễn phí"}
+                </option>
+              );
+            })}
           </optgroup>
         )}
         {restaurants.length > 0 && (
           <optgroup label={`🍜 Quán ăn & Ẩm thực (${restaurants.length})`}>
-            {restaurants.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}` : ""}
-              </option>
-            ))}
+            {restaurants.map((p) => {
+              const isUsed = usedPlaceIds?.has(p.id);
+              return (
+                <option key={p.id} value={p.id}>
+                  {isUsed ? "⚠️ [Đã có trong lịch trình] " : ""}
+                  {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}` : ""}
+                </option>
+              );
+            })}
           </optgroup>
         )}
         {activities.length > 0 && (
           <optgroup label={`🎯 Vui chơi & Trải nghiệm (${activities.length})`}>
-            {activities.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}` : "• Miễn phí"}
-              </option>
-            ))}
+            {activities.map((p) => {
+              const isUsed = usedPlaceIds?.has(p.id);
+              return (
+                <option key={p.id} value={p.id}>
+                  {isUsed ? "⚠️ [Đã có trong lịch trình] " : ""}
+                  {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}` : "• Miễn phí"}
+                </option>
+              );
+            })}
           </optgroup>
         )}
         {hotels.length > 0 && (
@@ -351,6 +543,7 @@ function ActivityRow({
   activityIndex,
   places,
   city,
+  days,
   onUpdateActivity,
   onDeleteActivity,
 }: {
@@ -359,6 +552,7 @@ function ActivityRow({
   activityIndex: number;
   places: Place[];
   city?: string;
+  days?: DayPlan[];
   onUpdateActivity?: (dayIndex: number, activityIndex: number, updated: Activity) => void;
   onDeleteActivity?: (dayIndex: number, activityIndex: number) => void;
 }) {
@@ -374,6 +568,49 @@ function ActivityRow({
   const Icon = activityIcon[item.type] ?? IconPin;
   const cost = item.costVnd ?? 0;
 
+  // Set các placeId đã được dùng ở các hoạt động khác (loại trừ hoạt động hiện tại và nơi lưu trú)
+  const otherUsedPlaceIds = useMemo(() => {
+    const set = new Set<string>();
+    if (!days) return set;
+    days.forEach((d) => {
+      (d.items || []).forEach((act, actIdx) => {
+        if (d.dayIndex === dayIndex && actIdx === activityIndex) return;
+        if (isHotelActivity(act, places)) return;
+        if (act.placeId) set.add(act.placeId);
+      });
+    });
+    return set;
+  }, [days, dayIndex, activityIndex, places]);
+
+  // Tìm các hoạt động trùng lặp trong toàn bộ lịch trình khi đang chỉnh sửa (bỏ qua nếu là nơi lưu trú)
+  const duplicateMatches = useMemo(() => {
+    if (!isEditing) return [];
+    if (editType === "HOTEL") return [];
+    return findDuplicateActivities({
+      days,
+      targetPlaceId: selectedPlaceId,
+      targetTitle: editTitle,
+      targetType: editType,
+      excludeDayIndex: dayIndex,
+      excludeActivityIndex: activityIndex,
+      places,
+    });
+  }, [isEditing, days, selectedPlaceId, editTitle, editType, dayIndex, activityIndex, places]);
+
+  // Kiểm tra xem địa điểm này có trùng với bất kỳ hoạt động nào khác trong lịch trình không (khi xem bình thường, bỏ qua nơi lưu trú)
+  const existingDuplicates = useMemo(() => {
+    if (isHotelActivity(item, places)) return [];
+    return findDuplicateActivities({
+      days,
+      targetPlaceId: item.placeId,
+      targetTitle: item.title,
+      targetType: item.type,
+      excludeDayIndex: dayIndex,
+      excludeActivityIndex: activityIndex,
+      places,
+    });
+  }, [days, item, dayIndex, activityIndex, places]);
+
   const handleSelectPlace = (place: Place | null) => {
     if (!place) {
       setSelectedPlaceId(null);
@@ -387,14 +624,26 @@ function ActivityRow({
   };
 
   const handleSave = () => {
-    if (!editTitle.trim()) return;
+    const trimmedTitle = editTitle.trim();
+    if (!trimmedTitle) return;
+
+    if (duplicateMatches.length > 0) {
+      const daysStr = Array.from(new Set(duplicateMatches.map((d) => `Ngày ${d.dayIndex}`))).join(", ");
+      const confirmed = window.confirm(
+        `⚠️ CẢNH BÁO TRÙNG LẶP ĐỊA ĐIỂM:\n\nĐịa điểm "${trimmedTitle}" đã có trong lịch trình (${daysStr}).\n\nBạn có chắc chắn muốn lưu địa điểm này không?`
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
+
     const selectedPlace = places.find((p) => p.id === selectedPlaceId);
     if (onUpdateActivity) {
       onUpdateActivity(dayIndex, activityIndex, {
         ...item,
         placeId: selectedPlaceId ?? item.placeId ?? null,
         time: editTime.trim(),
-        title: editTitle.trim(),
+        title: trimmedTitle,
         type: editType,
         costVnd: Number(editCost) || 0,
         description: editDescription.trim() || undefined,
@@ -432,6 +681,7 @@ function ActivityRow({
               selectedPlaceId={selectedPlaceId}
               city={city}
               onSelect={handleSelectPlace}
+              usedPlaceIds={otherUsedPlaceIds}
             />
 
             <div>
@@ -471,9 +721,22 @@ function ActivityRow({
               <input
                 type="text"
                 value={editTitle}
-                onChange={(e) => setEditTitle(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setEditTitle(val);
+                  if (selectedPlaceId) {
+                    const sel = places.find((p) => p.id === selectedPlaceId);
+                    if (sel && sel.name !== val) {
+                      setSelectedPlaceId(null);
+                    }
+                  }
+                }}
                 placeholder="VD: Quán Cơm Niêu Ba Miền, Chợ Cồn..."
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-brand-500 focus:outline-none"
+                className={`w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:outline-none transition-colors ${
+                  duplicateMatches.length > 0
+                    ? "border-amber-400 focus:border-amber-500 ring-1 ring-amber-300"
+                    : "border-slate-300 focus:border-brand-500"
+                }`}
               />
             </div>
 
@@ -524,6 +787,43 @@ function ActivityRow({
             </div>
           </div>
 
+          {/* Hộp cảnh báo trùng lặp địa điểm trực quan trong form sửa */}
+          {duplicateMatches.length > 0 && (
+            <div className="mt-3.5 rounded-xl border border-amber-300 bg-amber-50/95 p-3.5 text-amber-900 shadow-2xs animate-fade-up">
+              <div className="flex items-start gap-2.5">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-500 text-white font-bold text-xs mt-0.5">
+                  !
+                </span>
+                <div className="flex-1 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                      <span>Cảnh báo: Trùng lặp địa điểm trong lịch trình</span>
+                    </p>
+                    <span className="rounded-full bg-amber-200/90 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                      Đã có {duplicateMatches.length} lần trong chuyến đi
+                    </span>
+                  </div>
+                  <p className="text-[12px] text-amber-800 leading-relaxed">
+                    Địa điểm <strong>&ldquo;{editTitle.trim() || "này"}&rdquo;</strong> đã xuất hiện trong lịch trình:
+                  </p>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {duplicateMatches.map((dup, i) => (
+                      <span
+                        key={i}
+                        className="inline-flex items-center gap-1 rounded-md bg-amber-100 border border-amber-300/80 px-2 py-0.5 text-[11px] font-medium text-amber-900"
+                      >
+                        📍 <strong>Ngày {dup.dayIndex}</strong>: {dup.title} {dup.time ? `(${dup.time})` : ""}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="text-[10.5px] text-amber-700 italic pt-1">
+                    💡 Bạn nên cân nhắc đổi sang địa điểm khác để tránh đi lặp lại cùng một điểm đến.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="mt-3.5 flex items-center justify-end gap-2">
             <button
               type="button"
@@ -567,6 +867,14 @@ function ActivityRow({
             <h4 className="truncate text-[15px] font-semibold text-slate-900">
               {item.title}
             </h4>
+            {existingDuplicates.length > 0 && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 shrink-0"
+                title={`Địa điểm này xuất hiện ở: ${existingDuplicates.map((d) => `Ngày ${d.dayIndex}`).join(", ")}`}
+              >
+                ⚠️ Trùng Ngày {Array.from(new Set(existingDuplicates.map((d) => d.dayIndex))).join(", ")}
+              </span>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -596,6 +904,7 @@ function ActivityRow({
                     onClick={() => {
                       setEditTime(item.time || "");
                       setEditTitle(item.title || "");
+                      setSelectedPlaceId(item.placeId || null);
                       setEditType(item.type || "ACTIVITY");
                       setEditCost(item.costVnd || 0);
                       setEditDescription(item.description || "");
@@ -643,12 +952,14 @@ function AddActivityForm({
   dayIndex,
   places,
   city,
+  days,
   onSave,
   onCancel,
 }: {
   dayIndex: number;
   places: Place[];
   city?: string;
+  days?: DayPlan[];
   onSave: (activity: Activity) => void;
   onCancel: () => void;
 }) {
@@ -658,6 +969,32 @@ function AddActivityForm({
   const [type, setType] = useState<ActivityType>("ATTRACTION");
   const [costVnd, setCostVnd] = useState<number>(0);
   const [description, setDescription] = useState("");
+
+  // Set các placeId đã được dùng trong toàn bộ lịch trình (loại trừ nơi lưu trú)
+  const usedPlaceIds = useMemo(() => {
+    const set = new Set<string>();
+    if (!days) return set;
+    days.forEach((d) => {
+      (d.items || []).forEach((act) => {
+        if (isHotelActivity(act, places)) return;
+        if (act.placeId) set.add(act.placeId);
+      });
+    });
+    return set;
+  }, [days, places]);
+
+  // Kiểm tra trùng lặp với các địa điểm đang có trong lịch trình (bỏ qua nếu là nơi lưu trú)
+  const duplicateMatches = useMemo(() => {
+    if (!title.trim() && !selectedPlaceId) return [];
+    if (type === "HOTEL") return [];
+    return findDuplicateActivities({
+      days,
+      targetPlaceId: selectedPlaceId,
+      targetTitle: title,
+      targetType: type,
+      places,
+    });
+  }, [days, selectedPlaceId, title, type, places]);
 
   const handleSelectPlace = (place: Place | null) => {
     if (!place) {
@@ -673,13 +1010,25 @@ function AddActivityForm({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) return;
+
+    if (duplicateMatches.length > 0) {
+      const daysStr = Array.from(new Set(duplicateMatches.map((d) => `Ngày ${d.dayIndex}`))).join(", ");
+      const confirmed = window.confirm(
+        `⚠️ CẢNH BÁO TRÙNG LẶP ĐỊA ĐIỂM:\n\nĐịa điểm "${trimmedTitle}" đã có trong lịch trình (${daysStr}).\n\nBạn có chắc chắn muốn thêm địa điểm này vào Ngày ${dayIndex} không?`
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
+
     const selectedPlace = places.find((p) => p.id === selectedPlaceId);
     onSave({
       id: `custom-${dayIndex}-${Date.now()}`,
       placeId: selectedPlaceId ?? undefined,
       time: time.trim() || "16:00 - 17:30",
-      title: title.trim(),
+      title: trimmedTitle,
       type,
       costVnd: Number(costVnd) || 0,
       description: description.trim() || undefined,
@@ -701,6 +1050,7 @@ function AddActivityForm({
           selectedPlaceId={selectedPlaceId}
           city={city}
           onSelect={handleSelectPlace}
+          usedPlaceIds={usedPlaceIds}
         />
 
         <div>
@@ -740,9 +1090,22 @@ function AddActivityForm({
             type="text"
             required
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setTitle(val);
+              if (selectedPlaceId) {
+                const sel = places.find((p) => p.id === selectedPlaceId);
+                if (sel && sel.name !== val) {
+                  setSelectedPlaceId(null);
+                }
+              }
+            }}
             placeholder="VD: Chợ Đêm Helio, Cà phê ngắm hoàng hôn..."
-            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-brand-500 focus:outline-none"
+            className={`w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:outline-none transition-colors ${
+              duplicateMatches.length > 0
+                ? "border-amber-400 focus:border-amber-500 ring-1 ring-amber-300"
+                : "border-slate-300 focus:border-brand-500"
+            }`}
           />
         </div>
 
@@ -792,6 +1155,43 @@ function AddActivityForm({
           />
         </div>
       </div>
+
+      {/* Hộp cảnh báo trùng lặp địa điểm trực quan trong form thêm mới */}
+      {duplicateMatches.length > 0 && (
+        <div className="mt-3.5 rounded-xl border border-amber-300 bg-amber-50/95 p-3.5 text-amber-900 shadow-2xs animate-fade-up">
+          <div className="flex items-start gap-2.5">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-500 text-white font-bold text-xs mt-0.5">
+              !
+            </span>
+            <div className="flex-1 space-y-1">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                  <span>Cảnh báo: Trùng lặp địa điểm trong lịch trình</span>
+                </p>
+                <span className="rounded-full bg-amber-200/90 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                  Đã có {duplicateMatches.length} lần trong chuyến đi
+                </span>
+              </div>
+              <p className="text-[12px] text-amber-800 leading-relaxed">
+                Địa điểm <strong>&ldquo;{title.trim() || "này"}&rdquo;</strong> đã xuất hiện trong lịch trình:
+              </p>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {duplicateMatches.map((dup, i) => (
+                  <span
+                    key={i}
+                    className="inline-flex items-center gap-1 rounded-md bg-amber-100 border border-amber-300/80 px-2 py-0.5 text-[11px] font-medium text-amber-900"
+                  >
+                    📍 <strong>Ngày {dup.dayIndex}</strong>: {dup.title} {dup.time ? `(${dup.time})` : ""}
+                  </span>
+                ))}
+              </div>
+              <p className="text-[10.5px] text-amber-700 italic pt-1">
+                💡 Bạn nên cân nhắc đổi sang địa điểm khác để tránh đi lặp lại cùng một điểm đến.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="mt-3.5 flex items-center justify-end gap-2">
         <button

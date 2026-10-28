@@ -49,6 +49,21 @@ async function runTests() {
     console.log(`AI hỏi: "${c4.json.ask_user}"`);
     console.log(`Missing fields: ${JSON.stringify(c4.json.missing_fields)}\n`);
 
+    // Case 5: Thành phố không có trong Database (VD: Quy Nhơn)
+    console.log('5. Test: "Tôi muốn đi Quy Nhơn 3 ngày 2 đêm, thích ăn hải sản"');
+    const c5 = await post({ message: "Tôi muốn đi Quy Nhơn 3 ngày 2 đêm, thích ăn hải sản" });
+    console.log(`Status: ${c5.status} | Code: ${c5.json.code}`);
+    console.log(`Unsupported city: ${c5.json.unsupported_city}`);
+    console.log(`AI thông báo: "${c5.json.ask_user}"`);
+    console.log(`Gợi ý thay thế: ${c5.json.suggestions?.cities?.join(", ")}\n`);
+
+    // Case 6: Chọn explicit city không có trong DB (VD: Phú Quốc)
+    console.log('6. Test explicit city: { city: "Phú Quốc", days: 2, message: "Nghỉ dưỡng 2 ngày" }');
+    const c6 = await post({ city: "Phú Quốc", days: 2, message: "Nghỉ dưỡng 2 ngày" });
+    console.log(`Status: ${c6.status} | Code: ${c6.json.code}`);
+    console.log(`Unsupported city: ${c6.json.unsupported_city}`);
+    console.log(`AI thông báo: "${c6.json.ask_user}"\n`);
+
     console.log("✅ Tất cả các trường hợp Clarification Flow đều phản hồi chính xác mã HTTP 422 và gợi ý chuẩn!");
   } finally {
     server.close();

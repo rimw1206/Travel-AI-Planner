@@ -145,6 +145,10 @@ function scoreMatch(haystackTokens: string[], targetNorm: string): number {
 }
 
 
+const GENERIC_REPLACE_WORDS = new Set([
+  "khac", "quan", "diem", "cho", "mon", "bat", "ky", "nua", "nao", "dia"
+]);
+
 /** Nhận diện category theo từ khóa trong câu (dùng chung cho ADD/REPLACE). */
 const CATEGORY_HINTS: Array<{ re: RegExp; category: string }> = [
   { re: /an uong|quan an|nha hang|an trua|an toi|am thuc|bun|mi|banh|com|lau|nuong|bua (sang|trua|toi)/, category: "RESTAURANT" },
@@ -362,10 +366,34 @@ export async function applyItineraryEdit(
           applied: null,
         };
       }
+
+      // Kiểm tra xem địa điểm thay thế người dùng yêu cầu có trùng với các địa điểm đang có trong lịch trình không (loại trừ nơi lưu trú)
+      if (action.replacement) {
+        const replNorm = normalized(action.replacement);
+        const existingDup = allItems.find((it) => {
+          if (it.id === cand.id) return false;
+          if (it.category === "HOTEL" || it.place?.category === "HOTEL" || it.includedInPackage) {
+            return false;
+          }
+          const nameNorm = normalized(itemName(it));
+          return nameNorm === replNorm || (replNorm.length >= 5 && (nameNorm.includes(replNorm) || replNorm.includes(nameNorm)));
+        });
+        if (existingDup) {
+          return {
+            ok: false,
+            message: `⚠️ Cảnh báo trùng lặp: Địa điểm "${itemName(existingDup)}" đã có trong lịch trình tại Ngày ${existingDup.dayIndex}. Vui lòng chọn địa điểm khác để tránh lặp lại.`,
+            applied: null,
+          };
+        }
+      }
+
       // Closed-world: chỉ chọn Place CÙNG thành phố, chưa có trong lịch trình.
       const usedIds = new Set(allItems.map((i) => i.placeId).filter(Boolean));
       const replNorm = normalized(action.replacement || target);
-      const tokens = replNorm.split(/\s+/).filter((t) => t.length >= 3);
+      const rawTokens = replNorm.split(/\s+/).filter((t) => t.length >= 3);
+      const specificTokens = rawTokens.filter((t) => !GENERIC_REPLACE_WORDS.has(t));
+      const isGenericRequest = specificTokens.length === 0;
+
       // Ưu tiên ĐÚNG category: hint từ câu gốc, không thì giữ category món bị thay
       const ownCategory = cand.category || cand.place?.category || null;
       const hint = categoryHint(originalMessage) ?? ownCategory;
@@ -376,16 +404,23 @@ export async function applyItineraryEdit(
           ...(hint ? { category: hint as any } : {}),
         },
       });
+
       let best: (typeof candidates)[number] | null = null;
-      let bestScore = -1;
-      for (const p of candidates) {
-        const ns = normalized(p.name);
-        let score = 0;
-        for (const t of tokens) if (ns.includes(t)) score += 0.3;
-        if (p.rating) score += Math.min(p.rating / 10, 0.2);
-        if (score > bestScore) {
-          bestScore = score;
-          best = p;
+      if (isGenericRequest) {
+        best = [...candidates].sort(
+          (a, b) => (b.rating ?? 0) - (a.rating ?? 0) || (b.avgPriceVnd ?? 0) - (a.avgPriceVnd ?? 0)
+        )[0] ?? null;
+      } else {
+        let bestScore = -1;
+        for (const p of candidates) {
+          const ns = normalized(p.name);
+          let score = 0;
+          for (const t of specificTokens) if (ns.includes(t)) score += 0.3;
+          if (p.rating) score += Math.min(p.rating / 10, 0.2);
+          if (score > bestScore) {
+            bestScore = score;
+            best = p;
+          }
         }
       }
       if (!best) {
@@ -421,6 +456,26 @@ export async function applyItineraryEdit(
       if (!day) {
         return { ok: false, message: `Lịch trình không có Ngày ${dayIndex}.`, applied: null };
       }
+
+      // Kiểm tra xem địa điểm muốn thêm có trùng với các địa điểm đang có trong lịch trình không (loại trừ nơi lưu trú)
+      if (target) {
+        const targetNorm = normalized(target);
+        const existingDup = allItems.find((it) => {
+          if (it.category === "HOTEL" || it.place?.category === "HOTEL" || it.includedInPackage) {
+            return false;
+          }
+          const nameNorm = normalized(itemName(it));
+          return nameNorm === targetNorm || (targetNorm.length >= 5 && (nameNorm.includes(targetNorm) || targetNorm.includes(nameNorm)));
+        });
+        if (existingDup) {
+          return {
+            ok: false,
+            message: `⚠️ Cảnh báo trùng lặp: Địa điểm "${itemName(existingDup)}" đã có trong lịch trình tại Ngày ${existingDup.dayIndex}. Bạn hãy chọn điểm đến khác nhé.`,
+            applied: null,
+          };
+        }
+      }
+
       const usedIds = new Set(allItems.map((i) => i.placeId).filter(Boolean));
       const targetNorm = normalized(target);
       const tokens = targetNorm.split(/\s+/).filter((t) => t.length >= 3);
@@ -578,9 +633,34 @@ export async function previewItineraryEdit(
           action,
         };
       }
+
+      // Kiểm tra xem địa điểm thay thế người dùng yêu cầu có trùng với các địa điểm đang có trong lịch trình không (loại trừ nơi lưu trú)
+      if (action.replacement) {
+        const replNorm = normalized(action.replacement);
+        const existingDup = allItems.find((it) => {
+          if (it.id === cand.id) return false;
+          if (it.category === "HOTEL" || it.place?.category === "HOTEL" || it.includedInPackage) {
+            return false;
+          }
+          const nameNorm = normalized(itemName(it));
+          return nameNorm === replNorm || (replNorm.length >= 5 && (nameNorm.includes(replNorm) || replNorm.includes(nameNorm)));
+        });
+        if (existingDup) {
+          return {
+            canApply: false,
+            message: `⚠️ Cảnh báo trùng lặp: Địa điểm "${itemName(existingDup)}" đã có trong lịch trình tại Ngày ${existingDup.dayIndex}. Vui lòng chọn địa điểm khác để tránh lặp lại.`,
+            summary: "Địa điểm đã có trong lịch trình",
+            action,
+          };
+        }
+      }
+
       const usedIds = new Set(allItems.map((i) => i.placeId).filter(Boolean));
       const replNorm = normalized(action.replacement || target);
-      const tokens = replNorm.split(/\s+/).filter((t) => t.length >= 3);
+      const rawTokens = replNorm.split(/\s+/).filter((t) => t.length >= 3);
+      const specificTokens = rawTokens.filter((t) => !GENERIC_REPLACE_WORDS.has(t));
+      const isGenericRequest = specificTokens.length === 0;
+
       const ownCategory = cand.category || cand.place?.category || null;
       const hint = categoryHint(originalMessage) ?? ownCategory;
       const candidates = await prisma.place.findMany({
@@ -590,16 +670,23 @@ export async function previewItineraryEdit(
           ...(hint ? { category: hint as any } : {}),
         },
       });
+
       let best: (typeof candidates)[number] | null = null;
-      let bestScore = -1;
-      for (const p of candidates) {
-        const ns = normalized(p.name);
-        let score = 0;
-        for (const t of tokens) if (ns.includes(t)) score += 0.3;
-        if (p.rating) score += Math.min(p.rating / 10, 0.2);
-        if (score > bestScore) {
-          bestScore = score;
-          best = p;
+      if (isGenericRequest) {
+        best = [...candidates].sort(
+          (a, b) => (b.rating ?? 0) - (a.rating ?? 0) || (b.avgPriceVnd ?? 0) - (a.avgPriceVnd ?? 0)
+        )[0] ?? null;
+      } else {
+        let bestScore = -1;
+        for (const p of candidates) {
+          const ns = normalized(p.name);
+          let score = 0;
+          for (const t of specificTokens) if (ns.includes(t)) score += 0.3;
+          if (p.rating) score += Math.min(p.rating / 10, 0.2);
+          if (score > bestScore) {
+            bestScore = score;
+            best = p;
+          }
         }
       }
       if (!best) {
@@ -631,6 +718,26 @@ export async function previewItineraryEdit(
           summary: "Ngày không tồn tại",
           action,
         };
+      }
+
+      // Kiểm tra trùng lặp với các địa điểm đang có trong lịch trình (loại trừ nơi lưu trú)
+      if (target) {
+        const targetNorm = normalized(target);
+        const existingDup = allItems.find((it) => {
+          if (it.category === "HOTEL" || it.place?.category === "HOTEL" || it.includedInPackage) {
+            return false;
+          }
+          const nameNorm = normalized(itemName(it));
+          return nameNorm === targetNorm || (targetNorm.length >= 5 && (nameNorm.includes(targetNorm) || targetNorm.includes(nameNorm)));
+        });
+        if (existingDup) {
+          return {
+            canApply: false,
+            message: `⚠️ Cảnh báo trùng lặp: Địa điểm "${itemName(existingDup)}" đã có trong lịch trình tại Ngày ${existingDup.dayIndex}. Bạn hãy chọn điểm đến khác nhé.`,
+            summary: "Địa điểm đã có trong lịch trình",
+            action,
+          };
+        }
       }
       const usedIds = new Set(allItems.map((i) => i.placeId).filter(Boolean));
       const targetNorm = normalized(target);
@@ -723,17 +830,48 @@ function pickBestItem(
   }
   if (bestScore >= 0.34) return best;
 
-  // Fallback theo category (bữa trưa/quán ăn → RESTAURANT, ...)
-  if (hintCategory) {
-    const byCat = pool.filter(
-      (i) => (i.category || i.place?.category) === hintCategory
-    );
+  // Fallback theo category và khung giờ (sáng / trưa / chiều / tối)
+  if (hintCategory || /sang|trua|chieu|toi/.test(targetNorm)) {
+    const effectiveCat = hintCategory || (/an|quan|mon/.test(targetNorm) ? "RESTAURANT" : undefined);
+    const byCat = effectiveCat
+      ? pool.filter((i) => (i.category || i.place?.category) === effectiveCat)
+      : pool;
+
     if (byCat.length) {
-      const inSlot = byCat.filter((i) => {
-        const h = parseInt((i.startTime || "").slice(0, 2), 10);
-        return Number.isFinite(h) && h >= 10 && h <= 14;
-      });
-      return inSlot[0] || byCat[0];
+      // 1. Bữa sáng (06:00 - 10:00)
+      if (/sang|breakfast/.test(targetNorm)) {
+        const inSlot = byCat.filter((i) => {
+          const h = parseInt((i.startTime || "").slice(0, 2), 10);
+          return Number.isFinite(h) && h >= 6 && h <= 10;
+        });
+        if (inSlot[0]) return inSlot[0];
+      }
+      // 2. Bữa trưa (11:00 - 14:00)
+      if (/trua|lunch/.test(targetNorm)) {
+        const inSlot = byCat.filter((i) => {
+          const h = parseInt((i.startTime || "").slice(0, 2), 10);
+          return Number.isFinite(h) && h >= 11 && h <= 14;
+        });
+        if (inSlot[0]) return inSlot[0];
+      }
+      // 3. Buổi chiều / ăn xế (14:00 - 17:00)
+      if (/chieu|snack|xe/.test(targetNorm)) {
+        const inSlot = byCat.filter((i) => {
+          const h = parseInt((i.startTime || "").slice(0, 2), 10);
+          return Number.isFinite(h) && h >= 14 && h <= 17;
+        });
+        if (inSlot[0]) return inSlot[0];
+      }
+      // 4. Bữa tối / hoạt động tối (17:00 - 22:00)
+      if (/toi|dinner|night/.test(targetNorm)) {
+        const inSlot = byCat.filter((i) => {
+          const h = parseInt((i.startTime || "").slice(0, 2), 10);
+          return Number.isFinite(h) && h >= 17 && h <= 22;
+        });
+        if (inSlot[0]) return inSlot[0];
+      }
+
+      return byCat[0];
     }
   }
   return null;
