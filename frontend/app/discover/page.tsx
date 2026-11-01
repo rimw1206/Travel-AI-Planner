@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import SiteHeader from "../../components/SiteHeader";
 import PlaceCard, { CATEGORY_STYLE, FALLBACK_STYLE } from "../../components/PlaceCard";
+import Pagination from "../../components/Pagination";
 import {
   IconSearch,
   IconFilter,
@@ -374,45 +375,11 @@ export default function DiscoverPage() {
 
             {/* Phân trang */}
             {result.pagination.pages > 1 && (
-              <nav
-                className="mt-8 flex items-center justify-center gap-2"
-                aria-label="Phân trang"
-              >
-                <button
-                  onClick={() => setPage((p) => Math.max(p - 1, 1))}
-                  disabled={page === 1}
-                  className="btn btn-secondary !px-3"
-                >
-                  Trước
-                </button>
-
-                {Array.from({ length: result.pagination.pages }, (_, i) => i + 1).map(
-                  (n) => (
-                    <button
-                      key={n}
-                      onClick={() => setPage(n)}
-                      aria-current={page === n ? "page" : undefined}
-                      className={`h-9 w-9 rounded-lg text-sm font-semibold transition-colors ${
-                        page === n
-                          ? "bg-brand-600 text-white"
-                          : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                      }`}
-                    >
-                      {n}
-                    </button>
-                  ),
-                )}
-
-                <button
-                  onClick={() =>
-                    setPage((p) => Math.min(p + 1, result.pagination.pages))
-                  }
-                  disabled={page === result.pagination.pages}
-                  className="btn btn-secondary !px-3"
-                >
-                  Sau
-                </button>
-              </nav>
+              <Pagination
+                currentPage={page}
+                totalPages={result.pagination.pages}
+                onPageChange={(p) => setPage(p)}
+              />
             )}
           </>
         ) : (

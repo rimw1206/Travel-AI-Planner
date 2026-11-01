@@ -453,3 +453,14 @@ export const IconDownload = (p: IconProps) => (
     <line x1="12" y1="15" x2="12" y2="3" />
   </Svg>
 );
+
+export const IconGripVertical = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="9" cy="12" r="1.5" fill="currentColor" />
+    <circle cx="9" cy="5" r="1.5" fill="currentColor" />
+    <circle cx="9" cy="19" r="1.5" fill="currentColor" />
+    <circle cx="15" cy="12" r="1.5" fill="currentColor" />
+    <circle cx="15" cy="5" r="1.5" fill="currentColor" />
+    <circle cx="15" cy="19" r="1.5" fill="currentColor" />
+  </Svg>
+);
