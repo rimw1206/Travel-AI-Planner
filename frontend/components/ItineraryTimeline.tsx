@@ -92,9 +92,17 @@ export default function ItineraryTimeline({
   const [dragOverIndex, setDragOverIndex] = useState<{ dayIndex: number; index: number } | null>(null);
   /** dayIndex đang được hover trong cross-day drag */
   const [crossDayOver, setCrossDayOver] = useState<number | null>(null);
+  /** Set các dayIndex vừa được recalc route để flash badge */
+  const [routeFlash, setRouteFlash] = useState<Set<number>>(new Set());
   const [addingDayIndex, setAddingDayIndex] = useState<number | null>(null);
   const [places, setPlaces] = useState<Place[]>([]);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
+
+  /** Flash badge "Đã cập nhật tuyến đường" trong N ms */
+  const flashRoute = (dayIndices: number[], ms = 2500) => {
+    setRouteFlash(new Set(dayIndices));
+    setTimeout(() => setRouteFlash(new Set()), ms);
+  };
 
   // Tự động tải danh sách địa điểm từ DB theo thành phố
   useEffect(() => {
@@ -210,6 +218,7 @@ export default function ItineraryTimeline({
                 // Drop vào cuối ngày (không drop vào item cụ thể)
                 const targetItems = day.items ?? [];
                 onMoveActivityToDay(draggedItem.dayIndex, draggedItem.index, day.dayIndex, targetItems.length);
+                flashRoute([draggedItem.dayIndex, day.dayIndex]);
               }
               setDraggedItem(null);
               setDragOverIndex(null);
@@ -237,8 +246,16 @@ export default function ItineraryTimeline({
 
               <div className="flex flex-wrap items-center gap-2">
                 {day.route && day.route.totalDistanceKm > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700">
-                    🚗 {day.route.totalDistanceKm} km (~{day.route.estimatedTravelMinutes}p)
+                  <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-all duration-500 ${
+                    routeFlash.has(day.dayIndex)
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-700 scale-105"
+                      : "border-sky-200 bg-sky-50 text-sky-700"
+                  }`}>
+                    {routeFlash.has(day.dayIndex) ? "🔄" : "🚗"}{" "}
+                    {day.route.totalDistanceKm} km (~{day.route.estimatedTravelMinutes}p)
+                    {routeFlash.has(day.dayIndex) && (
+                      <span className="ml-1 font-semibold">· Đã cập nhật</span>
+                    )}
                   </span>
                 )}
                 <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-500">
@@ -314,9 +331,11 @@ export default function ItineraryTimeline({
                             if (draggedItem.dayIndex === day.dayIndex) {
                               // Intra-day reorder
                               handleMoveActivity(day.dayIndex, draggedItem.index, index);
+                              flashRoute([day.dayIndex]);
                             } else if (onMoveActivityToDay) {
                               // Cross-day: chuyển sang ngày khác tại vị trí index
                               onMoveActivityToDay(draggedItem.dayIndex, draggedItem.index, day.dayIndex, index);
+                              flashRoute([draggedItem.dayIndex, day.dayIndex]);
                             }
                           }
                           setDraggedItem(null);

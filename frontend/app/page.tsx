@@ -52,6 +52,7 @@ import type {
   StatItem,
 } from "../lib/types";
 import { hydrateFromTrip, toPlanPayload, type ApiTrip } from "../lib/tripMapper";
+import { recalcRoutes } from "../lib/routeUtils";
 import {
   saveActiveTripProgress,
   getActiveTripProgress,
@@ -513,9 +514,12 @@ export default function HomePage() {
       const targetBudget = prev.budgetSummary.totalBudgetVnd;
       const isOver = newTotalCost > targetBudget;
 
+      // Cập nhật route info cho ngày vừa reorder
+      const recalcedDays = recalcRoutes(newDays, [dayIndex]);
+
       return {
         ...prev,
-        days: newDays,
+        days: recalcedDays,
         activitiesCost: newActivitiesCost,
         budgetSummary: {
           ...prev.budgetSummary,
@@ -575,9 +579,12 @@ export default function HomePage() {
       const targetBudget = prev.budgetSummary.totalBudgetVnd;
       const isOver = newTotalCost > targetBudget;
 
+      // Cập nhật route info cho cả ngày nguồn và ngày đích
+      const recalcedDays2 = recalcRoutes(newDays, [fromDayIndex, toDayIndex]);
+
       return {
         ...prev,
-        days: newDays,
+        days: recalcedDays2,
         activitiesCost: newActivitiesCost,
         budgetSummary: {
           ...prev.budgetSummary,
