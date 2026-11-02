@@ -8,6 +8,8 @@ import { authRoutes } from "./routes/authRoutes";
 import { reviewRoutes } from "./routes/reviewRoutes";
 import { postRoutes } from "./routes/postRoutes";
 import { adminRoutes } from "./routes/adminRoutes";
+import { uploadRoutes } from "./routes/uploadRoutes";
+import path from "path";
 
 export const app = express();
 
@@ -24,6 +26,9 @@ app.use("/api/trips", tripRoutes);
 app.use("/api", reviewRoutes); // /api/places/:placeId/reviews, /api/reviews/:id/helpful
 app.use("/api", postRoutes); // /api/posts
 app.use("/api/admin", adminRoutes); // moderation (requireAdmin)
+app.use("/api", uploadRoutes); // /api/upload/image, /api/upload/images
+// Serve static uploaded images: GET /uploads/:filename
+app.use("/uploads", express.static(path.join(process.cwd(), "public", "uploads")));
 
 // Error handling middleware
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

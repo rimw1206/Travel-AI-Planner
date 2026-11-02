@@ -26,6 +26,8 @@ export interface ItineraryTimelineProps {
   onDeleteActivity?: (dayIndex: number, activityIndex: number) => void;
   onAddActivity?: (dayIndex: number, newActivity: Activity) => void;
   onReorderActivities?: (dayIndex: number, newItems: Activity[]) => void;
+  /** Di chuyển một hoạt động sang ngày khác */
+  onMoveActivityToDay?: (fromDayIndex: number, fromIndex: number, toDayIndex: number, toIndex: number) => void;
 }
 
 /** Màu chip theo loại hoạt động — đồng bộ với legend của MapView. */
@@ -84,9 +86,12 @@ export default function ItineraryTimeline({
   onDeleteActivity,
   onAddActivity,
   onReorderActivities,
+  onMoveActivityToDay,
 }: ItineraryTimelineProps) {
   const [draggedItem, setDraggedItem] = useState<{ dayIndex: number; index: number } | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<{ dayIndex: number; index: number } | null>(null);
+  /** dayIndex đang được hover trong cross-day drag */
+  const [crossDayOver, setCrossDayOver] = useState<number | null>(null);
   const [addingDayIndex, setAddingDayIndex] = useState<number | null>(null);
   const [places, setPlaces] = useState<Place[]>([]);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
@@ -181,8 +186,35 @@ export default function ItineraryTimeline({
         return (
           <article
             key={day.dayIndex}
-            className="card overflow-hidden"
+            className={`card overflow-hidden transition-all ${
+              crossDayOver === day.dayIndex && draggedItem?.dayIndex !== day.dayIndex
+                ? "ring-2 ring-brand-400 shadow-lg"
+                : ""
+            }`}
             aria-labelledby={`day-${day.dayIndex}`}
+            onDragOver={(e) => {
+              if (draggedItem && draggedItem.dayIndex !== day.dayIndex) {
+                e.preventDefault();
+                setCrossDayOver(day.dayIndex);
+              }
+            }}
+            onDragLeave={(e) => {
+              // Chỉ clear khi rời hẳn khỏi article (không phải rời sang con)
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setCrossDayOver(null);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (draggedItem && draggedItem.dayIndex !== day.dayIndex && onMoveActivityToDay) {
+                // Drop vào cuối ngày (không drop vào item cụ thể)
+                const targetItems = day.items ?? [];
+                onMoveActivityToDay(draggedItem.dayIndex, draggedItem.index, day.dayIndex, targetItems.length);
+              }
+              setDraggedItem(null);
+              setDragOverIndex(null);
+              setCrossDayOver(null);
+            }}
           >
             {/* Header ngày */}
             <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-5 py-4">
@@ -221,9 +253,18 @@ export default function ItineraryTimeline({
             {/* Danh sách hoạt động */}
             <div className="p-5">
               {count === 0 ? (
-                <p className="py-6 text-center text-sm italic text-slate-500">
-                  Lịch trình ngày này đang trống.
-                </p>
+
+                <div
+                  className={`rounded-xl border-2 border-dashed py-8 text-center text-sm transition-all ${
+                    crossDayOver === day.dayIndex && draggedItem?.dayIndex !== day.dayIndex
+                      ? "border-brand-400 bg-brand-50 text-brand-700 font-medium"
+                      : "border-slate-200 text-slate-400 italic"
+                  }`}
+                >
+                  {crossDayOver === day.dayIndex && draggedItem?.dayIndex !== day.dayIndex
+                    ? "✅ Thả vào đây để chuyển sang Ngày " + day.dayIndex
+                    : "Lịch trình ngày này đang trống."}
+                </div>
               ) : (
                 <ol className="relative ml-1 border-l border-slate-200">
                   {items.map((item, index) => {
@@ -256,6 +297,10 @@ export default function ItineraryTimeline({
                           e.preventDefault();
                           if (draggedItem?.dayIndex === day.dayIndex && dragOverIndex?.index !== index) {
                             setDragOverIndex({ dayIndex: day.dayIndex, index });
+                          } else if (draggedItem && draggedItem.dayIndex !== day.dayIndex) {
+                            // Cross-day: highlight ngày đích
+                            setCrossDayOver(day.dayIndex);
+                            setDragOverIndex({ dayIndex: day.dayIndex, index });
                           }
                         }}
                         onDragLeave={() => {
@@ -265,20 +310,43 @@ export default function ItineraryTimeline({
                         }}
                         onDrop={(e) => {
                           e.preventDefault();
-                          if (draggedItem && draggedItem.dayIndex === day.dayIndex) {
-                            handleMoveActivity(day.dayIndex, draggedItem.index, index);
+                          if (draggedItem) {
+                            if (draggedItem.dayIndex === day.dayIndex) {
+                              // Intra-day reorder
+                              handleMoveActivity(day.dayIndex, draggedItem.index, index);
+                            } else if (onMoveActivityToDay) {
+                              // Cross-day: chuyển sang ngày khác tại vị trí index
+                              onMoveActivityToDay(draggedItem.dayIndex, draggedItem.index, day.dayIndex, index);
+                            }
                           }
                           setDraggedItem(null);
                           setDragOverIndex(null);
+                          setCrossDayOver(null);
                         }}
                         onDragEnd={() => {
                           setDraggedItem(null);
                           setDragOverIndex(null);
+                          setCrossDayOver(null);
                         }}
                       />
                     );
                   })}
                 </ol>
+              )}
+
+              {/* Drop zone ở cuối ngày khi đang cross-day drag */}
+              {draggedItem && draggedItem.dayIndex !== day.dayIndex && onMoveActivityToDay && count > 0 && (
+                <div
+                  className={`mt-3 rounded-lg border-2 border-dashed py-3 text-center text-xs font-medium transition-all ${
+                    crossDayOver === day.dayIndex
+                      ? "border-brand-400 bg-brand-50 text-brand-700"
+                      : "border-slate-200 text-slate-400"
+                  }`}
+                >
+                  {crossDayOver === day.dayIndex
+                    ? "✅ Thả vào đây để chuyển sang cuối Ngày " + day.dayIndex
+                    : "← Thả vào đây để chuyển sang Ngày " + day.dayIndex}
+                </div>
               )}
 
               {/* Khu vực thêm hoạt động mới */}

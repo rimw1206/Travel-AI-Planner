@@ -825,6 +825,7 @@ function Composer({
   const [imageUrlInput, setImageUrlInput] = useState("");
   const [showPresets, setShowPresets] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadingImages, setUploadingImages] = useState(false);
   const [notice, setNotice] = useState<{
     type: "success" | "error";
     text: string;
@@ -890,25 +891,59 @@ function Composer({
     setImages((prev) => prev.filter((_, i) => i !== index));
   }
 
-  function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    Array.from(files).forEach((file) => {
-      if (images.length >= 8) return;
-      if (!file.type.startsWith("image/")) return;
+    const available = 8 - images.length;
+    if (available <= 0) {
+      setNotice({ type: "error", text: "Tối đa 8 hình ảnh cho mỗi bài viết" });
+      e.target.value = "";
+      return;
+    }
 
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const result = event.target?.result as string;
-        if (result) {
-          setImages((prev) => (prev.length < 8 ? [...prev, result] : prev));
-        }
-      };
-      reader.readAsDataURL(file);
-    });
-    // Reset file input
-    e.target.value = "";
+    const validFiles = Array.from(files)
+      .filter((f) => f.type.startsWith("image/"))
+      .slice(0, available);
+
+    if (validFiles.length === 0) {
+      setNotice({ type: "error", text: "Vui lòng chọn file hình ảnh (JPEG, PNG, WEBP...)" });
+      e.target.value = "";
+      return;
+    }
+
+    setUploadingImages(true);
+    setNotice(null);
+
+    try {
+      const token = typeof window !== "undefined" ? localStorage.getItem("tap_token") : null;
+      const formData = new FormData();
+      validFiles.forEach((f) => formData.append("images", f));
+
+      const res = await fetch("http://localhost:4000/api/upload/images", {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: formData,
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Upload thất bại (HTTP ${res.status})`);
+      }
+
+      const data = await res.json();
+      const uploadedUrls: string[] = (data.data as Array<{ url: string }>).map((d) => d.url);
+      setImages((prev) => [...prev, ...uploadedUrls].slice(0, 8));
+      setNotice({ type: "success", text: `Đã tải lên ${uploadedUrls.length} ảnh thành công!` });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Tải ảnh thất bại. Vui lòng thử lại.",
+      });
+    } finally {
+      setUploadingImages(false);
+      e.target.value = "";
+    }
   }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -1037,13 +1072,30 @@ function Composer({
               <IconSparkles size={12} className="text-amber-500" />
               Chọn ảnh mẫu
             </button>
-            <label className="inline-flex items-center gap-1 cursor-pointer rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-100">
-              <IconUpload size={12} />
-              Tải ảnh lên
+            <label className={`inline-flex items-center gap-1 cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+              uploadingImages
+                ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                : "border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100"
+            }`}>
+              {uploadingImages ? (
+                <>
+                  <svg className="h-3 w-3 animate-spin" viewBox="0 0 24 24" fill="none">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+                  </svg>
+                  Đang tải...
+                </>
+              ) : (
+                <>
+                  <IconUpload size={12} />
+                  Tải ảnh lên
+                </>
+              )}
               <input
                 type="file"
                 multiple
                 accept="image/*"
+                disabled={uploadingImages}
                 onChange={handleFileUpload}
                 className="hidden"
               />

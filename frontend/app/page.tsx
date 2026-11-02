@@ -527,6 +527,68 @@ export default function HomePage() {
     });
   };
 
+  /**
+   * Di chuyển một hoạt động từ ngày này sang ngày khác.
+   * fromDayIndex/toDayIndex là dayIndex (1-based) của ngày nguồn và ngày đích.
+   */
+  const handleMoveActivityToDay = (
+    fromDayIndex: number,
+    fromIndex: number,
+    toDayIndex: number,
+    toIndex: number
+  ) => {
+    setResult((prev) => {
+      if (!prev) return prev;
+      const fromDay = prev.days.find((d) => d.dayIndex === fromDayIndex);
+      const toDay = prev.days.find((d) => d.dayIndex === toDayIndex);
+      if (!fromDay || !toDay) return prev;
+
+      const movedItem = fromDay.items[fromIndex];
+      if (!movedItem) return prev;
+
+      const newDays = prev.days.map((day) => {
+        if (day.dayIndex === fromDayIndex) {
+          // Xóa khỏi ngày nguồn
+          const newItems = day.items.filter((_, i) => i !== fromIndex);
+          const newCost = newItems.reduce(
+            (sum, it) => sum + (it.costIncludedInAccommodation ? 0 : (it.costVnd || 0)),
+            0
+          );
+          return { ...day, items: newItems, estimatedCostVnd: newCost };
+        }
+        if (day.dayIndex === toDayIndex) {
+          // Chèn vào ngày đích tại vị trí toIndex
+          const newItems = [...day.items];
+          const safeIndex = Math.min(toIndex, newItems.length);
+          newItems.splice(safeIndex, 0, movedItem);
+          const newCost = newItems.reduce(
+            (sum, it) => sum + (it.costIncludedInAccommodation ? 0 : (it.costVnd || 0)),
+            0
+          );
+          return { ...day, items: newItems, estimatedCostVnd: newCost };
+        }
+        return day;
+      });
+
+      const newActivitiesCost = newDays.reduce((sum, d) => sum + (d.estimatedCostVnd || 0), 0);
+      const newTotalCost = newActivitiesCost + (prev.hotelCost || 0);
+      const targetBudget = prev.budgetSummary.totalBudgetVnd;
+      const isOver = newTotalCost > targetBudget;
+
+      return {
+        ...prev,
+        days: newDays,
+        activitiesCost: newActivitiesCost,
+        budgetSummary: {
+          ...prev.budgetSummary,
+          estimatedTotalCostVnd: newTotalCost,
+          isOverBudget: isOver,
+          overBudgetByVnd: isOver ? newTotalCost - targetBudget : 0,
+        },
+      };
+    });
+  };
+
   const handleUpdateBudget = (newBudgetVnd: number) => {
     setResult((prev) => {
       if (!prev) return prev;
@@ -1316,6 +1378,7 @@ export default function HomePage() {
                     onDeleteActivity={handleDeleteActivity}
                     onAddActivity={handleAddActivity}
                     onReorderActivities={handleReorderActivities}
+                onMoveActivityToDay={handleMoveActivityToDay}
                   />
                 </div>
                 <div className={tab === "map" ? "block" : "hidden"}>
