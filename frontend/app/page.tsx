@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import SiteHeader from "../components/SiteHeader";
 import PipelinePanel from "../components/PipelinePanel";
+import StreamProgress, { type StreamStep } from "../components/StreamProgress";
 import ItineraryTimeline, {
   countActivities,
 } from "../components/ItineraryTimeline";
@@ -114,6 +115,7 @@ export default function HomePage() {
   } | null>(null);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [showEngineDetails, setShowEngineDetails] = useState(false);
+  const [streamSteps, setStreamSteps] = useState<StreamStep[]>([]);
 
   // Bỏ qua persist lần đầu (khi result mới sinh ra từ pipeline / hydrate)
   const skipPersistRef = useRef(true);
@@ -134,6 +136,7 @@ export default function HomePage() {
     setShareInfo(null);
     setShareMsg(null);
     setShowEngineDetails(false);
+    setStreamSteps([]);
     clearActiveTripStorage();
     if (typeof window !== "undefined" && window.location.search.includes("tripId")) {
       window.history.replaceState({}, "", "/");
@@ -319,6 +322,7 @@ export default function HomePage() {
     setClarification(null);
     setPhase("loading");
     setNotice(null);
+    setStreamSteps([]);
     try {
       saveActiveTripProgress({
         phase: "loading",
@@ -327,61 +331,173 @@ export default function HomePage() {
       });
     } catch {}
 
+    // ── SSE Streaming via POST /api/planner/stream ────────────────────────
+    const API_BASE =
+      process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api";
+    const token =
+      typeof window !== "undefined" ? localStorage.getItem("tap_token") : null;
+
     try {
-      const res = await apiFetch<ApiPlannerResponse>("/planner/generate", {
+      const response = await fetch(`${API_BASE}/planner/stream`, {
         method: "POST",
-        json: { message },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ message }),
       });
-      const adapted = adaptPlan(res, message);
-      skipPersistRef.current = true;
-      setResult(adapted);
-      setOriginalResult(JSON.parse(JSON.stringify(adapted)));
-      setSource("live");
-      const newId = res.data.itineraryId ?? null;
-      setItineraryId(newId);
-      saveActiveTripProgress({
-        plan: adapted,
-        prompt: message,
-        phase: "done",
-        itineraryId: newId,
-        userId: user?.id,
-        guestToken: res.data.guestToken ?? null,
-      });
-      setSaveState("idle");
-      setShareInfo(newId ? { isPublic: false, shareUrl: null } : null);
-      setShareMsg(null);
-      setConfirmedSave(false);
-      setConfirmSaveNotice(null);
+
+      if (!response.ok || !response.body) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+
+        // SSE format: "event: <name>\ndata: {...}\n\n"
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop() ?? "";
+
+        for (const part of parts) {
+          const eventMatch = part.match(/^event: (.+)$/m);
+          const dataMatch = part.match(/^data: (.+)$/m);
+          if (!eventMatch || !dataMatch) continue;
+
+          const eventName = eventMatch[1].trim();
+          let data: any;
+          try {
+            data = JSON.parse(dataMatch[1]);
+          } catch {
+            continue;
+          }
+
+          if (eventName === "progress") {
+            // Cập nhật hoặc thêm step mới vào danh sách
+            setStreamSteps((prev) => {
+              const idx = prev.findIndex((s) => s.step === data.step);
+              const newStep: StreamStep = {
+                step: data.step,
+                message: data.message ?? "",
+                done: data.doneMs !== undefined,
+                doneMs: data.doneMs,
+                hotels: data.hotels,
+                dining: data.dining,
+                attractions: data.attractions,
+                filled: data.filled,
+                skipped: data.skipped,
+                totalKm: data.totalKm,
+              };
+              if (idx === -1) return [...prev, newStep];
+              const updated = [...prev];
+              updated[idx] = newStep;
+              return updated;
+            });
+          } else if (eventName === "clarification") {
+            setClarification(data as ClarificationInfo);
+            setPhase("idle");
+            return;
+          } else if (eventName === "done") {
+            const adapted = adaptPlan(data as ApiPlannerResponse, message);
+            skipPersistRef.current = true;
+            setResult(adapted);
+            setOriginalResult(JSON.parse(JSON.stringify(adapted)));
+            setSource("live");
+            const newId = (data as any)?.data?.itineraryId ?? null;
+            setItineraryId(newId);
+            saveActiveTripProgress({
+              plan: adapted,
+              prompt: message,
+              phase: "done",
+              itineraryId: newId,
+              userId: user?.id,
+              guestToken: (data as any)?.data?.guestToken ?? null,
+            });
+            setSaveState("idle");
+            setShareInfo(newId ? { isPublic: false, shareUrl: null } : null);
+            setShareMsg(null);
+            setConfirmedSave(false);
+            setConfirmSaveNotice(null);
+          } else if (eventName === "error") {
+            const errorMessage = data?.message ?? "Lỗi không xác định từ server";
+            const missingDestinationData = errorMessage.includes("Chưa có dữ liệu địa điểm");
+            const fallbackResult = missingDestinationData ? null : MOCK_PLANNER_RESULT;
+            setResult(fallbackResult);
+            if (fallbackResult) {
+              setOriginalResult(JSON.parse(JSON.stringify(fallbackResult)));
+            }
+            setSource(missingDestinationData ? "live" : "sample");
+            setNotice(
+              missingDestinationData
+                ? errorMessage
+                : `Không gọi được pipeline (${errorMessage}). Đang hiển thị kết quả mẫu.`,
+            );
+          }
+        }
+      }
     } catch (err: any) {
-      const payload = err?.payload as ClarificationInfo | undefined;
-      if (
-        payload &&
-        (payload.code === "MISSING_DAYS" ||
-          payload.code === "MISSING_CITY" ||
-          payload.code === "MISSING_DESTINATION_AND_DAYS" ||
-          payload.code === "EXCEEDED_MAX_DAYS" ||
-          payload.code === "UNSUPPORTED_CITY")
-      ) {
-        setClarification(payload);
-        setPhase("idle");
-        return;
+      // Fallback: dùng /planner/generate cũ nếu SSE lỗi
+      console.warn("[SSE] Stream failed, falling back to /planner/generate:", err);
+      try {
+        const res = await apiFetch<ApiPlannerResponse>("/planner/generate", {
+          method: "POST",
+          json: { message },
+        });
+        const adapted = adaptPlan(res, message);
+        skipPersistRef.current = true;
+        setResult(adapted);
+        setOriginalResult(JSON.parse(JSON.stringify(adapted)));
+        setSource("live");
+        const newId = res.data.itineraryId ?? null;
+        setItineraryId(newId);
+        saveActiveTripProgress({
+          plan: adapted,
+          prompt: message,
+          phase: "done",
+          itineraryId: newId,
+          userId: user?.id,
+          guestToken: res.data.guestToken ?? null,
+        });
+        setSaveState("idle");
+        setShareInfo(newId ? { isPublic: false, shareUrl: null } : null);
+        setShareMsg(null);
+        setConfirmedSave(false);
+        setConfirmSaveNotice(null);
+      } catch (fallbackErr: any) {
+        const payload = fallbackErr?.payload as ClarificationInfo | undefined;
+        if (
+          payload &&
+          (payload.code === "MISSING_DAYS" ||
+            payload.code === "MISSING_CITY" ||
+            payload.code === "MISSING_DESTINATION_AND_DAYS" ||
+            payload.code === "EXCEEDED_MAX_DAYS" ||
+            payload.code === "UNSUPPORTED_CITY")
+        ) {
+          setClarification(payload);
+          setPhase("idle");
+          return;
+        }
+        const errorMessage =
+          fallbackErr instanceof Error ? fallbackErr.message : "lỗi không xác định";
+        const missingDestinationData = errorMessage.includes("Chưa có dữ liệu địa điểm");
+        const fallbackResult = missingDestinationData ? null : MOCK_PLANNER_RESULT;
+        setResult(fallbackResult);
+        if (fallbackResult) {
+          setOriginalResult(JSON.parse(JSON.stringify(fallbackResult)));
+        }
+        setSource(missingDestinationData ? "live" : "sample");
+        setNotice(
+          missingDestinationData
+            ? errorMessage
+            : `Không gọi được pipeline (${errorMessage}). Đang hiển thị kết quả mẫu.`,
+        );
       }
-      const errorMessage =
-        err instanceof Error ? err.message : "lỗi không xác định";
-      const missingDestinationData = errorMessage.includes(
-        "Chưa có dữ liệu địa điểm",
-      );
-      const fallbackResult = missingDestinationData ? null : MOCK_PLANNER_RESULT;
-      setResult(fallbackResult);
-      if (fallbackResult) {
-        setOriginalResult(JSON.parse(JSON.stringify(fallbackResult)));
-      }
-      setSource(missingDestinationData ? "live" : "sample");
-      setNotice(
-        missingDestinationData
-          ? errorMessage
-          : `Không gọi được pipeline (${errorMessage}). Đang hiển thị kết quả mẫu.`,
-      );
     }
 
     setPhase("done");
@@ -395,6 +511,8 @@ export default function HomePage() {
       );
     }
   }
+
+
 
   const handleUpdateActivity = (
     dayIndex: number,
@@ -1103,7 +1221,11 @@ export default function HomePage() {
       </section>
 
       {/* ============ Trạng thái loading ============ */}
-      {phase === "loading" && <LoadingPanel message={message} />}
+      {phase === "loading" && (
+        streamSteps.length > 0
+          ? <StreamProgress steps={streamSteps} />
+          : <LoadingPanel message={message} />
+      )}
 
       {/* ============ Thông báo lỗi / không có dữ liệu ============ */}
       {phase === "done" && !result && notice && (

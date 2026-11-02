@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { prisma } from "../db/prismaClient";
 import { RecommendationEngine } from "../services/recommendationEngine";
 import { generateTripPlan, chatWithContext, PlannerResult, CityDataUnavailableError } from "../services/plannerService";
+import { generateTripPlanWithProgress } from "../services/planner/generateWithProgress";
 import { checkLLMStatus } from "../services/llmService";
 import {
   extractTripInfo,
@@ -228,6 +229,168 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       });
     }
     next(error);
+  }
+};
+
+
+// ============================================================
+// POST /api/planner/stream — SSE: stream từng bước pipeline
+// ============================================================
+export const generateStream = async (req: Request, res: Response) => {
+  const { message, city, days, people, budget, interests, enableCritic } = req.body;
+
+  // Thiết lập headers SSE
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders();
+
+  /** Gửi 1 SSE event */
+  const send = (event: string, data: object) => {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    // Flush ngay (Express không buffer, nhưng một số proxy cần)
+    if ((res as any).flush) (res as any).flush();
+  };
+
+  try {
+    if (!message) {
+      send("error", { message: 'Thiếu trường "message".' });
+      return res.end();
+    }
+
+    // Validate cơ bản (giống generate)
+    const { cityFromMessage, detectAnyCityCandidate } = await import("../services/planner/intentAgent");
+    const { getSystemSettings } = await import("../services/settingsService");
+
+    const explicitCity = typeof city === "string" && city.trim().length > 0 ? city.trim() : null;
+    const detectedCity = explicitCity || cityFromMessage(message);
+    const candidateCity = detectedCity || detectAnyCityCandidate(message);
+
+    const explicitDays =
+      typeof days === "number" && Number.isFinite(days) && days > 0
+        ? days
+        : typeof days === "string" && /^\d+$/.test(days) && parseInt(days, 10) > 0
+          ? parseInt(days, 10)
+          : 0;
+    const hasDaysInMessage = explicitDays > 0 || DAY_COUNT_RE.test(message);
+
+    const missing_fields: Array<"city" | "days"> = [];
+    if (!candidateCity) missing_fields.push("city");
+    if (!hasDaysInMessage) missing_fields.push("days");
+
+    if (missing_fields.length > 0) {
+      send("clarification", {
+        code: missing_fields.length === 2 ? "MISSING_DESTINATION_AND_DAYS" : missing_fields.includes("city") ? "MISSING_CITY" : "MISSING_DAYS",
+        ask_user: missing_fields.length === 2
+          ? "Bạn dự định đi du lịch ở thành phố nào và trong mấy ngày vậy ạ?"
+          : missing_fields.includes("city")
+            ? "Bạn dự định đi du lịch ở thành phố nào vậy ạ?"
+            : "Bạn dự định đi trong mấy ngày vậy ạ?",
+        missing_fields,
+        suggestions: { cities: SUPPORTED_CITIES, days: ["1 ngày", "2 ngày 1 đêm", "3 ngày 2 đêm", "4 ngày 3 đêm"] },
+      });
+      return res.end();
+    }
+
+    const targetCity = detectedCity || candidateCity!;
+
+    // Kiểm tra thành phố có dữ liệu
+    const placeCount = await prisma.place.count({
+      where: { city: { equals: targetCity, mode: "insensitive" } },
+    });
+    if (placeCount === 0) {
+      send("clarification", {
+        code: "UNSUPPORTED_CITY",
+        ask_user: `Hệ thống chưa có dữ liệu địa điểm cho "${targetCity}". Bạn có muốn đổi sang điểm đến khác không?`,
+        unsupported_city: targetCity,
+        missing_fields: ["city"],
+        suggestions: { cities: SUPPORTED_CITIES, days: ["1 ngày", "2 ngày 1 đêm", "3 ngày 2 đêm", "4 ngày 3 đêm"] },
+      });
+      return res.end();
+    }
+
+    const settings = await getSystemSettings();
+    const finalDays = explicitDays || (message.match(DAY_COUNT_RE) ? parseInt(message.match(DAY_COUNT_RE)![1], 10) : 1);
+    if (finalDays > settings.maxDays) {
+      send("clarification", {
+        code: "EXCEEDED_MAX_DAYS",
+        ask_user: `Hệ thống hỗ trợ tối đa ${settings.maxDays} ngày. Bạn vui lòng chọn số ngày nhỏ hơn nhé!`,
+        missing_fields: ["days"],
+        suggestions: { days: [`${settings.maxDays} ngày`, "7 ngày", "5 ngày", "3 ngày 2 đêm"] },
+      });
+      return res.end();
+    }
+
+    // Chạy pipeline với progress callback
+    const result = await generateTripPlanWithProgress(
+      { message, city: targetCity, days: finalDays, people, budget, interests, enableCritic },
+      (progress) => send("progress", progress)
+    );
+
+    // Lưu vào DB
+    send("progress", { step: "saving", message: "💾 Đang lưu lịch trình..." });
+    const ownerId = await resolveOwner(req);
+    const itinerary = await prisma.itinerary.create({
+      data: {
+        title: result.itinerary.title,
+        city: result.intent.city,
+        days: result.intent.days,
+        people: result.intent.people,
+        totalBudgetVnd: result.itinerary.totalCost || null,
+        userId: ownerId,
+        itineraryDays: {
+          create: result.itinerary.days.map((day) => ({
+            dayIndex: day.dayIndex,
+            estimatedCostVnd: Math.round(day.estimatedCost) || null,
+            items: {
+              create: day.activities.map((act: any, idx: number) => ({
+                placeId: act.placeId,
+                order: idx,
+                startTime: act.time,
+                estimatedCostVnd: act.costVnd || null,
+                title: act.place?.name || act.note || "Hoạt động",
+                description: act.note || act.place?.address || null,
+                category: act.place?.category || "ACTIVITY",
+                includedInPackage: Boolean(act.costIncludedInAccommodation),
+              })),
+            },
+          })),
+        },
+      },
+    });
+
+    const isGuest = !req.user;
+    const guestToken = isGuest ? signGuestTripToken(itinerary.id) : undefined;
+
+    // Gửi kết quả cuối
+    send("done", {
+      itineraryId: itinerary.id,
+      guestToken,
+      intent: result.intent,
+      pool: result.pool,
+      itinerary: result.itinerary,
+      meta: {
+        validationErrors: result.itinerary.validationErrors,
+        unmetRequirements: result.itinerary.unmetRequirements,
+        metadata: result.metadata,
+      },
+    });
+
+    res.end();
+  } catch (err: any) {
+    if (err instanceof CityDataUnavailableError) {
+      send("clarification", {
+        code: "UNSUPPORTED_CITY",
+        ask_user: err.message,
+        unsupported_city: err.city,
+        missing_fields: ["city"],
+        suggestions: { cities: SUPPORTED_CITIES },
+      });
+    } else {
+      send("error", { message: err?.message || "Đã xảy ra lỗi máy chủ." });
+    }
+    res.end();
   }
 };
 

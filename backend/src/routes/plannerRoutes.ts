@@ -8,6 +8,9 @@ export const plannerRoutes = Router();
 // optionalAuth: có token → lịch trình gắn cho user đó; không có → guest.
 plannerRoutes.post("/generate", optionalAuth, plannerController.generate);
 
+// SSE streaming: emit tung buoc pipeline theo thoi gian thuc
+plannerRoutes.post("/stream", optionalAuth, plannerController.generateStream);
+
 // Bóc tách intent qua model (model1.ipynb chỉ có /chat → extractor tự fallback heuristic)
 plannerRoutes.post("/extract", plannerController.extract);
 
