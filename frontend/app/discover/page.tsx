@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import SiteHeader from "../../components/SiteHeader";
 import PlaceCard, { CATEGORY_STYLE, FALLBACK_STYLE } from "../../components/PlaceCard";
+import Pagination from "../../components/Pagination";
 import {
   IconSearch,
   IconFilter,

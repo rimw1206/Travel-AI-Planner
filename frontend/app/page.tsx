@@ -496,6 +496,37 @@ export default function HomePage() {
     });
   };
 
+  const handleReorderActivities = (dayIndex: number, newItems: Activity[]) => {
+    setResult((prev) => {
+      if (!prev) return prev;
+      const newDays = prev.days.map((day) => {
+        if (day.dayIndex !== dayIndex) return day;
+        const newEstimatedCost = newItems.reduce(
+          (sum, it) => sum + (it.costIncludedInAccommodation ? 0 : (it.costVnd || 0)),
+          0
+        );
+        return { ...day, items: newItems, estimatedCostVnd: newEstimatedCost };
+      });
+
+      const newActivitiesCost = newDays.reduce((sum, d) => sum + (d.estimatedCostVnd || 0), 0);
+      const newTotalCost = newActivitiesCost + (prev.hotelCost || 0);
+      const targetBudget = prev.budgetSummary.totalBudgetVnd;
+      const isOver = newTotalCost > targetBudget;
+
+      return {
+        ...prev,
+        days: newDays,
+        activitiesCost: newActivitiesCost,
+        budgetSummary: {
+          ...prev.budgetSummary,
+          estimatedTotalCostVnd: newTotalCost,
+          isOverBudget: isOver,
+          overBudgetByVnd: isOver ? newTotalCost - targetBudget : 0,
+        },
+      };
+    });
+  };
+
   const handleUpdateBudget = (newBudgetVnd: number) => {
     setResult((prev) => {
       if (!prev) return prev;
@@ -1284,6 +1315,7 @@ export default function HomePage() {
                     onUpdateActivity={handleUpdateActivity}
                     onDeleteActivity={handleDeleteActivity}
                     onAddActivity={handleAddActivity}
+                    onReorderActivities={handleReorderActivities}
                   />
                 </div>
                 <div className={tab === "map" ? "block" : "hidden"}>

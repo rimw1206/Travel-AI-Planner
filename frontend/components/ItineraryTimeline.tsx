@@ -11,7 +11,11 @@ import {
   IconPlus,
   IconCheck,
   IconAlert,
+  IconGripVertical,
+  IconChevronUp,
+  IconChevronDown,
 } from "./Icons";
+import TimeRangeSelect from "./TimeRangeSelect";
 
 export type { Activity, DayPlan };
 
@@ -21,6 +25,7 @@ export interface ItineraryTimelineProps {
   onUpdateActivity?: (dayIndex: number, activityIndex: number, updated: Activity) => void;
   onDeleteActivity?: (dayIndex: number, activityIndex: number) => void;
   onAddActivity?: (dayIndex: number, newActivity: Activity) => void;
+  onReorderActivities?: (dayIndex: number, newItems: Activity[]) => void;
 }
 
 /** Màu chip theo loại hoạt động — đồng bộ với legend của MapView. */
@@ -78,7 +83,10 @@ export default function ItineraryTimeline({
   onUpdateActivity,
   onDeleteActivity,
   onAddActivity,
+  onReorderActivities,
 }: ItineraryTimelineProps) {
+  const [draggedItem, setDraggedItem] = useState<{ dayIndex: number; index: number } | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<{ dayIndex: number; index: number } | null>(null);
   const [addingDayIndex, setAddingDayIndex] = useState<number | null>(null);
   const [places, setPlaces] = useState<Place[]>([]);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
@@ -110,6 +118,19 @@ export default function ItineraryTimeline({
       cancelled = true;
     };
   }, [city]);
+
+
+  const handleMoveActivity = (dayIndex: number, fromIndex: number, toIndex: number) => {
+    if (!days || !onReorderActivities || fromIndex === toIndex) return;
+    const targetDay = days.find((d) => d.dayIndex === dayIndex);
+    if (!targetDay || !targetDay.items) return;
+    if (toIndex < 0 || toIndex >= targetDay.items.length) return;
+
+    const newItems = [...targetDay.items];
+    const [moved] = newItems.splice(fromIndex, 1);
+    newItems.splice(toIndex, 0, moved);
+    onReorderActivities(dayIndex, newItems);
+  };
 
   if (!days || days.length === 0) {
     return (
@@ -205,19 +226,58 @@ export default function ItineraryTimeline({
                 </p>
               ) : (
                 <ol className="relative ml-1 border-l border-slate-200">
-                  {items.map((item, index) => (
-                    <ActivityRow
-                      key={item.id ?? `${day.dayIndex}-${index}`}
-                      item={item}
-                      dayIndex={day.dayIndex}
-                      activityIndex={index}
-                      places={places}
-                      city={city}
-                      days={days}
-                      onUpdateActivity={onUpdateActivity}
-                      onDeleteActivity={onDeleteActivity}
-                    />
-                  ))}
+                  {items.map((item, index) => {
+                    const isDragging =
+                      draggedItem?.dayIndex === day.dayIndex && draggedItem?.index === index;
+                    const isDragOver =
+                      dragOverIndex?.dayIndex === day.dayIndex && dragOverIndex?.index === index;
+
+                    return (
+                      <ActivityRow
+                        key={item.id ?? `${day.dayIndex}-${index}`}
+                        item={item}
+                        dayIndex={day.dayIndex}
+                        activityIndex={index}
+                        totalActivities={items.length}
+                        places={places}
+                        city={city}
+                        days={days}
+                        onUpdateActivity={onUpdateActivity}
+                        onDeleteActivity={onDeleteActivity}
+                        onReorder={
+                          onReorderActivities
+                            ? (from, to) => handleMoveActivity(day.dayIndex, from, to)
+                            : undefined
+                        }
+                        isDragging={isDragging}
+                        isDragOver={isDragOver}
+                        onDragStart={() => setDraggedItem({ dayIndex: day.dayIndex, index })}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (draggedItem?.dayIndex === day.dayIndex && dragOverIndex?.index !== index) {
+                            setDragOverIndex({ dayIndex: day.dayIndex, index });
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverIndex?.dayIndex === day.dayIndex && dragOverIndex?.index === index) {
+                            setDragOverIndex(null);
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (draggedItem && draggedItem.dayIndex === day.dayIndex) {
+                            handleMoveActivity(day.dayIndex, draggedItem.index, index);
+                          }
+                          setDraggedItem(null);
+                          setDragOverIndex(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedItem(null);
+                          setDragOverIndex(null);
+                        }}
+                      />
+                    );
+                  })}
                 </ol>
               )}
 
@@ -550,20 +610,38 @@ function ActivityRow({
   item,
   dayIndex,
   activityIndex,
+  totalActivities = 1,
   places,
   city,
   days,
   onUpdateActivity,
   onDeleteActivity,
+  onReorder,
+  isDragging,
+  isDragOver,
+  onDragStart,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onDragEnd,
 }: {
   item: Activity;
   dayIndex: number;
   activityIndex: number;
+  totalActivities?: number;
   places: Place[];
   city?: string;
   days?: DayPlan[];
   onUpdateActivity?: (dayIndex: number, activityIndex: number, updated: Activity) => void;
   onDeleteActivity?: (dayIndex: number, activityIndex: number) => void;
+  onReorder?: (fromIndex: number, toIndex: number) => void;
+  isDragging?: boolean;
+  isDragOver?: boolean;
+  onDragStart?: () => void;
+  onDragOver?: (e: React.DragEvent) => void;
+  onDragLeave?: () => void;
+  onDrop?: (e: React.DragEvent) => void;
+  onDragEnd?: () => void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(item.placeId || null);
@@ -695,14 +773,11 @@ function ActivityRow({
 
             <div>
               <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                Thời gian (Khung giờ)
+                Thời gian (Chọn khung giờ / mốc giờ)
               </label>
-              <input
-                type="text"
+              <TimeRangeSelect
                 value={editTime}
-                onChange={(e) => setEditTime(e.target.value)}
-                placeholder="VD: 08:00 - 09:30"
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-brand-500 focus:outline-none"
+                onChange={(val) => setEditTime(val)}
               />
             </div>
 
@@ -855,7 +930,17 @@ function ActivityRow({
   }
 
   return (
-    <li className="group relative pb-6 pl-7 last:pb-0">
+    <li
+      draggable={!!onReorder && !isEditing}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+      className={`group relative pb-6 pl-7 last:pb-0 transition-opacity ${
+        isDragging ? "opacity-35" : "opacity-100"
+      }`}
+    >
       {/* Mốc trên timeline */}
       <span
         className="absolute -left-[13px] top-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-white text-slate-500 ring-1 ring-slate-200"
@@ -868,6 +953,38 @@ function ActivityRow({
         {/* Dòng đầu: giờ + tên + giá + nút action */}
         <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
           <div className="flex min-w-0 flex-1 items-center gap-2">
+            {/* Grip handle kéo thả & nút lên/xuống */}
+            {onReorder && (
+              <div className="flex items-center gap-0.5 shrink-0 text-slate-400 group-hover:text-slate-600">
+                <span
+                  title="Kéo thả để sắp xếp lại thứ tự"
+                  className="cursor-grab active:cursor-grabbing p-0.5 hover:bg-slate-100 rounded text-slate-400 hover:text-slate-700 transition-colors"
+                >
+                  <IconGripVertical size={14} />
+                </span>
+                <div className="hidden sm:flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <button
+                    type="button"
+                    disabled={activityIndex === 0}
+                    onClick={() => onReorder(activityIndex, activityIndex - 1)}
+                    title="Di chuyển lên trước"
+                    className="p-0.5 hover:bg-slate-100 rounded disabled:opacity-20 disabled:hover:bg-transparent"
+                  >
+                    <IconChevronUp size={10} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={activityIndex >= totalActivities - 1}
+                    onClick={() => onReorder(activityIndex, activityIndex + 1)}
+                    title="Di chuyển xuống sau"
+                    className="p-0.5 hover:bg-slate-100 rounded disabled:opacity-20 disabled:hover:bg-transparent"
+                  >
+                    <IconChevronDown size={10} />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {item.time && (
               <time className="shrink-0 rounded-md bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
                 {item.time}
@@ -1064,14 +1181,11 @@ function AddActivityForm({
 
         <div>
           <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-            Khung giờ
+            Khung giờ (Chọn khung giờ / mốc giờ)
           </label>
-          <input
-            type="text"
+          <TimeRangeSelect
             value={time}
-            onChange={(e) => setTime(e.target.value)}
-            placeholder="VD: 14:00 - 16:00"
-            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-brand-500 focus:outline-none"
+            onChange={(val) => setTime(val)}
           />
         </div>
 
