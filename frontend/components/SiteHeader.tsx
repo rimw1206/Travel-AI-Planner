@@ -125,7 +125,7 @@ export default function SiteHeader({
               >
                 <Icon
                   size={15}
-                  className={isActive ? "text-brand-600" : "text-slate-400"}
+                  className={isActive ? "text-brand-600" : "text-slate-500"}
                 />
                 <span>{item.label}</span>
               </Link>
@@ -171,13 +171,13 @@ export default function SiteHeader({
                     {userName}
                   </span>
                   {isAdmin && (
-                    <span className="hidden rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-800 sm:inline-block">
+                    <span className="hidden rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-amber-800 sm:inline-block">
                       Admin
                     </span>
                   )}
                   <IconChevronDown
                     size={13}
-                    className={`text-slate-400 transition-transform duration-200 ${
+                    className={`text-slate-500 transition-transform duration-200 ${
                       userMenuOpen ? "rotate-180 text-brand-600" : ""
                     }`}
                   />
@@ -203,11 +203,11 @@ export default function SiteHeader({
                         </p>
                         <div className="mt-1">
                           {isAdmin ? (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                            <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">
                               <IconShield size={10} /> Quản trị viên
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-brand-100 px-1.5 py-0.5 text-[10px] font-semibold text-brand-800">
+                            <span className="inline-flex items-center gap-1 rounded-md bg-brand-100 px-1.5 py-0.5 text-[11px] font-semibold text-brand-800">
                               <IconUser size={10} /> Thành viên
                             </span>
                           )}
@@ -223,7 +223,7 @@ export default function SiteHeader({
                         className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-brand-700"
                         role="menuitem"
                       >
-                        <IconRoute size={15} className="text-slate-400" />
+                        <IconRoute size={15} className="text-slate-500" />
                         Chuyến đi của tôi
                       </Link>
                       <Link
@@ -232,7 +232,7 @@ export default function SiteHeader({
                         className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-brand-700"
                         role="menuitem"
                       >
-                        <IconBook size={15} className="text-slate-400" />
+                        <IconBook size={15} className="text-slate-500" />
                         Bài viết cộng đồng
                       </Link>
                       <Link
@@ -241,7 +241,7 @@ export default function SiteHeader({
                         className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-brand-700"
                         role="menuitem"
                       >
-                        <IconGlobe size={15} className="text-slate-400" />
+                        <IconGlobe size={15} className="text-slate-500" />
                         Khám phá địa điểm
                       </Link>
 
@@ -317,7 +317,7 @@ export default function SiteHeader({
             >
               <Icon
                 size={14}
-                className={isActive ? "text-brand-600" : "text-slate-400"}
+                className={isActive ? "text-brand-600" : "text-slate-500"}
               />
               {item.short ?? item.label}
             </Link>

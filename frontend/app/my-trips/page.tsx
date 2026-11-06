@@ -192,18 +192,18 @@ export default function MyTripsPage() {
       <div className="min-h-screen bg-slate-50">
         <SiteHeader active="/my-trips" />
         <main className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
-          <div className="card mx-auto mt-6 flex max-w-md flex-col items-center gap-4 px-6 py-14 text-center shadow-sm">
-            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50 text-brand-600 ring-8 ring-brand-50/50">
-              <IconRoute size={28} />
-            </span>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">
+          <div className="card mx-auto mt-8 max-w-md p-8 sm:p-10 text-center shadow-sm">
+            <h1 className="flex items-center justify-center gap-2.5 text-xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
+              <span className="text-brand-600">
+                <IconRoute size={24} />
+              </span>
               Đăng nhập để xem Chuyến đi của bạn
             </h1>
-            <p className="max-w-sm text-sm leading-relaxed text-slate-500">
-              Mọi kế hoạch du lịch đã lưu được đồng bộ với tài khoản của bạn,
-              giúp bạn dễ dàng xem lại và tiếp tục chỉnh sửa bất cứ lúc nào.
+            <p className="mt-3 text-sm leading-relaxed text-slate-600 [text-wrap:pretty]">
+              Mọi kế hoạch du lịch đã lưu được đồng bộ với tài khoản,
+              giúp bạn dễ dàng xem lại và tiếp tục chỉnh sửa bất cứ khi&nbsp;nào.
             </p>
-            <div className="flex gap-2.5 mt-2">
+            <div className="mt-6 flex items-center justify-center gap-3">
               <Link href="/login?next=/my-trips" className="btn btn-primary !px-5">
                 Đăng nhập ngay
               </Link>
@@ -225,10 +225,13 @@ export default function MyTripsPage() {
         {/* Header trang & Thống kê tổng quan */}
         <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
           <div>
-            <span className="eyebrow flex items-center gap-1.5 text-brand-600">
-              <IconSparkles size={12} /> Nhật ký hành trình
-            </span>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+            <div className="mb-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700 shadow-2xs">
+                <IconSparkles size={12} className="text-brand-600" />
+                Nhật ký hành trình
+              </span>
+            </div>
+            <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl [text-wrap:balance]">
               Chuyến đi của tôi
             </h1>
             <p className="mt-1 text-sm text-slate-600">
@@ -239,7 +242,7 @@ export default function MyTripsPage() {
           {/* Công cụ tìm kiếm + bộ lọc */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <div className="relative">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">
                 <IconSearch size={15} />
               </span>
               <input
@@ -290,40 +293,40 @@ export default function MyTripsPage() {
         {trips.length > 0 && (
           <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="card p-4">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
                 Tổng chuyến đi
               </p>
               <p className="mt-1 text-xl font-bold text-slate-900">
                 {trips.length}
               </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">kế hoạch đã lưu</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">kế hoạch đã lưu</p>
             </div>
             <div className="card p-4">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
                 Tổng ngày du lịch
               </p>
               <p className="mt-1 text-xl font-bold text-brand-600">
                 {totalDays}
               </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">ngày trải nghiệm</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">ngày trải nghiệm</p>
             </div>
             <div className="card p-4">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
                 Ngân sách dự kiến
               </p>
               <p className="mt-1 text-xl font-bold text-emerald-600 truncate">
                 {formatVND(totalBudget)}
               </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">tổng ước tính</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">tổng ước tính</p>
             </div>
             <div className="card p-4">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
                 Chế độ chia sẻ
               </p>
               <p className="mt-1 text-xl font-bold text-slate-900">
                 {trips.filter((t) => t.isPublic).length}
               </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">lịch trình công khai</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">lịch trình công khai</p>
             </div>
           </div>
         )}
@@ -353,7 +356,7 @@ export default function MyTripsPage() {
           </div>
         ) : (
           <div className="card mt-8 flex flex-col items-center gap-3 border-dashed px-6 py-16 text-center">
-            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-500">
               <IconRoute size={28} />
             </span>
             <h2 className="text-lg font-bold text-slate-900">
@@ -479,27 +482,27 @@ function TripCard({
         <div className="p-4">
           <dl className="grid grid-cols-2 gap-y-2.5 text-xs">
             <div>
-              <dt className="text-slate-400 font-medium">Thời lượng</dt>
+              <dt className="text-slate-500 font-medium">Thời lượng</dt>
               <dd className="mt-0.5 font-bold text-slate-800 flex items-center gap-1">
-                <IconCalendar size={12} className="text-slate-400" />
+                <IconCalendar size={12} className="text-slate-500" />
                 {trip.days}N {trip.nights}Đ ({activityCount} điểm)
               </dd>
             </div>
             <div>
-              <dt className="text-slate-400 font-medium">Số người</dt>
+              <dt className="text-slate-500 font-medium">Số người</dt>
               <dd className="mt-0.5 font-bold text-slate-800 flex items-center gap-1">
-                <IconUsers size={12} className="text-slate-400" />
+                <IconUsers size={12} className="text-slate-500" />
                 {trip.people} người
               </dd>
             </div>
             <div>
-              <dt className="text-slate-400 font-medium">Ngày tạo</dt>
+              <dt className="text-slate-500 font-medium">Ngày tạo</dt>
               <dd className="mt-0.5 text-slate-600 font-medium">
                 {formatDateVN(trip.date)}
               </dd>
             </div>
             <div>
-              <dt className="text-slate-400 font-medium">Tổng ngân sách</dt>
+              <dt className="text-slate-500 font-medium">Tổng ngân sách</dt>
               <dd className="mt-0.5 font-bold text-brand-600 truncate">
                 {formatVND(trip.budget)}
               </dd>
@@ -551,7 +554,7 @@ function TripCard({
             onClick={() => onDelete(trip.id)}
             aria-label={`Xóa lịch trình ${trip.title}`}
             title="Xóa lịch trình"
-            className="flex items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-400 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+            className="flex items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
           >
             <IconTrash size={15} />
           </button>
@@ -613,7 +616,7 @@ function TripDetailModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 transition-colors"
+            className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-200 hover:text-slate-700 transition-colors"
             aria-label="Đóng"
           >
             ✕
@@ -623,7 +626,7 @@ function TripDetailModal({
         {/* Danh sách các ngày */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
           {days.length === 0 ? (
-            <div className="text-center py-12 text-slate-400 text-sm">
+            <div className="text-center py-12 text-slate-500 text-sm">
               Chưa có chi tiết hoạt động nào được lưu trong lịch trình này.
             </div>
           ) : (
@@ -652,7 +655,7 @@ function TripDetailModal({
 
                   <div className="divide-y divide-slate-100 p-2">
                     {(day.items ?? []).length === 0 ? (
-                      <p className="p-3 text-xs text-slate-400 italic text-center">
+                      <p className="p-3 text-xs text-slate-500 italic text-center">
                         Không có hoạt động nào được lưu cho ngày này.
                       </p>
                     ) : (
@@ -690,8 +693,8 @@ function TripDetailModal({
                               )}
 
                               {item.place?.address && item.place.address !== desc && (
-                                <p className="mt-0.5 text-[11px] text-slate-400 flex items-center gap-1">
-                                  <IconPin size={11} className="text-slate-400 shrink-0" />
+                                <p className="mt-0.5 text-[11px] text-slate-500 flex items-center gap-1">
+                                  <IconPin size={11} className="text-slate-500 shrink-0" />
                                   <span className="truncate">{item.place.address}</span>
                                 </p>
                               )}
@@ -700,7 +703,7 @@ function TripDetailModal({
                             <div className="shrink-0 text-right">
                               <span className="text-xs font-bold text-slate-700">
                                 {item.includedInPackage ? (
-                                  <span className="text-[11px] text-slate-400 font-normal">Đã gồm trong phòng</span>
+                                  <span className="text-[11px] text-slate-500 font-normal">Đã gồm trong phòng</span>
                                 ) : item.estimatedCostVnd && item.estimatedCostVnd > 0 ? (
                                   formatVND(item.estimatedCostVnd)
                                 ) : (

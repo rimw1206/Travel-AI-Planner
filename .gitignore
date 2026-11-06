@@ -11,3 +11,6 @@ build/
 .DS_Store
 /backend/prisma/dev.db
 detail.md
+/.impeccable/
+/DESIGN.md
+/PRODUCT.md

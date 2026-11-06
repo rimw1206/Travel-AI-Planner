@@ -37,3 +37,19 @@ export function formatPercent(value: number, digits = 1): string {
   if (!Number.isFinite(value)) return "0%";
   return `${value.toFixed(digits)}%`;
 }
+
+/** Dải giá theo priceLevel 1-4 → nhãn hiển thị. */
+export function priceLevelLabel(level?: number | null): string {
+  switch (level) {
+    case 1:
+      return "$";
+    case 2:
+      return "$$";
+    case 3:
+      return "$$$";
+    case 4:
+      return "$$$$";
+    default:
+      return "—";
+  }
+}

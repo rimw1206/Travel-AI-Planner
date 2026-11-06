@@ -49,14 +49,26 @@
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
   }
 
   body {
+    min-height: 100vh;
     background-color: var(--color-slate-50);
     color: var(--color-slate-900);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.2), transparent 22%, transparent 100%);
+    z-index: 0;
   }
 
   /* Focus ring thống nhất cho bàn phím */
@@ -69,6 +81,19 @@
   ::selection {
     background-color: var(--color-brand-100);
     color: var(--color-brand-900);
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  ::placeholder {
+    color: #64748b;
+    opacity: 1;
   }
 }
 
@@ -148,7 +173,7 @@
   }
 
   .field::placeholder {
-    color: var(--color-slate-400);
+    color: #64748b;
   }
 
   .field:hover {

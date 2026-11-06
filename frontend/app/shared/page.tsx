@@ -165,19 +165,16 @@ export default function PublicSharePage() {
 
         {/* Ngân sách */}
         <div className="mt-6">
+          <h2 className="sr-only">Kế hoạch và ngân sách</h2>
           <BudgetSummary data={SHARED.budget} people={SHARED.people} days={SHARED.days} />
         </div>
 
         {/* Timeline */}
-        <section className="card mt-6 overflow-hidden">
-          <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-4">
-            <h2 className="text-[15px] font-semibold text-slate-900">
-              Chi tiết chuyến đi
-            </h2>
-          </div>
-          <div className="p-5">
-            <ItineraryTimeline days={SHARED.itinerary} />
-          </div>
+        <section className="mt-8" aria-labelledby="timeline-heading">
+          <h2 id="timeline-heading" className="text-lg font-bold text-slate-900 mb-4 [text-wrap:balance]">
+            Chi tiết chuyến đi
+          </h2>
+          <ItineraryTimeline days={SHARED.itinerary} />
         </section>
 
         {/* CTA — ẩn khi in */}

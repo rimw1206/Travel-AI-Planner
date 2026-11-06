@@ -114,7 +114,7 @@ export default function ItineraryTimeline({
   if (!days || days.length === 0) {
     return (
       <div className="card flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
-        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-500">
           <IconClock size={20} />
         </span>
         <p className="text-sm font-medium text-slate-700">
@@ -200,7 +200,7 @@ export default function ItineraryTimeline({
             {/* Danh sách hoạt động */}
             <div className="p-5">
               {count === 0 ? (
-                <p className="py-6 text-center text-sm italic text-slate-400">
+                <p className="py-6 text-center text-sm italic text-slate-500">
                   Lịch trình ngày này đang trống.
                 </p>
               ) : (
@@ -255,15 +255,24 @@ export default function ItineraryTimeline({
   );
 }
 
-/** Chuẩn hóa tên địa điểm để so khớp không phân biệt hoa thường, dấu, khoảng trắng */
+/** Chuẩn hóa tên địa điểm để so khớp không phân biệt hoa thường, dấu và khoảng trắng. */
 export function normalizePlaceName(name: string): string {
   return (name ?? "")
+    .trim()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/đ/g, "d")
+    .replace(/\s+/g, "")
     .replace(/[^a-z0-9]/g, "")
     .trim();
+}
+
+function confirmAction(message: string): boolean {
+  if (typeof window === "undefined") {
+    return true;
+  }
+  return typeof window.confirm === "function" ? window.confirm(message) : true;
 }
 
 export interface DuplicateMatch {
@@ -454,11 +463,11 @@ function PlacePickerSelect({
         </label>
         {selectedPlaceId && (
           usedPlaceIds?.has(selectedPlaceId) ? (
-            <span className="text-[10px] font-semibold text-amber-800 bg-amber-100/90 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+            <span className="text-[11px] font-semibold text-amber-900 bg-amber-100/90 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
               ⚠️ Đã có trong lịch trình
             </span>
           ) : (
-            <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100/90 px-2 py-0.5 rounded-full">
+            <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-100/90 px-2 py-0.5 rounded-full">
               ✓ Đã liên kết CSDL
             </span>
           )
@@ -530,7 +539,7 @@ function PlacePickerSelect({
           </optgroup>
         )}
       </select>
-      <p className="mt-1 text-[10px] text-slate-500">
+      <p className="mt-1 text-[11px] text-slate-600">
         💡 Bạn có thể chọn địa điểm trên để tự động nạp thông tin, hoặc tự sửa đổi tên, chi phí và ghi chú bên dưới theo ý muốn.
       </p>
     </div>
@@ -629,7 +638,7 @@ function ActivityRow({
 
     if (duplicateMatches.length > 0) {
       const daysStr = Array.from(new Set(duplicateMatches.map((d) => `Ngày ${d.dayIndex}`))).join(", ");
-      const confirmed = window.confirm(
+      const confirmed = confirmAction(
         `⚠️ CẢNH BÁO TRÙNG LẶP ĐỊA ĐIỂM:\n\nĐịa điểm "${trimmedTitle}" đã có trong lịch trình (${daysStr}).\n\nBạn có chắc chắn muốn lưu địa điểm này không?`
       );
       if (!confirmed) {
@@ -655,7 +664,7 @@ function ActivityRow({
   };
 
   const handleDelete = () => {
-    if (confirm(`Bạn có chắc muốn xóa hoạt động "${item.title}"?`)) {
+    if (confirmAction(`Bạn có chắc muốn xóa hoạt động "${item.title}"?`)) {
       onDeleteActivity?.(dayIndex, activityIndex);
     }
   };
@@ -799,7 +808,7 @@ function ActivityRow({
                     <p className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
                       <span>Cảnh báo: Trùng lặp địa điểm trong lịch trình</span>
                     </p>
-                    <span className="rounded-full bg-amber-200/90 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                    <span className="rounded-full bg-amber-200/90 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
                       Đã có {duplicateMatches.length} lần trong chuyến đi
                     </span>
                   </div>
@@ -816,7 +825,7 @@ function ActivityRow({
                       </span>
                     ))}
                   </div>
-                  <p className="text-[10.5px] text-amber-700 italic pt-1">
+                  <p className="text-[11px] text-amber-800 italic pt-1">
                     💡 Bạn nên cân nhắc đổi sang địa điểm khác để tránh đi lặp lại cùng một điểm đến.
                   </p>
                 </div>
@@ -855,7 +864,7 @@ function ActivityRow({
         <Icon size={13} />
       </span>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-4 transition-all hover:border-brand-200 hover:shadow-card">
+      <div className="rounded-xl p-3.5 transition-colors hover:bg-slate-50/80">
         {/* Dòng đầu: giờ + tên + giá + nút action */}
         <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -869,7 +878,7 @@ function ActivityRow({
             </h4>
             {existingDuplicates.length > 0 && (
               <span
-                className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 shrink-0"
+                className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 shrink-0"
                 title={`Địa điểm này xuất hiện ở: ${existingDuplicates.map((d) => `Ngày ${d.dayIndex}`).join(", ")}`}
               >
                 ⚠️ Trùng Ngày {Array.from(new Set(existingDuplicates.map((d) => d.dayIndex))).join(", ")}
@@ -893,7 +902,7 @@ function ActivityRow({
                 {formatVND(cost)}
               </span>
             ) : (
-              <span className="text-xs font-medium text-emerald-600">Miễn phí</span>
+              <span className="text-xs font-medium text-emerald-700 font-semibold">Miễn phí</span>
             )}
 
             {/* Nút Sửa / Xóa */}
@@ -939,7 +948,7 @@ function ActivityRow({
 
         {/* Ghi chú chi phí */}
         {item.description && cost === 0 && !item.costIncludedInAccommodation && (
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 pt-2.5 text-[11px] text-slate-400">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
             <span>Không phát sinh chi phí</span>
           </div>
         )}
@@ -1015,7 +1024,7 @@ function AddActivityForm({
 
     if (duplicateMatches.length > 0) {
       const daysStr = Array.from(new Set(duplicateMatches.map((d) => `Ngày ${d.dayIndex}`))).join(", ");
-      const confirmed = window.confirm(
+      const confirmed = confirmAction(
         `⚠️ CẢNH BÁO TRÙNG LẶP ĐỊA ĐIỂM:\n\nĐịa điểm "${trimmedTitle}" đã có trong lịch trình (${daysStr}).\n\nBạn có chắc chắn muốn thêm địa điểm này vào Ngày ${dayIndex} không?`
       );
       if (!confirmed) {
@@ -1168,7 +1177,7 @@ function AddActivityForm({
                 <p className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
                   <span>Cảnh báo: Trùng lặp địa điểm trong lịch trình</span>
                 </p>
-                <span className="rounded-full bg-amber-200/90 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                <span className="rounded-full bg-amber-200/90 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
                   Đã có {duplicateMatches.length} lần trong chuyến đi
                 </span>
               </div>
@@ -1185,7 +1194,7 @@ function AddActivityForm({
                   </span>
                 ))}
               </div>
-              <p className="text-[10.5px] text-amber-700 italic pt-1">
+              <p className="text-[11px] text-amber-800 italic pt-1">
                 💡 Bạn nên cân nhắc đổi sang địa điểm khác để tránh đi lặp lại cùng một điểm đến.
               </p>
             </div>

@@ -99,7 +99,7 @@ export default function AdminTable<T>({
       {/* Toolbar */}
       <div className="flex flex-col gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1 sm:max-w-xs">
-          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
+          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">
             <IconSearch size={15} />
           </span>
           <input
@@ -135,7 +135,7 @@ export default function AdminTable<T>({
                       className={`px-4 py-3 text-[11px] font-semibold uppercase tracking-wide ${
                         c.align === "right" ? "text-right" : "text-left"
                       } ${c.hideOnMobile ? "hidden md:table-cell" : ""} ${
-                        active ? "text-brand-600" : "text-slate-400"
+                        active ? "text-brand-600" : "text-slate-500"
                       }`}
                     >
                       {c.sortValue ? (
@@ -151,7 +151,7 @@ export default function AdminTable<T>({
                           }
                         >
                           {c.header}
-                          <span className="text-[9px]">
+                          <span className="text-[11px]">
                             {active ? (sortDir === "asc" ? "▲" : "▼") : "◆"}
                           </span>
                         </button>
@@ -163,7 +163,7 @@ export default function AdminTable<T>({
                 })}
 
                 {hasActions && (
-                  <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     Thao tác
                   </th>
                 )}
@@ -214,7 +214,7 @@ export default function AdminTable<T>({
       ) : (
         /* Empty state */
         <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-500">
             <IconList size={20} />
           </span>
           <p className="text-sm font-semibold text-slate-900">{emptyTitle}</p>

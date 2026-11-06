@@ -145,13 +145,13 @@ export default function AuthPage() {
         {/* ---------- Cột phải: Form xác thực ---------- */}
         <section className="card mx-auto w-full max-w-md overflow-hidden border-slate-200 shadow-lift">
           <div className="px-6 pt-7 pb-4 text-center sm:px-8">
-            <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-tr from-brand-700 to-indigo-600 text-white shadow-sm ring-4 ring-brand-50">
-              <IconLogo size={20} />
-            </span>
-            <h2 className="mt-3 text-xl font-bold tracking-tight text-slate-900">
+            <h2 className="flex items-center justify-center gap-2 text-xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
+              <span className="text-brand-600">
+                <IconLogo size={22} />
+              </span>
               {isLogin ? "Đăng nhập tài khoản" : "Tạo tài khoản mới"}
             </h2>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1.5 text-xs text-slate-600 [text-wrap:pretty]">
               {isLogin
                 ? "Đăng nhập để truy cập chuyến đi và lưu lịch trình"
                 : "Khởi tạo tài khoản để bắt đầu trải nghiệm đầy đủ"}
@@ -289,7 +289,7 @@ export default function AuthPage() {
 
             {/* Phục vụ kiểm thử đồ án: Đăng nhập 1 chạm */}
             <div className="mt-6 border-t border-slate-100 pt-5">
-              <p className="text-center text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-3">
+              <p className="text-center text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-3">
                 Thử nghiệm nhanh đồ án (Một chạm)
               </p>
 
@@ -301,10 +301,10 @@ export default function AuthPage() {
                   className="flex flex-col items-center justify-center gap-1 rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-center transition-colors hover:bg-amber-100/70"
                   title="Đăng nhập tài khoản Quản trị viên hệ thống"
                 >
-                  <span className="flex items-center gap-1 text-[11px] font-bold text-amber-800">
+                  <span className="flex items-center gap-1 text-[11px] font-bold text-amber-900">
                     <IconShield size={12} /> Admin
                   </span>
-                  <span className="text-[10px] text-amber-600 truncate max-w-full">
+                  <span className="text-[11px] font-medium text-amber-900 truncate max-w-full">
                     admin@travel.ai
                   </span>
                 </button>
@@ -319,7 +319,7 @@ export default function AuthPage() {
                   <span className="flex items-center gap-1 text-[11px] font-bold text-brand-800">
                     <IconUser size={12} /> Du khách
                   </span>
-                  <span className="text-[10px] text-brand-600 truncate max-w-full">
+                  <span className="text-[11px] font-medium text-brand-700 truncate max-w-full">
                     demo@travel.ai
                   </span>
                 </button>

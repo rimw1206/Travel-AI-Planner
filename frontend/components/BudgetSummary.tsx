@@ -178,50 +178,44 @@ export default function BudgetSummary({
           </div>
         )}
 
-        {/* 3 thẻ số liệu trực quan */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        {/* 3 chỉ số trực quan */}
+        <div className="grid grid-cols-1 divide-y sm:grid-cols-3 sm:divide-y-0 sm:divide-x divide-slate-100 rounded-xl bg-slate-50/50">
+          <div className="p-3.5 text-left">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Chi phí ước tính
             </p>
             <p className="mt-1 text-lg font-bold tracking-tight text-slate-900 tabular-nums">
               {formatVND(estimatedTotalCostVnd)}
             </p>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-xs text-slate-600">
               {days ? `${days} ngày` : "Cả chuyến"} · {people ? `${people} người` : ""}
             </p>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="p-3.5 text-left">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Hạn mức ngân sách
             </p>
             <p className="mt-1 text-lg font-bold tracking-tight text-brand-700 tabular-nums">
               {formatVND(totalBudgetVnd)}
             </p>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-xs text-slate-600">
               {usagePercentage > 0 ? `Đã dùng ${usagePercentage.toFixed(1)}%` : "Tự do điều chỉnh"}
             </p>
           </div>
 
-          <div
-            className={`rounded-xl border p-3.5 shadow-xs ${
-              isOverBudget
-                ? "border-rose-200 bg-rose-50/70"
-                : "border-slate-200 bg-white"
-            }`}
-          >
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="p-3.5 text-left">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
               {isOverBudget ? "Vượt ngân sách" : "Còn lại trong hạn mức"}
             </p>
             <p
               className={`mt-1 text-lg font-bold tracking-tight tabular-nums ${
-                isOverBudget ? "text-rose-700" : "text-emerald-600"
+                isOverBudget ? "text-rose-700 font-bold" : "text-emerald-700 font-bold"
               }`}
             >
-              {formatVND(isOverBudget ? overBudgetByVnd : remaining)}
+              {isOverBudget ? `+ ${formatVND(overBudgetByVnd)}` : formatVND(remaining)}
             </p>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-xs text-slate-600">
               {isOverBudget ? "Cần cân đối bớt chi phí" : "Sẵn sàng cho chi tiêu"}
             </p>
           </div>
@@ -258,7 +252,7 @@ export default function BudgetSummary({
             />
           </div>
 
-          <div className="mt-2 flex justify-between text-[11px] tabular-nums text-slate-500">
+          <div className="mt-2 flex justify-between text-xs tabular-nums text-slate-500">
             <span>0 ₫</span>
             <span className="font-semibold text-slate-600">
               {remaining >= 0
@@ -275,20 +269,20 @@ export default function BudgetSummary({
             <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2.5">
               <span>Cơ cấu chi phí dự kiến</span>
               {hotelCost != null && estimatedTotalCostVnd > 0 && (
-                <span className="font-normal lowercase text-[11px] text-slate-400">
+                <span className="font-normal lowercase text-xs text-slate-500">
                   {Math.round((hotelCost / estimatedTotalCostVnd) * 100)}% phòng · {Math.round(((activitiesCost ?? (estimatedTotalCostVnd - hotelCost)) / estimatedTotalCostVnd) * 100)}% trải nghiệm
                 </span>
               )}
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3 shadow-xs">
+              <div className="flex items-center justify-between rounded-lg border border border-slate-200/60 bg-white p-3">
                 <div className="flex items-center gap-2.5">
                   <span className="flex h-7 w-7 items-center justify-center rounded-md bg-amber-50 text-amber-600 ring-1 ring-amber-200">
                     <IconFood size={14} />
                   </span>
                   <div>
                     <span className="text-xs font-semibold text-slate-800">Ăn uống & Tham quan</span>
-                    <p className="text-[11px] text-slate-400">
+                    <p className="text-xs text-slate-500">
                       Tất cả các điểm trong {days ? `${days} ngày` : "chuyến đi"}
                     </p>
                   </div>
@@ -299,14 +293,14 @@ export default function BudgetSummary({
               </div>
 
               {hotelCost != null && hotelCost > 0 && (
-                <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3 shadow-xs">
+                <div className="flex items-center justify-between rounded-lg border border border-slate-200/60 bg-white p-3">
                   <div className="flex items-center gap-2.5">
                     <span className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-50 text-blue-600 ring-1 ring-blue-200">
                       <IconBed size={14} />
                     </span>
                     <div>
                       <span className="text-xs font-semibold text-slate-800">Phòng khách sạn</span>
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-xs text-slate-500">
                         {accommodation?.nights ? `${accommodation.nights} đêm` : "Lưu trú"}
                         {accommodation?.hotel?.name ? ` · ${accommodation.hotel.name}` : ""}
                       </p>
@@ -339,7 +333,7 @@ export default function BudgetSummary({
                 /người
               </span>
             ) : null}
-            <span className="text-slate-400">
+            <span className="text-slate-500">
               Ước tính tham khảo, chưa gồm chi phí phát sinh
             </span>
           </div>

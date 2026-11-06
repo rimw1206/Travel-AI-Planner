@@ -77,32 +77,67 @@ export default function AdminDashboard() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="eyebrow text-brand-600">Tổng quan</p>
-          <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900">
-            Bảng điều khiển
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Tình trạng dữ liệu và các tác vụ cần xử lý.
-          </p>
+      <div className="rounded-2xl border border-brand-100 bg-[radial-gradient(circle_at_top_left,_rgba(79,70,229,0.12),_transparent_30%),linear-gradient(180deg,rgba(255,255,255,0.97),rgba(248,250,252,0.99))] p-5 shadow-[0_18px_45px_-28px_rgba(79,70,229,0.35)] sm:p-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <p className="eyebrow text-brand-600">Tổng quan</p>
+            <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+              Bảng điều khiển
+            </h1>
+            <p className="mt-1 text-sm leading-relaxed text-slate-600">
+              Tình trạng dữ liệu, tuyển chọn nội dung và nhiệm vụ cần xử lý trong hệ thống.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <Link href="/admin/places" className="btn btn-secondary">
+              <IconDatabase size={15} />
+              Quản lý địa điểm
+            </Link>
+            <Link href="/admin/reviews" className="btn btn-primary">
+              <IconStarFilled size={15} />
+              Duyệt đánh giá
+              {pendingReviews.length > 0 && (
+                <span className="rounded-full bg-white/25 px-1.5 text-[11px]">
+                  {pendingReviews.length}
+                </span>
+              )}
+            </Link>
+          </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <Link href="/admin/places" className="btn btn-secondary">
-            <IconDatabase size={15} />
-            Quản lý địa điểm
-          </Link>
-          <Link href="/admin/reviews" className="btn btn-primary">
-            <IconStarFilled size={15} />
-            Duyệt đánh giá
-            {pendingReviews.length > 0 && (
-              <span className="rounded-full bg-white/25 px-1.5 text-[11px]">
-                {pendingReviews.length}
-              </span>
-            )}
-          </Link>
+        <div className="mt-5 grid gap-3 sm:grid-cols-3">
+          {[
+            {
+              label: "Trạng thái dữ liệu",
+              value: loading ? "Đang tải" : "Ổn định",
+              tone: "brand",
+            },
+            {
+              label: "Đánh giá chờ duyệt",
+              value: `${pendingReviews.length}`,
+              tone: "amber",
+            },
+            {
+              label: "Địa điểm mới nhất",
+              value: `${recentPlaces.length}`,
+              tone: "slate",
+            },
+          ].map((item) => (
+            <div
+              key={item.label}
+              className={`rounded-xl border px-3 py-2.5 ${
+                item.tone === "brand"
+                  ? "border-brand-200 bg-brand-50/80 text-brand-800"
+                  : item.tone === "amber"
+                    ? "border-amber-200 bg-amber-50 text-amber-700"
+                    : "border-slate-200 bg-white text-slate-700"
+              }`}
+            >
+              <p className="text-[11px] font-semibold uppercase tracking-wide opacity-70">{item.label}</p>
+              <p className="mt-1 text-base font-bold">{item.value}</p>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -120,7 +155,7 @@ export default function AdminDashboard() {
       <section aria-label="Chỉ số" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {metrics.map((m) => (
           <div key={m.label} className="card p-4">
-            <p className="eyebrow text-slate-400">{m.label}</p>
+            <p className="eyebrow text-slate-500">{m.label}</p>
             <p className="mt-2 text-2xl font-bold tabular-nums tracking-tight text-slate-900">
               {loading ? "—" : m.value}
             </p>
@@ -228,11 +263,11 @@ export default function AdminDashboard() {
           </ul>
 
           <div className="border-t border-slate-100 px-5 py-4">
-            <p className="eyebrow text-slate-400">Ngân sách bình quân</p>
+            <p className="eyebrow text-slate-500">Ngân sách bình quân</p>
             <p className="mt-1.5 text-xl font-bold tabular-nums text-slate-900">
               {formatVND(stats?.avgPriceVnd ?? 0)}
             </p>
-            <p className="mt-1 text-[11.5px] text-slate-400">
+            <p className="mt-1 text-[11.5px] text-slate-500">
               trên tổng {placeTotal} địa điểm
             </p>
           </div>
@@ -262,7 +297,7 @@ export default function AdminDashboard() {
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-100 bg-white">
-              <tr className="text-[11px] uppercase tracking-wide text-slate-400">
+              <tr className="text-[11px] uppercase tracking-wide text-slate-500">
                 <th className="px-5 py-3 font-medium">Tên</th>
                 <th className="px-5 py-3 font-medium">Danh mục</th>
                 <th className="px-5 py-3 font-medium">Thành phố</th>
@@ -293,7 +328,7 @@ export default function AdminDashboard() {
                       </td>
                       <td className="px-5 py-3">
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${s.chip}`}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${s.bg} ${s.border} ${s.text}`}
                         >
                           {s.label}
                         </span>

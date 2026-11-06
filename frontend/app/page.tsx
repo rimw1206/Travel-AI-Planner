@@ -683,7 +683,7 @@ export default function HomePage() {
                   <span className="text-brand-600">✨</span>
                   Nhập tự do theo cách của bạn:
                 </span>
-                <span className="hidden sm:inline-block text-slate-400">
+                <span className="hidden sm:inline-block text-slate-500">
                   Ctrl + Enter để tạo nhanh
                 </span>
               </div>
@@ -714,7 +714,7 @@ export default function HomePage() {
               {/* Các thẻ chọn nhanh gợi ý */}
               <div className="border-t border-slate-100 pt-3 pb-1 space-y-2 text-xs">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-slate-400 font-medium mr-1 flex items-center gap-1">
+                  <span className="text-slate-500 font-medium mr-1 flex items-center gap-1">
                     <IconPin size={12} /> Điểm đến:
                   </span>
                   {QUICK_OPTIONS.cities.map((c) => (
@@ -730,7 +730,7 @@ export default function HomePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-slate-400 font-medium mr-1 flex items-center gap-1">
+                  <span className="text-slate-500 font-medium mr-1 flex items-center gap-1">
                     <IconCalendar size={12} /> Thời gian:
                   </span>
                   {QUICK_OPTIONS.days.map((d) => (
@@ -746,7 +746,7 @@ export default function HomePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-slate-400 font-medium mr-1 flex items-center gap-1">
+                  <span className="text-slate-500 font-medium mr-1 flex items-center gap-1">
                     <IconUsers size={12} /> Số người:
                   </span>
                   {QUICK_OPTIONS.people.map((p) => (
@@ -762,7 +762,7 @@ export default function HomePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-slate-400 font-medium mr-1 flex items-center gap-1">
+                  <span className="text-slate-500 font-medium mr-1 flex items-center gap-1">
                     <IconTag size={12} /> Sở thích:
                   </span>
                   {QUICK_OPTIONS.interests.map((it) => (
@@ -778,10 +778,34 @@ export default function HomePage() {
                 </div>
               </div>
 
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${
+                    source === "live"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-amber-200 bg-amber-50 text-amber-700"
+                  }`}
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
+                  {source === "live" ? "Dữ liệu thời gian thực" : "Kết quả mẫu"}
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600">
+                  {result ? `${result.intent.days} ngày` : "Chưa có lịch trình"}
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600">
+                  {result ? `${countActivities(result.days)} hoạt động` : "0 hoạt động"}
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600">
+                  {result ? formatVND(result.budgetSummary.totalBudgetVnd) : "Ngân sách tùy chỉnh"}
+                </span>
+              </div>
+
               {/* Toolbar hành động submit */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 mt-1">
-                <span className="text-xs text-slate-400">
-                  Hệ thống bám sát dữ liệu thực tế tại các thành phố
+                <span className="text-xs text-slate-500" aria-live="polite">
+                  {phase === "loading"
+                    ? "Đang suy luận và tối ưu lịch trình…"
+                    : "Hệ thống bám sát dữ liệu thực tế tại các thành phố"}
                 </span>
 
                 <div className="flex items-center gap-2">
@@ -1504,7 +1528,7 @@ function ResultHeader({
                     </p>
                   </div>
                   <span
-                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${badgeStyle}`}
+                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badgeStyle}`}
                   >
                     {statusText}
                   </span>
@@ -1539,13 +1563,13 @@ function EnginePanel({
           </span>
           Thông số Multi-Agent Pipeline v10
         </h3>
-        <span className="eyebrow text-slate-400">Đo lường thời gian thực</span>
+        <span className="eyebrow text-slate-500">Đo lường thời gian thực</span>
       </div>
 
       <div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-4">
         {stats.map((s) => (
           <div key={s.label} className="bg-white p-3.5">
-            <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
               {s.label}
             </p>
             <p
@@ -1560,7 +1584,7 @@ function EnginePanel({
               {s.value}
             </p>
             {s.hint && (
-              <p className="mt-0.5 text-[10.5px] text-slate-400">{s.hint}</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">{s.hint}</p>
             )}
           </div>
         ))}

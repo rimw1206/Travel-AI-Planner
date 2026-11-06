@@ -354,7 +354,7 @@ function PlaceForm({
             type="button"
             onClick={onClose}
             aria-label="Đóng"
-            className="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
           >
             ✕
           </button>
@@ -619,7 +619,7 @@ function PlaceForm({
                         ✕
                       </button>
                       {caption && (
-                        <div className="absolute inset-x-0 bottom-0 bg-slate-900/60 px-1.5 py-0.5 truncate text-[10px] text-white">
+                        <div className="absolute inset-x-0 bottom-0 bg-slate-900/60 px-1.5 py-0.5 truncate text-[11px] text-white">
                           {caption}
                         </div>
                       )}

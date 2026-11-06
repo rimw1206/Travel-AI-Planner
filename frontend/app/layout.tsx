@@ -10,6 +10,20 @@ export const metadata = {
   },
   description:
     "Nền tảng du lịch thông minh: lập kế hoạch, chỉnh sửa và quản lý hành trình cá nhân hóa qua ngôn ngữ tự nhiên, với phần lõi thuật toán tự dựng.",
+  keywords: [
+    "du lịch AI",
+    "travel planner",
+    "lập kế hoạch du lịch",
+    "itinerary",
+    "trip planner",
+  ],
+  openGraph: {
+    title: "Travel AI Planner",
+    description:
+      "Lập kế hoạch du lịch thông minh bằng AI, tối ưu theo nhu cầu và ngân sách của bạn.",
+    type: "website",
+    locale: "vi_VN",
+  },
 };
 
 export const viewport = {
@@ -20,9 +34,11 @@ export const viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="vi">
-      <body className="min-h-screen antialiased">
-        <AuthProvider>{children}</AuthProvider>
+    <html lang="vi" suppressHydrationWarning>
+      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased selection:bg-brand-100 selection:text-brand-900">
+        <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(99,102,241,0.11),_transparent_30%),radial-gradient(circle_at_bottom_right,_rgba(251,191,36,0.10),_transparent_25%)]">
+          <AuthProvider>{children}</AuthProvider>
+        </div>
       </body>
     </html>
   );

@@ -248,7 +248,7 @@ export default function CommunityPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <div className="card flex items-center gap-4 bg-white/90 px-4 py-2.5 shadow-xs">
+            <div className="card flex items-center gap-4 bg-white px-4 py-2.5 shadow-xs border border-slate-200">
               <Stat label="Bài viết" value={posts.length} />
               <span className="h-7 w-px bg-slate-200" />
               <Stat label="Lượt thích" value={totalLikes} />
@@ -347,7 +347,7 @@ export default function CommunityPage() {
                         {featured.city}
                       </span>
                       <span className="flex items-center gap-1 font-medium text-slate-600">
-                        <IconCalendar size={12} className="text-slate-400" />
+                        <IconCalendar size={12} className="text-slate-500" />
                         {featured.days} ngày
                       </span>
                       <span className="flex items-center gap-1 font-semibold text-brand-600">
@@ -356,10 +356,10 @@ export default function CommunityPage() {
                       </span>
                     </div>
 
-                    <h2 className="mt-3 text-lg font-bold leading-snug tracking-tight text-slate-900 transition-colors group-hover:text-brand-600 sm:text-xl">
+                    <h2 className="mt-3 text-lg font-bold leading-snug tracking-tight text-slate-900 transition-colors group-hover:text-brand-600 sm:text-xl [text-wrap:balance]">
                       {featured.title}
                     </h2>
-                    <p className="mt-2.5 line-clamp-3 text-sm leading-relaxed text-slate-600">
+                    <p className="mt-2.5 line-clamp-3 text-sm leading-relaxed text-slate-600 max-w-prose [text-wrap:pretty]">
                       {featured.excerpt}
                     </p>
 
@@ -386,7 +386,7 @@ export default function CommunityPage() {
                         <p className="text-xs font-bold text-slate-800">
                           {featured.authorName}
                         </p>
-                        <p className="text-[11px] text-slate-400">
+                        <p className="text-[11px] text-slate-500">
                           {new Date(featured.createdAt).toLocaleDateString(
                             "vi-VN",
                           )}
@@ -438,7 +438,7 @@ export default function CommunityPage() {
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             {/* Search Input */}
             <div className="relative flex-1 max-w-md">
-              <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+              <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-500">
                 <IconSearch size={16} />
               </span>
               <input
@@ -446,13 +446,13 @@ export default function CommunityPage() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Tìm bài viết, thành phố, tác giả, nhãn..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2 pl-9 pr-8 text-xs text-slate-800 placeholder-slate-400 transition-all focus:border-brand-500 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-brand-100"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2 pl-9 pr-8 text-xs text-slate-800 placeholder-slate-500 transition-all focus:border-brand-500 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-brand-100"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute inset-y-0 right-0 flex items-center pr-2.5 text-slate-400 hover:text-slate-600"
+                  className="absolute inset-y-0 right-0 flex items-center pr-2.5 text-slate-500 hover:text-slate-700"
                 >
                   <IconX size={14} />
                 </button>
@@ -557,7 +557,7 @@ export default function CommunityPage() {
           </div>
         ) : (
           <div className="card mt-8 flex flex-col items-center gap-3 border-dashed px-6 py-16 text-center">
-            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-500">
               <IconBook size={26} />
             </span>
             <h2 className="text-base font-bold text-slate-900">
@@ -625,7 +625,7 @@ export default function CommunityPage() {
                   <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-50 text-brand-600 shadow-2xs">
                     <IconStarFilled size={16} />
                   </span>
-                  <span className="text-xs font-bold tabular-nums text-amber-500">
+                  <span className="text-xs font-bold tabular-nums text-amber-700">
                     {(p.rating ?? 0).toFixed(1)}
                   </span>
                 </div>
@@ -662,7 +662,7 @@ function Stat({ label, value }: { label: string; value: number }) {
       <p className="text-base font-bold tabular-nums text-slate-900 sm:text-lg">
         {value.toLocaleString("vi-VN")}
       </p>
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
         {label}
       </p>
     </div>
@@ -707,7 +707,7 @@ function PostCard({
 
           {/* Số lượng ảnh nếu > 1 */}
           {post.images!.length > 1 && (
-            <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
+            <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm">
               <IconCamera size={11} />
               {post.images!.length} ảnh
             </span>
@@ -719,7 +719,7 @@ function PostCard({
             <IconPin size={10} className="text-brand-600" />
             {post.city}
           </span>
-          <span className="text-[11px] font-medium text-slate-400">
+          <span className="text-[11px] font-medium text-slate-500">
             {new Date(post.createdAt).toLocaleDateString("vi-VN")}
           </span>
         </div>
@@ -729,7 +729,7 @@ function PostCard({
       <div className="flex flex-1 flex-col p-4">
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
           <span className="flex items-center gap-1 font-medium text-slate-600">
-            <IconCalendar size={11} className="text-slate-400" />
+            <IconCalendar size={11} className="text-slate-500" />
             {post.days} ngày
           </span>
           <span className="h-2.5 w-px bg-slate-200" />
@@ -751,13 +751,13 @@ function PostCard({
             {post.tags.slice(0, 3).map((t) => (
               <span
                 key={t}
-                className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+                className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700"
               >
                 #{t}
               </span>
             ))}
             {post.tags.length > 3 && (
-              <span className="rounded-md bg-slate-100 px-1 py-0.5 text-[10px] font-medium text-slate-400">
+              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
                 +{post.tags.length - 3}
               </span>
             )}
@@ -767,7 +767,7 @@ function PostCard({
         {/* Footer của card: Tác giả + Thích + Bình luận */}
         <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
           <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-100 text-[10px] font-bold text-brand-700">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold text-brand-700">
               {post.authorName.slice(0, 1).toUpperCase()}
             </span>
             <span className="max-w-[100px] truncate text-xs font-semibold text-slate-700">
@@ -968,7 +968,7 @@ function Composer({
             setOpen(false);
             setNotice(null);
           }}
-          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-600"
         >
           <IconX size={16} />
         </button>
@@ -1096,7 +1096,7 @@ function Composer({
                     className="h-full w-full object-cover group-hover:scale-105 transition-transform"
                   />
                   <div className="absolute inset-0 bg-black/40 flex items-end p-1.5">
-                    <span className="text-[10px] font-bold text-white drop-shadow">
+                    <span className="text-[11px] font-bold text-white drop-shadow">
                       {preset.label}
                     </span>
                   </div>
@@ -1121,7 +1121,7 @@ function Composer({
                   className="h-full w-full object-cover"
                 />
                 {idx === 0 && (
-                  <span className="absolute bottom-1 left-1 rounded bg-brand-600/90 px-1 py-0.5 text-[9px] font-bold text-white">
+                  <span className="absolute bottom-1 left-1 rounded bg-brand-600/90 px-1.5 py-0.5 text-[11px] font-bold text-white">
                     Ảnh bìa
                   </span>
                 )}
@@ -1240,7 +1240,7 @@ function Composer({
             {notice.text}
           </p>
         ) : (
-          <span className="text-xs text-slate-400">
+          <span className="text-xs text-slate-500">
             Bài viết sẽ được đăng công khai lên bảng tin cộng đồng.
           </span>
         )}
@@ -1313,7 +1313,7 @@ function PostDetailModal({
               <p className="text-xs font-bold text-slate-900">
                 {post.authorName}
               </p>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-slate-500">
                 Đăng ngày{" "}
                 {new Date(post.createdAt).toLocaleDateString("vi-VN")}
               </p>
@@ -1323,7 +1323,7 @@ function PostDetailModal({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
           >
             <IconX size={18} />
           </button>

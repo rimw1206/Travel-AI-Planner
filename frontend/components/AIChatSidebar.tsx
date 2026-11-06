@@ -198,7 +198,7 @@ export default function AIChatSidebar({
             </p>
           </div>
         </div>
-        <span className="flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
+        <span className="flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
           Trực tuyến
         </span>
@@ -238,7 +238,7 @@ export default function AIChatSidebar({
                 pendingAction && (
                   <div className="mt-2.5 rounded-xl border border-amber-200/90 bg-amber-50/90 p-2.5 text-amber-950 shadow-2xs">
                     <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-amber-900">
-                      <span className="flex h-4 w-4 items-center justify-center rounded-full bg-amber-200 text-[10px] font-bold text-amber-900">
+                      <span className="flex h-4 w-4 items-center justify-center rounded-full bg-amber-200 text-[11px] font-bold text-amber-900">
                         !
                       </span>
                       <span>Xác nhận thay đổi lịch trình</span>
@@ -301,7 +301,7 @@ export default function AIChatSidebar({
 
       {/* Gợi ý nhanh */}
       <div className="border-t border-slate-100 bg-white px-3 pt-2.5 pb-2">
-        <p className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+        <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
           Gợi ý chỉnh sửa nhanh
         </p>
         <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto scrollbar-slim">
@@ -344,7 +344,7 @@ export default function AIChatSidebar({
             <IconSend size={16} />
           </button>
         </div>
-        <p className="mt-2 flex items-center gap-1.5 px-1 text-[10.5px] text-slate-400">
+        <p className="mt-2 flex items-center gap-1.5 px-1 text-[11px] text-slate-500">
           <IconAlert size={11} />
           {itineraryId
             ? "Mọi thay đổi từ AI sẽ cập nhật ngay vào lịch trình và CSDL."

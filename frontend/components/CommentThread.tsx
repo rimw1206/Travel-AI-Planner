@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * Luồng bình luận cho1 bài viết cộng đồng:
+ * Luồng bình luận cho 1 bài viết cộng đồng:
  * - Nút hiển thị số bình luận thật (bảng Comment) — thay bộ đếm giả cũ.
  * - Mở danh sách + form gửi (cần đăng nhập, POST /api/posts/:id/comments).
+ * - Chuẩn hóa thiết kế theo The Precision Field Guide.
  */
 
 import { useState } from "react";
@@ -80,8 +81,8 @@ export default function CommentThread({
         onClick={toggle}
         aria-expanded={open}
         aria-label={`Xem ${total} bình luận`}
-        className={`flex items-center gap-1 text-xs font-medium transition-colors ${
-          open ? "text-brand-600" : "text-slate-400 hover:text-slate-700"
+        className={`flex items-center gap-1 text-xs font-semibold transition-colors ${
+          open ? "text-brand-600" : "text-slate-600 hover:text-slate-900"
         }`}
       >
         <IconComment size={14} />
@@ -96,13 +97,13 @@ export default function CommentThread({
               : "mt-3 rounded-xl border border-slate-200 bg-white p-3"
           }
         >
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
             Bình luận ({total})
           </p>
 
           <div className="max-h-56 space-y-2.5 overflow-y-auto">
             {loading ? (
-              <p className="py-3 text-center text-xs text-slate-400">
+              <p className="py-3 text-center text-xs text-slate-500">
                 Đang tải…
               </p>
             ) : error && !items ? (
@@ -110,7 +111,7 @@ export default function CommentThread({
             ) : items && items.length > 0 ? (
               items.map((c) => (
                 <div key={c.id} className="flex gap-2">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-100 text-[10px] font-bold text-brand-700">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold text-brand-700">
                     {c.authorName.slice(0, 1).toUpperCase()}
                   </span>
                   <div className="min-w-0">
@@ -124,45 +125,39 @@ export default function CommentThread({
                 </div>
               ))
             ) : (
-              <p className="py-2 text-xs text-slate-400">
+              <p className="py-2 text-xs text-slate-500">
                 Chưa có bình luận nào.
               </p>
             )}
           </div>
 
-          {error && items && (
-            <p className="mt-2 text-xs text-red-600">{error}</p>
-          )}
-
+          {/* Form gửi bình luận */}
           {user ? (
-            <form onSubmit={handleSubmit} className="mt-3 flex gap-2">
-              <input
+            <form onSubmit={handleSubmit} className="mt-3 border-t border-slate-100 pt-2.5">
+              <textarea
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                maxLength={500}
-                placeholder="Viết bình luận…"
-                aria-label="Nội dung bình luận"
-                className="field !py-1.5 text-[13px]"
+                rows={2}
+                placeholder="Viết cảm nghĩ của bạn…"
+                className="w-full resize-none rounded-lg border border-slate-200 p-2 text-xs text-slate-800 placeholder:text-slate-500 focus:border-brand-500 focus:outline-hidden"
               />
-              <button
-                type="submit"
-                disabled={sending || !text.trim()}
-                className="btn btn-primary !px-3 !py-1.5 !text-[12.5px]"
-              >
-                {sending ? "…" : "Gửi"}
-              </button>
+              <div className="mt-1.5 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={sending || !text.trim()}
+                  className="btn btn-primary !py-1 !px-2.5 text-xs"
+                >
+                  {sending ? "Đang gửi…" : "Gửi bình luận"}
+                </button>
+              </div>
             </form>
           ) : (
-            <p className="mt-3 flex items-center gap-1.5 text-[12px] text-slate-500">
-              <IconShield size={12} className="text-slate-400" />
-              <Link
-                href={`/login?next=${encodeURIComponent("/community")}`}
-                className="font-semibold text-brand-600 hover:text-brand-700"
-              >
+            <div className="mt-3 border-t border-slate-100 pt-2 text-center text-xs text-slate-500">
+              <Link href="/login" className="font-semibold text-brand-600 hover:underline">
                 Đăng nhập
-              </Link>
-              để bình luận.
-            </p>
+              </Link>{" "}
+              để tham gia bình luận
+            </div>
           )}
         </div>
       )}

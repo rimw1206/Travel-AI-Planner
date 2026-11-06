@@ -31,10 +31,7 @@ const EMPTY: Paginated<Place> = {
 
 /**
  * Trang Khám phá — lọc & tìm kiếm địa điểm.
- *
- * Dữ liệu thật từ PostgreSQL qua `GET /api/destinations` với đúng bộ query
- * param backend hỗ trợ (category, city, minRating, maxPrice, search, sort,
- * page) — xem backend/src/controllers/placeController.ts.
+ * Chuẩn hóa thiết kế theo The Precision Field Guide.
  */
 export default function DiscoverPage() {
   const [category, setCategory] = useState<string>("");
@@ -122,19 +119,25 @@ export default function DiscoverPage() {
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         {/* Header */}
         <div className="max-w-2xl">
-          <p className="eyebrow text-brand-600">Khám phá</p>
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+          <div className="mb-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700 shadow-2xs">
+              Khám phá điểm đến
+            </span>
+          </div>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl [text-wrap:balance]">
             Địa điểm theo thành phố
           </h1>
-          <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-            Lọc theo danh mục, thành phố, đánh giá và ngân sách.
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-600 [text-wrap:pretty]">
+            Lọc theo danh mục, thành phố, đánh giá và ngân sách để tìm điểm đến phù hợp nhất với hành trình của bạn.
           </p>
         </div>
+
+        <h2 className="sr-only">Danh sách địa điểm khám phá</h2>
 
         {/* Thanh tìm kiếm + sắp xếp */}
         <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="relative flex-1">
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">
               <IconSearch size={16} />
             </span>
             <input
@@ -174,7 +177,7 @@ export default function DiscoverPage() {
               <IconFilter size={15} />
               Bộ lọc
               {activeFilters > 0 && (
-                <span className="ml-0.5 rounded-full bg-white/25 px-1.5 text-[11px]">
+                <span className="ml-0.5 rounded-full bg-white/25 px-1.5 text-[11px] font-semibold">
                   {activeFilters}
                 </span>
               )}
@@ -195,7 +198,7 @@ export default function DiscoverPage() {
                   className={`rounded-md p-1.5 transition-colors ${
                     view === key
                       ? "bg-white text-brand-700 shadow-sm"
-                      : "text-slate-500 hover:text-slate-700"
+                      : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   <Icon size={15} />
@@ -215,13 +218,20 @@ export default function DiscoverPage() {
           </p>
         )}
 
-        {/* Bộ lọc */}
         {showFilters && (
           <section className="card mt-4 p-5" aria-label="Bộ lọc">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-slate-800">Bộ lọc nhanh</p>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-600">
+                {city && <span className="rounded-full border border-brand-200 bg-brand-50 px-2 py-1 text-brand-700">{city}</span>}
+                {category && <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700">{category}</span>}
+                {maxPrice !== undefined && <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700">≤ {maxPrice.toLocaleString("vi-VN")} ₫</span>}
+              </div>
+            </div>
             <div className="grid grid-cols-1 gap-5 md:grid-cols-4">
               {/* Danh mục */}
               <fieldset>
-                <legend className="eyebrow mb-2 text-slate-500">Danh mục</legend>
+                <legend className="eyebrow mb-2 text-slate-600">Danh mục</legend>
                 <div className="flex flex-wrap gap-1.5">
                   <FilterChip
                     active={!category}
@@ -248,7 +258,7 @@ export default function DiscoverPage() {
 
               {/* Thành phố */}
               <fieldset>
-                <legend className="eyebrow mb-2 text-slate-500">Thành phố</legend>
+                <legend className="eyebrow mb-2 text-slate-600">Thành phố</legend>
                 <div className="flex flex-wrap gap-1.5">
                   <FilterChip
                     active={!city}
@@ -270,7 +280,7 @@ export default function DiscoverPage() {
 
               {/* Đánh giá tối thiểu */}
               <fieldset>
-                <legend className="eyebrow mb-2 text-slate-500">
+                <legend className="eyebrow mb-2 text-slate-600">
                   Đánh giá tối thiểu
                 </legend>
                 <div className="flex flex-wrap gap-1.5">
@@ -287,8 +297,8 @@ export default function DiscoverPage() {
                         applyAndReset(() => setMinRating(minRating === r ? 0 : r))
                       }
                       label={
-                        <span className="inline-flex items-center gap-1">
-                          <IconStarFilled size={11} className="text-amber-400" />
+                        <span className="inline-flex items-center gap-1 font-semibold">
+                          <IconStarFilled size={11} className="text-amber-500" />
                           {r}+
                         </span>
                       }
@@ -299,7 +309,7 @@ export default function DiscoverPage() {
 
               {/* Ngân sách */}
               <fieldset>
-                <legend className="eyebrow mb-2 text-slate-500">
+                <legend className="eyebrow mb-2 text-slate-600">
                   Ngân sách / lượt
                 </legend>
                 <div className="flex flex-wrap gap-1.5">
@@ -339,13 +349,13 @@ export default function DiscoverPage() {
 
             {/* Hàng tóm tắt bộ lọc */}
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-              <p className="text-sm text-slate-600">
+              <p className="text-sm text-slate-700">
                 <span className="font-semibold text-slate-900">
                   {loading ? "…" : result.pagination.total}
                 </span>{" "}
                 địa điểm phù hợp
                 {activeFilters > 0 && (
-                  <span className="text-slate-400"> · {activeFilters} bộ lọc đang bật</span>
+                  <span className="text-slate-500"> · {activeFilters} bộ lọc đang bật</span>
                 )}
               </p>
               {activeFilters > 0 && (
@@ -394,8 +404,8 @@ export default function DiscoverPage() {
                       aria-current={page === n ? "page" : undefined}
                       className={`h-9 w-9 rounded-lg text-sm font-semibold transition-colors ${
                         page === n
-                          ? "bg-brand-600 text-white"
-                          : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                          ? "bg-brand-600 text-white shadow-2xs"
+                          : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                       }`}
                     >
                       {n}
@@ -418,13 +428,13 @@ export default function DiscoverPage() {
         ) : (
           /* Empty state */
           <div className="card mt-6 flex flex-col items-center gap-3 border-dashed px-6 py-16 text-center">
-            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-500">
               <IconPin size={26} />
             </span>
-            <h2 className="text-lg font-semibold text-slate-900">
+            <h2 className="text-lg font-semibold text-slate-900 [text-wrap:balance]">
               {loading ? "Đang tải địa điểm…" : "Không tìm thấy địa điểm nào"}
             </h2>
-            <p className="max-w-sm text-sm leading-relaxed text-slate-500">
+            <p className="max-w-sm text-sm leading-relaxed text-slate-600 [text-wrap:pretty]">
               Thử nới lỏng bộ lọc hoặc đổi từ khóa tìm kiếm.
             </p>
             <button onClick={resetFilters} className="btn btn-primary mt-1">
@@ -455,7 +465,7 @@ function FilterChip({
       className={`rounded-lg border px-2.5 py-1.5 text-[12.5px] font-medium transition-colors ${
         active
           ? "border-brand-300 bg-brand-50 text-brand-700"
-          : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+          : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
       }`}
     >
       {label}

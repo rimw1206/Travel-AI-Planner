@@ -28,3 +28,7 @@ export function getCityImage(cityName?: string | null): string {
   );
   return match ? CITY_IMAGES[match] : DEFAULT_CITY_IMAGE;
 }
+
+export function resolveCityImage(cityName?: string | null, _category?: string | null): string {
+  return getCityImage(cityName);
+}
