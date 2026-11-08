@@ -862,7 +862,7 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
-      <SiteHeader active="/" variant="glass" />
+      <SiteHeader active="/" />
 
       {/* ============ Hero Section ============ */}
       <section className="relative overflow-hidden border-b border-slate-200 bg-white">
