@@ -251,14 +251,348 @@ export function calcDayRoute(
  * Áp dụng recalc route cho một hoặc nhiều ngày trong danh sách.
  * Trả về mảng days mới với `route` đã được cập nhật.
  */
+
+// ============================================================
+// Opening Hours & Schedule Feasibility Validator (Client-side)
+// ============================================================
+
+export function parseTimeToMinutes(timeStr?: string | null): number | null {
+  if (!timeStr) return null;
+  const cleaned = timeStr.trim().toLowerCase();
+  // Nếu là dải giờ (VD: "07:30 - 08:30" hoặc "07:30 to 08:30"), lấy mốc giờ bắt đầu
+  const firstPart = cleaned.split(/[-–—to]/)[0].trim();
+  const m = firstPart.match(/^(\d{1,2})[:h](\d{2})?$/);
+  if (!m) return null;
+  const hours = parseInt(m[1], 10);
+  const minutes = m[2] ? parseInt(m[2], 10) : 0;
+  if (hours < 0 || hours > 24 || minutes < 0 || minutes >= 60) return null;
+  return hours * 60 + minutes;
+}
+
+export function formatMinutesToTime(minutes: number): string {
+  const norm = ((minutes % 1440) + 1440) % 1440;
+  const h = Math.floor(norm / 60);
+  const m = norm % 60;
+  return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
+}
+
+export function parseOpeningHours(raw: any): { isOpenAllDay: boolean; intervals: Array<{ startMin: number; endMin: number }>; rawText: string } | null {
+  if (!raw) return null;
+  if (typeof raw === "object" && !Array.isArray(raw)) {
+    if (raw.open && raw.close) {
+      const startMin = parseTimeToMinutes(String(raw.open));
+      const endMin = parseTimeToMinutes(String(raw.close));
+      if (startMin != null && endMin != null) {
+        const text = `${raw.open} - ${raw.close}`;
+        if (endMin < startMin) {
+          return {
+            isOpenAllDay: false,
+            intervals: [{ startMin, endMin: 1440 }, { startMin: 0, endMin }],
+            rawText: text,
+          };
+        }
+        return { isOpenAllDay: false, intervals: [{ startMin, endMin }], rawText: text };
+      }
+    }
+  }
+
+  const str = String(raw).trim();
+  if (!str) return null;
+  const lower = str.toLowerCase();
+  if (
+    lower.includes("mở cả ngày") ||
+    lower.includes("mo ca ngay") ||
+    lower.includes("24/24") ||
+    lower.includes("24/7") ||
+    lower.includes("cả ngày") ||
+    lower.includes("luôn mở")
+  ) {
+    return { isOpenAllDay: true, intervals: [{ startMin: 0, endMin: 1440 }], rawText: str };
+  }
+
+  const rangeRegex = /(\d{1,2}[:h]\d{2}|\d{1,2})\s*[-–—to]\s*(\d{1,2}[:h]\d{2}|\d{1,2})/gi;
+  const intervals: Array<{ startMin: number; endMin: number }> = [];
+  let match: RegExpExecArray | null;
+
+  while ((match = rangeRegex.exec(str)) !== null) {
+    const startMin = parseTimeToMinutes(match[1]);
+    const endMin = parseTimeToMinutes(match[2]);
+    if (startMin != null && endMin != null) {
+      if (endMin < startMin) {
+        intervals.push({ startMin, endMin: 1440 });
+        intervals.push({ startMin: 0, endMin });
+      } else {
+        intervals.push({ startMin, endMin });
+      }
+    }
+  }
+
+  if (intervals.length === 0) return null;
+  return { isOpenAllDay: false, intervals, rawText: str };
+}
+
+export function isPlaceOpenAtTime(
+  scheduledTime: string,
+  openingHoursRaw: any
+): { isOpen: boolean; openingHoursText?: string } {
+  const parsed = parseOpeningHours(openingHoursRaw);
+  if (!parsed) return { isOpen: true };
+  if (parsed.isOpenAllDay) return { isOpen: true, openingHoursText: parsed.rawText };
+
+  const scheduledMin = parseTimeToMinutes(scheduledTime);
+  if (scheduledMin == null) return { isOpen: true, openingHoursText: parsed.rawText };
+
+  const TOLERANCE_MINS = 15;
+  const match = parsed.intervals.some(
+    (int) => scheduledMin >= int.startMin - TOLERANCE_MINS && scheduledMin <= int.endMin + TOLERANCE_MINS
+  );
+
+  return { isOpen: match, openingHoursText: parsed.rawText };
+}
+
+export function getRecommendedDuration(act: Activity): number {
+  if (typeof act.avgDuration === "number" && act.avgDuration > 0) {
+    return act.avgDuration;
+  }
+  switch (act.type) {
+    case "RESTAURANT": return 45;
+    case "ACTIVITY": return 90;
+    case "HOTEL": return 480;
+    case "ATTRACTION":
+    default: return 60;
+  }
+}
+
+export function validateDaySchedule(
+  items: Activity[],
+  segments?: RouteSegment[]
+): Activity[] {
+  return items.map((act, i) => {
+    if (act.type === "HOTEL" || act.costIncludedInAccommodation) {
+      return { ...act, scheduleIssue: undefined };
+    }
+
+    let scheduleIssue: Activity["scheduleIssue"] = undefined;
+    const scheduledMin = parseTimeToMinutes(act.time);
+
+    // 1. Giờ mở cửa
+    if (act.openingHours && act.time) {
+      const check = isPlaceOpenAtTime(act.time, act.openingHours);
+      if (!check.isOpen) {
+        scheduleIssue = {
+          code: "CLOSED_HOURS",
+          severity: "error",
+          message: `Điểm đến "${act.title}" đóng cửa vào thời gian dự kiến ${act.time} (Giờ mở cửa: ${check.openingHoursText}).`,
+          openingHours: check.openingHoursText,
+          scheduledTime: act.time,
+        };
+      }
+    }
+
+    // 2. Thời lượng & Lịch trình quá dày
+    if (!scheduleIssue && i < items.length - 1) {
+      const nextAct = items[i + 1];
+      if (nextAct.type !== "HOTEL") {
+        const nextMin = parseTimeToMinutes(nextAct.time);
+        if (scheduledMin != null && nextMin != null) {
+          const timeSpan = nextMin - scheduledMin;
+          if (timeSpan > 0) {
+            const recDuration = getRecommendedDuration(act);
+            const travelMin = segments?.[i]?.estimatedMinutes ?? 15;
+            const allocatedVisitMin = timeSpan - travelMin;
+            const estimatedArrival = scheduledMin + recDuration + travelMin;
+
+            if (estimatedArrival > nextMin + 15) {
+              const arriveStr = formatMinutesToTime(estimatedArrival);
+              scheduleIssue = {
+                code: "SCHEDULE_TOO_PACKED",
+                severity: "warning",
+                message: `Lịch trình quá dày: "${act.title}" (${act.time} + ${recDuration}p) + ~${travelMin}p di chuyển sẽ đến "${nextAct.title}" lúc ${arriveStr}, muộn hơn ${nextAct.time}.`,
+                expectedDuration: recDuration,
+                allocatedDuration: Math.max(0, allocatedVisitMin),
+                scheduledTime: act.time,
+              };
+            } else if (allocatedVisitMin < recDuration * 0.6 && recDuration - allocatedVisitMin >= 20) {
+              scheduleIssue = {
+                code: "INSUFFICIENT_DURATION",
+                severity: "warning",
+                message: `Thời gian tại "${act.title}" dự kiến chỉ có ~${allocatedVisitMin}p (sau khi trừ di chuyển), không đủ so với khuyến nghị ${recDuration}p.`,
+                expectedDuration: recDuration,
+                allocatedDuration: allocatedVisitMin,
+                scheduledTime: act.time,
+              };
+            }
+          }
+        }
+      }
+    }
+
+    return { ...act, scheduleIssue };
+  });
+}
+
+export function roundToStep(mins: number, stepMins = 15): number {
+  return Math.round(mins / stepMins) * stepMins;
+}
+
+export function ceilToStep(mins: number, stepMins = 15): number {
+  return Math.ceil(mins / stepMins) * stepMins;
+}
+
+export function isCafeOrSnack(title: string): boolean {
+  const t = title.toLowerCase();
+  return /cafe|cà phê|coffee|trà|tea|chè|ăn vặt|bánh|kem|sinh tố|nước ép|giải khát|dessert/i.test(t);
+}
+
+export function isBreakfastFood(title: string): boolean {
+  const t = title.toLowerCase();
+  return /sáng|bún|phở|bánh mì|xôi|breakfast|cháo|hủ tiếu|mì quảng/i.test(t);
+}
+
+export function isEveningVenue(title: string): boolean {
+  const t = title.toLowerCase();
+  return /chợ đêm|cầu rồng|phố đi bộ|du thuyền|night|pub|bar|hát|lounge|club|chill tối|ngắm đêm/i.test(t);
+}
+
+/**
+ * Tự động tính toán lại mốc thời gian (time) cho danh sách hoạt động trong ngày
+ * sau khi người dùng kéo thả (drag & drop), đổi thứ tự, hoặc chuyển ngày.
+ *
+ * Logic:
+ * 1. Mốc giờ mở đầu ngày thực tế: 07:30 (bữa sáng) hoặc 08:00 - 08:30 (tham quan).
+ * 2. Mỗi điểm tiếp theo = Giờ điểm trước + Thời lượng tham quan + Thời gian di chuyển thực tế.
+ * 3. Tự động neo (snap) thông minh vào các khung giờ vàng:
+ *    - Ăn trưa: 11:30 - 12:30 (nếu là nhà hàng vào buổi trưa)
+ *    - Hoạt động chiều: sau 13:30 (tránh giờ trưa nắng gắt)
+ *    - Ăn tối: 18:00 - 19:30 (nếu là nhà hàng vào buổi tối)
+ *    - Hoạt động tối (chợ đêm, dạo phố, ngắm cầu): sau 19:30 - 20:00
+ *    - Về khách sạn: ~21:30 - 22:00
+ * 4. Làm tròn mốc giờ đẹp mắt theo bước 15 phút.
+ * 5. Đảm bảo tính tăng dần đơn điệu không bao giờ bị đảo ngược thời gian.
+ */
+export function recalculateActivityTimes(
+  items: Activity[],
+  vehicle: VehicleMode = "car"
+): Activity[] {
+  if (!items || items.length === 0) return [];
+  const total = items.length;
+
+  if (total === 1) {
+    const act = items[0];
+    const parsed = parseTimeToMinutes(act.time);
+    if (parsed != null && parsed >= 360 && parsed <= 1320) {
+      return [act];
+    }
+    const defaultStart = act.type === "RESTAURANT" ? 450 : 480;
+    const dur = getRecommendedDuration(act);
+    const hasRange = Boolean(act.time && act.time.includes("-"));
+    const newTime = hasRange
+      ? `${formatMinutesToTime(defaultStart)} - ${formatMinutesToTime(defaultStart + dur)}`
+      : formatMinutesToTime(defaultStart);
+    return [{ ...act, time: newTime }];
+  }
+
+  // 1. Xác định giờ bắt đầu cho item đầu tiên (vị trí 0)
+  const firstAct = items[0];
+  const firstParsed = parseTimeToMinutes(firstAct.time);
+  let curStart = 450; // mặc định 07:30
+
+  const isFirstBreakfast =
+    firstAct.type === "RESTAURANT" && (isBreakfastFood(firstAct.title) || isCafeOrSnack(firstAct.title));
+
+  if (firstParsed != null && firstParsed >= 330 && firstParsed <= 570) {
+    curStart = roundToStep(firstParsed, 15);
+  } else {
+    curStart = isFirstBreakfast ? 450 : 480;
+  }
+
+  const result: Activity[] = [];
+
+  for (let i = 0; i < total; i++) {
+    const act = items[i];
+    const duration = getRecommendedDuration(act);
+
+    if (i === 0) {
+      const hasRange = Boolean(act.time && act.time.includes("-"));
+      const newTime = hasRange
+        ? `${formatMinutesToTime(curStart)} - ${formatMinutesToTime(curStart + duration)}`
+        : formatMinutesToTime(curStart);
+      result.push({ ...act, time: newTime });
+      continue;
+    }
+
+    const prevAct = result[i - 1];
+    const prevStart = parseTimeToMinutes(prevAct.time) ?? curStart;
+    const prevDuration = getRecommendedDuration(prevAct);
+
+    const leg = calculateLeg(prevAct, act, vehicle);
+    const travelMins =
+      leg.missingCoords || leg.estimatedMinutes <= 1
+        ? 15
+        : leg.estimatedMinutes;
+
+    let targetStart = prevStart + prevDuration + travelMins;
+    targetStart = ceilToStep(targetStart, 15);
+
+    const titleLower = (act.title || "").toLowerCase();
+    const isRestaurant = act.type === "RESTAURANT";
+    const isHotel = act.type === "HOTEL" || Boolean(act.costIncludedInAccommodation);
+    const isEvening = isEveningVenue(titleLower);
+    const isCafe = isCafeOrSnack(titleLower);
+
+    if (isHotel && i === total - 1) {
+      targetStart = Math.max(targetStart, 1320); // 22:00
+    } else if (isEvening && targetStart >= 960) {
+      targetStart = Math.max(targetStart, 1170); // 19:30
+    } else if (isRestaurant) {
+      if (isCafe) {
+        targetStart = ceilToStep(targetStart, 15);
+      } else if (targetStart >= 630 && targetStart <= 810) {
+        if (targetStart < 705) {
+          targetStart = 705; // 11:45
+        }
+      } else if (targetStart > 810 && targetStart <= 1230) {
+        if (targetStart < 1080) {
+          targetStart = 1080; // 18:00
+        }
+      }
+    } else {
+      const prevIsLunch =
+        prevAct.type === "RESTAURANT" && prevStart >= 660 && prevStart <= 780;
+      if (prevIsLunch && targetStart < 810) {
+        targetStart = 810; // 13:30
+      }
+    }
+
+    const minGap = Math.min(prevDuration, 30) + Math.min(travelMins, 15);
+    targetStart = Math.max(targetStart, prevStart + minGap);
+    targetStart = ceilToStep(targetStart, 15);
+    targetStart = Math.min(targetStart, 1410);
+
+    const hasRange = Boolean(act.time && act.time.includes("-"));
+    const endMin = Math.min(targetStart + duration, 1439);
+    const newTime = hasRange
+      ? `${formatMinutesToTime(targetStart)} - ${formatMinutesToTime(endMin)}`
+      : formatMinutesToTime(targetStart);
+
+    result.push({ ...act, time: newTime });
+    curStart = targetStart;
+  }
+
+  return result;
+}
+
 export function recalcRoutes(
   days: DayPlan[],
   targets?: number[],
-  vehicle: VehicleMode = "car"
+  vehicle: VehicleMode = "car",
+  recalcTimes: boolean = false
 ): DayPlan[] {
   return days.map((day) => {
     if (targets && !targets.includes(day.dayIndex)) return day;
-    const newRoute = calcDayRoute(day.items, vehicle);
-    return { ...day, route: newRoute };
+    const items = recalcTimes ? recalculateActivityTimes(day.items, vehicle) : day.items;
+    const newRoute = calcDayRoute(items, vehicle);
+    const validatedItems = validateDaySchedule(items, newRoute.segments);
+    return { ...day, items: validatedItems, route: newRoute };
   });
 }

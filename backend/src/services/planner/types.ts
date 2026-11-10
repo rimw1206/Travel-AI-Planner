@@ -130,6 +130,9 @@ export type CriticIssueType =
   | "requirement_mismatch"
   | "requirement_drift"
   | "schedule_issue"
+  | "closed_hours"
+  | "insufficient_duration"
+  | "schedule_too_packed"
   | "description_mismatch";
 
 export interface CriticIssue {
@@ -147,6 +150,25 @@ export interface CriticResponse {
 }
 
 // ============================================================
+// Schedule Feasibility Issues
+// ============================================================
+
+export type ScheduleIssueCode =
+  | "CLOSED_HOURS"
+  | "INSUFFICIENT_DURATION"
+  | "SCHEDULE_TOO_PACKED";
+
+export interface ActivityScheduleIssue {
+  code: ScheduleIssueCode;
+  severity: "error" | "warning";
+  message: string;
+  expectedDuration?: number;
+  allocatedDuration?: number;
+  openingHours?: string;
+  scheduledTime?: string;
+}
+
+// ============================================================
 // Final Output
 // ============================================================
 
@@ -160,6 +182,7 @@ export interface FinalActivity {
   costVnd: number;
   /** A hotel marker is already accounted for by accommodation.hotelCost. */
   costIncludedInAccommodation?: boolean;
+  scheduleIssue?: ActivityScheduleIssue;
   place: {
     id: string;
     name: string;
@@ -169,6 +192,8 @@ export interface FinalActivity {
     avgPriceVnd: number | null;
     latitude: number | null;
     longitude: number | null;
+    avgDuration?: number | null;
+    openingHours?: any;
   };
 }
 

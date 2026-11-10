@@ -53,7 +53,7 @@ import type {
   StatItem,
 } from "../lib/types";
 import { hydrateFromTrip, toPlanPayload, type ApiTrip } from "../lib/tripMapper";
-import { recalcRoutes } from "../lib/routeUtils";
+import { recalcRoutes, recalculateActivityTimes } from "../lib/routeUtils";
 import {
   saveActiveTripProgress,
   getActiveTripProgress,
@@ -624,13 +624,15 @@ export default function HomePage() {
   const handleReorderActivities = (dayIndex: number, newItems: Activity[]) => {
     setResult((prev) => {
       if (!prev) return prev;
+      // Tự động tính toán lại mốc thời gian phù hợp theo thứ tự mới sau khi kéo thả
+      const timedItems = recalculateActivityTimes(newItems);
       const newDays = prev.days.map((day) => {
         if (day.dayIndex !== dayIndex) return day;
-        const newEstimatedCost = newItems.reduce(
+        const newEstimatedCost = timedItems.reduce(
           (sum, it) => sum + (it.costIncludedInAccommodation ? 0 : (it.costVnd || 0)),
           0
         );
-        return { ...day, items: newItems, estimatedCostVnd: newEstimatedCost };
+        return { ...day, items: timedItems, estimatedCostVnd: newEstimatedCost };
       });
 
       const newActivitiesCost = newDays.reduce((sum, d) => sum + (d.estimatedCostVnd || 0), 0);
@@ -674,26 +676,29 @@ export default function HomePage() {
       const movedItem = fromDay.items[fromIndex];
       if (!movedItem) return prev;
 
+      const sourceItems = fromDay.items.filter((_, i) => i !== fromIndex);
+      const targetItems = [...toDay.items];
+      const safeIndex = Math.min(toIndex, targetItems.length);
+      targetItems.splice(safeIndex, 0, movedItem);
+
+      // Tự động tính toán lại mốc thời gian phù hợp theo thứ tự mới cho cả ngày nguồn và ngày đích
+      const recalcedSourceItems = recalculateActivityTimes(sourceItems);
+      const recalcedTargetItems = recalculateActivityTimes(targetItems);
+
       const newDays = prev.days.map((day) => {
         if (day.dayIndex === fromDayIndex) {
-          // Xóa khỏi ngày nguồn
-          const newItems = day.items.filter((_, i) => i !== fromIndex);
-          const newCost = newItems.reduce(
+          const newCost = recalcedSourceItems.reduce(
             (sum, it) => sum + (it.costIncludedInAccommodation ? 0 : (it.costVnd || 0)),
             0
           );
-          return { ...day, items: newItems, estimatedCostVnd: newCost };
+          return { ...day, items: recalcedSourceItems, estimatedCostVnd: newCost };
         }
         if (day.dayIndex === toDayIndex) {
-          // Chèn vào ngày đích tại vị trí toIndex
-          const newItems = [...day.items];
-          const safeIndex = Math.min(toIndex, newItems.length);
-          newItems.splice(safeIndex, 0, movedItem);
-          const newCost = newItems.reduce(
+          const newCost = recalcedTargetItems.reduce(
             (sum, it) => sum + (it.costIncludedInAccommodation ? 0 : (it.costVnd || 0)),
             0
           );
-          return { ...day, items: newItems, estimatedCostVnd: newCost };
+          return { ...day, items: recalcedTargetItems, estimatedCostVnd: newCost };
         }
         return day;
       });
@@ -1894,7 +1899,10 @@ interface ApiPlannerResponse {
             avgPriceVnd: number | null;
             latitude: number | null;
             longitude: number | null;
+            avgDuration?: number | null;
+            openingHours?: any;
           } | null;
+          scheduleIssue?: any;
         }>;
       }>;
       budgetStatus?: "confirmed" | "incomplete";
@@ -1928,6 +1936,9 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
       filledByFallback: a.filledBy === "backend_fallback",
       latitude: a.place?.latitude ?? null,
       longitude: a.place?.longitude ?? null,
+      avgDuration: a.place?.avgDuration ?? (a as any).avgDuration ?? null,
+      openingHours: a.place?.openingHours ?? (a as any).openingHours ?? null,
+      scheduleIssue: a.scheduleIssue ?? (a as any).place?.scheduleIssue,
     })),
   }));
 

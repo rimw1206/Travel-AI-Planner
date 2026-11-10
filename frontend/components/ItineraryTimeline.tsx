@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import type { Activity, DayPlan, ActivityType, Place, RouteSegment } from "../lib/types";
+import { recalculateActivityTimes } from "../lib/routeUtils";
 import { formatVND } from "../lib/format";
 import { apiFetch } from "../lib/auth";
 import {
@@ -142,7 +143,9 @@ export default function ItineraryTimeline({
     const newItems = [...targetDay.items];
     const [moved] = newItems.splice(fromIndex, 1);
     newItems.splice(toIndex, 0, moved);
-    onReorderActivities(dayIndex, newItems);
+    // Tự động tính toán lại thời gian thích hợp theo thứ tự mới
+    const timedItems = recalculateActivityTimes(newItems);
+    onReorderActivities(dayIndex, timedItems);
   };
 
   if (!days || days.length === 0) {
@@ -264,7 +267,7 @@ export default function ItineraryTimeline({
                           </span>
                         )}
                         {routeFlash.has(day.dayIndex) && (
-                          <span className="ml-1 font-semibold text-emerald-700">· Đã cập nhật</span>
+                          <span className="ml-1 font-semibold text-emerald-700">· ✨ Đã cập nhật tuyến & thời gian</span>
                         )}
                       </span>
                     )}
@@ -855,6 +858,8 @@ function ActivityRow({
         description: editDescription.trim() || undefined,
         latitude: selectedPlace?.latitude ?? item.latitude,
         longitude: selectedPlace?.longitude ?? item.longitude,
+        avgDuration: (selectedPlace as any)?.avgDuration ?? item.avgDuration,
+        openingHours: (selectedPlace as any)?.openingHours ?? item.openingHours,
       });
     }
     setIsEditing(false);

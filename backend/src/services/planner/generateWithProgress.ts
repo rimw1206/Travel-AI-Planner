@@ -14,6 +14,7 @@ import { runPlanner } from "./plannerAgent";
 import { runCritic } from "./criticAgent";
 import { validateAndRepair } from "./repairEngine";
 import { optimizeRoute } from "./routeOptimizer";
+import { validateScheduleFeasibility } from "./scheduleValidator";
 import { CityDataUnavailableError } from "./index";
 
 export type ProgressStep =
@@ -134,6 +135,14 @@ export async function generateTripPlanWithProgress(
     doneMs: tRoute,
     totalKm: Math.round(totalDistKm * 10) / 10,
   });
+
+  // Hậu kiểm định tính khả thi thời lượng & giờ hoạt động sau khi optimize route
+  const postRouteValidation = validateScheduleFeasibility(optimizedDays);
+  if (postRouteValidation.hasIssues) {
+    for (const err of postRouteValidation.validationErrors) {
+      if (!errors.includes(err)) errors.push(err);
+    }
+  }
 
   // Detect unmet prefs
   const finalUnmet = [...unmetRequirements];

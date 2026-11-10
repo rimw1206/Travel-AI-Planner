@@ -65,6 +65,24 @@ export interface Activity {
   filledByFallback?: boolean;
   latitude?: number | null;
   longitude?: number | null;
+  avgDuration?: number | null;
+  openingHours?: any;
+  scheduleIssue?: ActivityScheduleIssue;
+}
+
+export type ScheduleIssueCode =
+  | "CLOSED_HOURS"
+  | "INSUFFICIENT_DURATION"
+  | "SCHEDULE_TOO_PACKED";
+
+export interface ActivityScheduleIssue {
+  code: ScheduleIssueCode;
+  severity: "error" | "warning";
+  message: string;
+  expectedDuration?: number;
+  allocatedDuration?: number;
+  openingHours?: string;
+  scheduledTime?: string;
 }
 
 export type VehicleMode = "car" | "bike" | "walking" | "bus";

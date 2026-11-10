@@ -33,6 +33,7 @@ import { runPlanner } from "./plannerAgent";
 import { runCritic } from "./criticAgent";
 import { validateAndRepair } from "./repairEngine";
 import { optimizeRoute } from "./routeOptimizer";
+import { validateScheduleFeasibility } from "./scheduleValidator";
 
 /** Raised before any planning LLM call when the requested city has no records. */
 export class CityDataUnavailableError extends Error {
@@ -173,6 +174,14 @@ export async function generateTripPlan(req: TripRequest): Promise<PlannerResult>
   console.log(
     `   → ${Math.round(totalDistKm * 10) / 10} km total | ~${totalTravelMin} phút di chuyển (${tRoute}ms)`
   );
+
+  // Hậu kiểm định tính khả thi thời lượng & giờ hoạt động sau khi optimize route
+  const postRouteValidation = validateScheduleFeasibility(optimizedDays);
+  if (postRouteValidation.hasIssues) {
+    for (const err of postRouteValidation.validationErrors) {
+      if (!errors.includes(err)) errors.push(err);
+    }
+  }
 
   const tTotal = Date.now() - tTotalStart;
   console.log(

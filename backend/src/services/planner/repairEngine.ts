@@ -13,6 +13,7 @@ import { Place } from "@prisma/client";
 import { sortByProximity, haversineKm } from "./routeOptimizer";
 import { isCafeOrSnackPlace, resolveAnchorPlace } from "./candidatePool";
 import { inferPlaceFeatures } from "./poiEnricher";
+import { validateScheduleFeasibility, isPlaceOpenAtTime } from "./scheduleValidator";
 import {
   ExtractedIntent,
   PlacePool,
@@ -91,6 +92,25 @@ function checkSemanticSafe(place: Place, slot: SlotType, intent?: ExtractedInten
     // 2. Điểm chỉ đi sáng sớm (săn mây đồi chè, đón bình minh...) KHÔNG được xếp vào buổi tối
     if (features.best_time.length === 1 && features.best_time[0] === "morning") {
       if (isEveningSlot) return false;
+    }
+  }
+
+  // 3. Giờ mở cửa: Không chọn điểm đóng cửa vào thời gian dự kiến của slot
+  if (place.openingHours) {
+    const slotTimes: Record<SlotType, string> = {
+      breakfast: "07:30",
+      morning_activity: "09:00",
+      lunch: "12:00",
+      afternoon_activity: "14:30",
+      afternoon_snack: "16:30",
+      dinner: "18:30",
+      evening_activity: "20:00",
+      hotel_stay: "22:00",
+    };
+    const timeStr = slotTimes[slot];
+    if (timeStr) {
+      const openCheck = isPlaceOpenAtTime(timeStr, place.openingHours);
+      if (!openCheck.isOpen) return false;
     }
   }
 
@@ -568,6 +588,8 @@ export function validateAndRepair(
             avgPriceVnd: place.avgPriceVnd,
             latitude: place.latitude,
             longitude: place.longitude,
+            avgDuration: place.avgDuration,
+            openingHours: place.openingHours,
           },
         });
       }
@@ -687,6 +709,8 @@ export function validateAndRepair(
           avgPriceVnd: hotelPricePerNight,
           latitude: selectedHotel.latitude,
           longitude: selectedHotel.longitude,
+          avgDuration: selectedHotel.avgDuration,
+          openingHours: selectedHotel.openingHours,
         },
       };
       day.activities.push(hotelStayActivity);
@@ -830,6 +854,34 @@ export function validateAndRepair(
       });
     }
   }
+
+  // 5. Kiểm định tính khả thi thời gian & giờ hoạt động
+  const scheduleFeasibility = validateScheduleFeasibility(finalDays);
+  if (scheduleFeasibility.hasIssues) {
+    errors.push(...scheduleFeasibility.validationErrors);
+  }
+
+  constraintsSummary.push({
+    id: "opening-hours-check",
+    name: "Giờ mở cửa các điểm đến",
+    status: scheduleFeasibility.summary.closedCount > 0 ? "conflict" : "satisfied",
+    category: "activity",
+    detail: scheduleFeasibility.summary.closedCount > 0
+      ? `Có ${scheduleFeasibility.summary.closedCount} điểm đến đóng cửa vào thời gian dự kiến`
+      : "100% điểm đến mở cửa phù hợp vào thời gian dự kiến",
+  });
+
+  constraintsSummary.push({
+    id: "schedule-density-check",
+    name: "Tính khả thi & thời lượng tham quan",
+    status: (scheduleFeasibility.summary.overlapCount > 0 || scheduleFeasibility.summary.insufficientDurationCount > 0)
+      ? "unverified"
+      : "satisfied",
+    category: "activity",
+    detail: (scheduleFeasibility.summary.overlapCount > 0 || scheduleFeasibility.summary.insufficientDurationCount > 0)
+      ? `Phát hiện ${scheduleFeasibility.summary.overlapCount} cảnh báo quá dày và ${scheduleFeasibility.summary.insufficientDurationCount} cảnh báo thời lượng tham quan ngắn`
+      : "Thời lượng tham quan & di chuyển phân bổ hợp lý, không quá dày",
+  });
 
   // Determine Budget Status: Chỉ incomplete khi có xung đột địa lý/chi phí không thể giải quyết
   const hasConflict = constraintsSummary.some((c) => c.status === "conflict");
