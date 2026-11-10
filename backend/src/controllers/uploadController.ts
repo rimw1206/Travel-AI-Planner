@@ -8,9 +8,11 @@
  */
 
 import { Request, Response, NextFunction } from "express";
+// @ts-ignore
 import multer from "multer";
 import path from "path";
 import fs from "fs";
+// @ts-ignore
 import { v4 as uuidv4 } from "uuid";
 
 // Thư mục lưu ảnh upload — tạo nếu chưa tồn tại
@@ -20,10 +22,10 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 }
 
 const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
+  destination: (_req: any, _file: any, cb: any) => {
     cb(null, UPLOADS_DIR);
   },
-  filename: (_req, file, cb) => {
+  filename: (_req: any, file: any, cb: any) => {
     const ext = path.extname(file.originalname).toLowerCase() || ".jpg";
     const safeName = `${uuidv4()}${ext}`;
     cb(null, safeName);
@@ -31,9 +33,9 @@ const storage = multer.diskStorage({
 });
 
 function fileFilter(
-  _req: Request,
-  file: Express.Multer.File,
-  cb: multer.FileFilterCallback
+  _req: any,
+  file: any,
+  cb: any
 ) {
   if (file.mimetype.startsWith("image/")) {
     cb(null, true);
@@ -53,7 +55,7 @@ export const upload = multer({
 
 /** POST /api/upload/image — upload một file ảnh */
 export const uploadImage = async (
-  req: Request,
+  req: Request & { file?: any },
   res: Response,
   next: NextFunction
 ) => {
@@ -75,12 +77,12 @@ export const uploadImage = async (
 
 /** POST /api/upload/images — upload nhiều file ảnh cùng lúc (tối đa 8) */
 export const uploadImages = async (
-  req: Request,
+  req: Request & { files?: any },
   res: Response,
   next: NextFunction
 ) => {
   try {
-    const files = req.files as Express.Multer.File[] | undefined;
+    const files = req.files as any[] | undefined;
     if (!files || files.length === 0) {
       return res.status(400).json({ error: "Không có file nào được gửi lên" });
     }
@@ -88,7 +90,7 @@ export const uploadImages = async (
     const protocol = req.protocol;
     const host = req.get("host") ?? "localhost:4000";
 
-    const urls = files.map((f) => ({
+    const urls = files.map((f: any) => ({
       url: `${protocol}://${host}/uploads/${f.filename}`,
       filename: f.filename,
     }));

@@ -537,9 +537,11 @@ export default function HomePage() {
       const targetBudget = prev.budgetSummary.totalBudgetVnd;
       const isOver = newTotalCost > targetBudget;
 
+      const recalcedDays = recalcRoutes(newDays, [dayIndex]);
+
       return {
         ...prev,
-        days: newDays,
+        days: recalcedDays,
         activitiesCost: newActivitiesCost,
         budgetSummary: {
           ...prev.budgetSummary,
@@ -569,9 +571,11 @@ export default function HomePage() {
       const targetBudget = prev.budgetSummary.totalBudgetVnd;
       const isOver = newTotalCost > targetBudget;
 
+      const recalcedDays = recalcRoutes(newDays, [dayIndex]);
+
       return {
         ...prev,
-        days: newDays,
+        days: recalcedDays,
         activitiesCost: newActivitiesCost,
         budgetSummary: {
           ...prev.budgetSummary,
@@ -601,9 +605,11 @@ export default function HomePage() {
       const targetBudget = prev.budgetSummary.totalBudgetVnd;
       const isOver = newTotalCost > targetBudget;
 
+      const recalcedDays = recalcRoutes(newDays, [dayIndex]);
+
       return {
         ...prev,
-        days: newDays,
+        days: recalcedDays,
         activitiesCost: newActivitiesCost,
         budgetSummary: {
           ...prev.budgetSummary,

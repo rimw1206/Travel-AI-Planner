@@ -172,15 +172,42 @@ export interface FinalActivity {
   };
 }
 
+export type VehicleMode = "car" | "bike" | "walking" | "bus";
+export type LegStatus = "calculated" | "missing_coords" | "same_location";
+
+export interface RouteSegment {
+  from: string;
+  to: string;
+  fromCoords?: { lat: number | null; lng: number | null };
+  toCoords?: { lat: number | null; lng: number | null };
+  distanceKm: number;
+  crowFliesKm?: number;
+  estimatedMinutes: number;
+  missingCoords?: boolean;
+  status?: LegStatus;
+  warning?: string;
+  byVehicle?: {
+    car: { distanceKm: number; estimatedMinutes: number };
+    bike: { distanceKm: number; estimatedMinutes: number };
+    walking?: { distanceKm: number; estimatedMinutes: number };
+  };
+}
+
 export interface DayRouteInfo {
   totalDistanceKm: number;
   estimatedTravelMinutes: number;
-  segments?: Array<{
-    from: string;
-    to: string;
-    distanceKm: number;
-    estimatedMinutes: number;
-  }>;
+  isEstimate?: boolean;
+  calculationMethod?: "road_matrix_estimate" | "vietmap_routing";
+  hasMissingCoords?: boolean;
+  missingCoordsLegs?: number;
+  totalLegs?: number;
+  validLegs?: number;
+  warning?: string;
+  byVehicle?: {
+    car: { totalDistanceKm: number; estimatedMinutes: number };
+    bike: { totalDistanceKm: number; estimatedMinutes: number };
+  };
+  segments?: RouteSegment[];
 }
 
 export interface FinalDay {

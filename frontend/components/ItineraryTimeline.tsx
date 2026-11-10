@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import type { Activity, DayPlan, ActivityType, Place } from "../lib/types";
+import type { Activity, DayPlan, ActivityType, Place, RouteSegment } from "../lib/types";
 import { formatVND } from "../lib/format";
 import { apiFetch } from "../lib/auth";
 import {
@@ -245,18 +245,38 @@ export default function ItineraryTimeline({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {day.route && day.route.totalDistanceKm > 0 && (
-                  <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-all duration-500 ${
-                    routeFlash.has(day.dayIndex)
-                      ? "border-emerald-300 bg-emerald-50 text-emerald-700 scale-105"
-                      : "border-sky-200 bg-sky-50 text-sky-700"
-                  }`}>
-                    {routeFlash.has(day.dayIndex) ? "🔄" : "🚗"}{" "}
-                    {day.route.totalDistanceKm} km (~{day.route.estimatedTravelMinutes}p)
-                    {routeFlash.has(day.dayIndex) && (
-                      <span className="ml-1 font-semibold">· Đã cập nhật</span>
+                {day.route && (day.route.totalDistanceKm > 0 || day.route.hasMissingCoords) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {day.route.totalDistanceKm > 0 && (
+                      <span
+                        title="Ước tính khoảng cách đường bộ thực tế (hệ số uốn lượn 1.35x) & tốc độ giao thông"
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-all duration-500 ${
+                          routeFlash.has(day.dayIndex)
+                            ? "border-emerald-300 bg-emerald-50 text-emerald-700 scale-105"
+                            : "border-sky-200 bg-sky-50 text-sky-700"
+                        }`}
+                      >
+                        {routeFlash.has(day.dayIndex) ? "🔄" : "🚗"}{" "}
+                        <span className="font-semibold text-slate-800">Ước tính:</span> ~{day.route.totalDistanceKm} km (~{day.route.estimatedTravelMinutes}p)
+                        {day.route.byVehicle?.bike && (
+                          <span className="text-sky-700 text-[11px] font-normal" title="Thời gian nếu đi xe máy">
+                            · 🛵 ~{day.route.byVehicle.bike.estimatedMinutes}p
+                          </span>
+                        )}
+                        {routeFlash.has(day.dayIndex) && (
+                          <span className="ml-1 font-semibold text-emerald-700">· Đã cập nhật</span>
+                        )}
+                      </span>
                     )}
-                  </span>
+                    {day.route.hasMissingCoords && (
+                      <span
+                        title={day.route.warning || "Một số địa điểm chưa có toạ độ GPS nên chưa thể tính khoảng cách"}
+                        className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800"
+                      >
+                        ⚠️ {day.route.missingCoordsLegs} chặng thiếu toạ độ
+                      </span>
+                    )}
+                  </div>
                 )}
                 <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-500">
                   {count} hoạt động
@@ -269,6 +289,15 @@ export default function ItineraryTimeline({
 
             {/* Danh sách hoạt động */}
             <div className="p-5">
+              {day.route?.hasMissingCoords && count > 0 && (
+                <div className="mb-4 flex items-center gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-800">
+                  <span className="text-sm">⚠️</span>
+                  <div>
+                    <strong>Lưu ý lộ trình:</strong> Có <strong>{day.route.missingCoordsLegs}</strong> chặng thiếu dữ liệu toạ độ GPS.
+                    Khoảng cách ({day.route.totalDistanceKm} km) và thời gian (~{day.route.estimatedTravelMinutes} phút) là <em>ước tính tối thiểu</em> cho các chặng đã xác định vị trí.
+                  </div>
+                </div>
+              )}
               {count === 0 ? (
 
                 <div
@@ -300,6 +329,7 @@ export default function ItineraryTimeline({
                         places={places}
                         city={city}
                         days={days}
+                        nextLeg={index < items.length - 1 ? day.route?.segments?.[index] : undefined}
                         onUpdateActivity={onUpdateActivity}
                         onDeleteActivity={onDeleteActivity}
                         onReorder={
@@ -701,6 +731,7 @@ function ActivityRow({
   places,
   city,
   days,
+  nextLeg,
   onUpdateActivity,
   onDeleteActivity,
   onReorder,
@@ -719,6 +750,7 @@ function ActivityRow({
   places: Place[];
   city?: string;
   days?: DayPlan[];
+  nextLeg?: RouteSegment;
   onUpdateActivity?: (dayIndex: number, activityIndex: number, updated: Activity) => void;
   onDeleteActivity?: (dayIndex: number, activityIndex: number) => void;
   onReorder?: (fromIndex: number, toIndex: number) => void;
@@ -1154,6 +1186,53 @@ function ActivityRow({
         {item.description && cost === 0 && !item.costIncludedInAccommodation && (
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
             <span>Không phát sinh chi phí</span>
+          </div>
+        )}
+
+        {/* Chặng di chuyển tiếp theo (Transit Leg) */}
+        {nextLeg && (
+          <div className="mt-3.5 pt-2.5 border-t border-slate-100/90">
+            {nextLeg.missingCoords ? (
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/90 px-3 py-1.5 text-xs text-amber-800">
+                <span className="text-amber-600 font-bold">⚠️</span>
+                <span>
+                  Chặng thiếu dữ liệu toạ độ GPS ({nextLeg.from} → {nextLeg.to}) — chưa thể ước tính thời gian di chuyển
+                </span>
+              </div>
+            ) : nextLeg.status === "same_location" ? (
+              <div className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1 text-xs text-slate-500">
+                <span>📍 Cùng địa điểm (không phát sinh thời gian di chuyển)</span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-200/90 bg-sky-50/80 px-2.5 py-1 text-sky-800 shadow-2xs">
+                  <span className="font-semibold text-sky-900">
+                    🚗 ~{nextLeg.estimatedMinutes} phút
+                  </span>
+                  <span className="text-sky-300">·</span>
+                  <span className="text-sky-700">{nextLeg.distanceKm} km</span>
+                  <span className="rounded bg-sky-200/70 px-1.5 py-0.2 text-[10px] font-medium text-sky-800">
+                    Ước tính
+                  </span>
+                  {nextLeg.byVehicle?.bike && (
+                    <>
+                      <span className="text-sky-300">·</span>
+                      <span className="text-sky-600 font-normal" title="Thời gian nếu đi xe máy">
+                        🛵 ~{nextLeg.byVehicle.bike.estimatedMinutes}p xe máy
+                      </span>
+                    </>
+                  )}
+                  {nextLeg.byVehicle?.walking && (
+                    <>
+                      <span className="text-sky-300">·</span>
+                      <span className="text-sky-600 font-normal" title="Thời gian nếu đi bộ">
+                        🚶 ~{nextLeg.byVehicle.walking.estimatedMinutes}p đi bộ
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
