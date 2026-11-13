@@ -81,6 +81,12 @@ export interface ClarificationInfo {
   suggestions?: {
     cities?: string[];
     days?: string[];
+    people?: string[];
+  };
+  detected_entities?: {
+    cities?: string[];
+    days?: number[];
+    people?: string[];
   };
 }
 
@@ -477,7 +483,8 @@ export default function HomePage() {
             payload.code === "MISSING_CITY" ||
             payload.code === "MISSING_DESTINATION_AND_DAYS" ||
             payload.code === "EXCEEDED_MAX_DAYS" ||
-            payload.code === "UNSUPPORTED_CITY")
+            payload.code === "UNSUPPORTED_CITY" ||
+            payload.code?.startsWith("AMBIGUOUS_"))
         ) {
           setClarification(payload);
           setPhase("idle");
@@ -1091,10 +1098,18 @@ export default function HomePage() {
                       <p className="text-[15px] font-semibold text-brand-950">
                         {clarification.code === "UNSUPPORTED_CITY"
                           ? "Điểm đến chưa có dữ liệu"
+                          : clarification.code === "AMBIGUOUS_DESTINATIONS"
+                          ? "Làm rõ điểm đến (Nhiều lựa chọn)"
+                          : clarification.code === "AMBIGUOUS_DAYS"
+                          ? "Làm rõ thời gian chuyến đi"
+                          : clarification.code === "AMBIGUOUS_PEOPLE"
+                          ? "Làm rõ số lượng thành viên"
+                          : clarification.code === "AMBIGUOUS_INPUT"
+                          ? "Yêu cầu có nhiều lựa chọn mâu thuẫn"
                           : `Cần thêm thông tin: ${clarification.ask_user}`}
                       </p>
                       <p className="mt-1 text-xs leading-relaxed text-brand-700">
-                        {clarification.code === "UNSUPPORTED_CITY"
+                        {clarification.code === "UNSUPPORTED_CITY" || clarification.code.startsWith("AMBIGUOUS_")
                           ? clarification.ask_user
                           : clarification.missing_fields?.includes("city") &&
                             clarification.missing_fields?.includes("days")
@@ -1151,6 +1166,22 @@ export default function HomePage() {
                                 }
                                 return `${prev.trim()} đi ${c}`;
                               });
+                            } else if (clarification.code.startsWith("AMBIGUOUS_") || clarification.detected_entities?.cities?.length) {
+                              const oldCities = clarification.detected_entities?.cities || clarification.suggestions?.cities || [];
+                              setMessage((prev) => {
+                                let cleaned = prev;
+                                for (const oc of oldCities) {
+                                  if (oc.toLowerCase() !== c.toLowerCase()) {
+                                    const reg = new RegExp(`(?:,\\s*)?\\b${oc.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b(?:\\s*,)?`, "gi");
+                                    cleaned = cleaned.replace(reg, " ");
+                                  }
+                                }
+                                cleaned = cleaned.replace(/\s*,\s*,+/g, ", ").replace(/\s+/g, " ").trim();
+                                if (!new RegExp(`\\b${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(cleaned)) {
+                                  cleaned = `Đi ${c}, ${cleaned}`;
+                                }
+                                return cleaned;
+                              });
                             } else {
                               setMessage((prev) => `${prev.trim()} đi ${c}`);
                             }
@@ -1191,7 +1222,23 @@ export default function HomePage() {
                         <button
                           key={d}
                           onClick={() => {
-                            setMessage((prev) => `${prev.trim()} ${d}`);
+                            if (clarification.code.startsWith("AMBIGUOUS_") || clarification.detected_entities?.days?.length) {
+                              setMessage((prev) => {
+                                let cleaned = prev;
+                                const dayPatterns = [
+                                  /\b\d+\s*ngày\s*\d+\s*đêm\b/gi,
+                                  /\b\d+\s*ngày\b/gi,
+                                  /\b\d+\s*ngay\b/gi,
+                                ];
+                                for (const pat of dayPatterns) {
+                                  cleaned = cleaned.replace(pat, " ");
+                                }
+                                cleaned = cleaned.replace(/\s*,\s*,+/g, ", ").replace(/\s+/g, " ").trim();
+                                return `${cleaned}, ${d}`;
+                              });
+                            } else {
+                              setMessage((prev) => `${prev.trim()} ${d}`);
+                            }
                             setClarification((prev) => {
                               if (!prev) return null;
                               const rem = prev.missing_fields.filter(
@@ -1209,6 +1256,56 @@ export default function HomePage() {
                           className="rounded-full border border-brand-200 bg-white px-3 py-1 text-xs font-medium text-brand-800 shadow-2xs transition-all hover:border-brand-400 hover:bg-brand-100"
                         >
                           ⏱️ {d}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {clarification.missing_fields?.includes("people") && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-semibold text-slate-500 mr-1">
+                        Số người:
+                      </span>
+                      {(
+                        clarification.suggestions?.people || [
+                          "1 người",
+                          "2 người",
+                          "4 người",
+                          "Gia đình",
+                        ]
+                      ).map((p) => (
+                        <button
+                          key={p}
+                          onClick={() => {
+                            const oldPeople = clarification.detected_entities?.people || clarification.suggestions?.people || [];
+                            setMessage((prev) => {
+                              let cleaned = prev;
+                              for (const op of oldPeople) {
+                                if (op.toLowerCase() !== p.toLowerCase()) {
+                                  const reg = new RegExp(`(?:,\\s*)?\\b${op.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b(?:\\s*,)?`, "gi");
+                                  cleaned = cleaned.replace(reg, " ");
+                                }
+                              }
+                              cleaned = cleaned.replace(/\s*,\s*,+/g, ", ").replace(/\s+/g, " ").trim();
+                              if (!cleaned.toLowerCase().includes(p.toLowerCase())) {
+                                cleaned = `${cleaned}, ${p}`;
+                              }
+                              return cleaned;
+                            });
+                            setClarification((prev) => {
+                              if (!prev) return null;
+                              const rem = prev.missing_fields.filter((f) => f !== "people");
+                              if (rem.length === 0) return null;
+                              return {
+                                ...prev,
+                                missing_fields: rem,
+                                ask_user: "Vui lòng chọn tiếp các thông tin còn lại:",
+                              };
+                            });
+                          }}
+                          className="rounded-full border border-brand-200 bg-white px-3 py-1 text-xs font-medium text-brand-800 shadow-2xs transition-all hover:border-brand-400 hover:bg-brand-100"
+                        >
+                          👥 {p}
                         </button>
                       ))}
                     </div>

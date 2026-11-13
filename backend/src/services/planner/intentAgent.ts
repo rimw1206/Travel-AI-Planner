@@ -26,7 +26,7 @@ export const CITY_ALIASES: Array<{ canonical: string; aliases: string[] }> = [
   { canonical: "Cần Thơ", aliases: ["can tho", "cần thơ"] },
 ];
 
-const KNOWN_OTHER_DESTINATIONS: Array<{ canonical: string; aliases: string[] }> = [
+export const KNOWN_OTHER_DESTINATIONS: Array<{ canonical: string; aliases: string[] }> = [
   { canonical: "Quy Nhơn", aliases: ["quy nhon", "quy nhơn", "binh dinh", "bình định"] },
   { canonical: "Phú Quốc", aliases: ["phu quoc", "phú quốc", "kien giang", "kiên giang"] },
   { canonical: "Vũng Tàu", aliases: ["vung tau", "vũng tàu", "ba ria", "bà rịa"] },

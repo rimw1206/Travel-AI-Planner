@@ -16,6 +16,7 @@ import {
 } from "../services/itineraryEditor";
 import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middleware/auth";
 import { cityFromMessage, detectAnyCityCandidate } from "../services/planner/intentAgent";
+import { resolveInputIntent } from "../services/planner/intentResolver";
 import { getSystemSettings } from "../services/settingsService";
 
 /** Regex chốt chặn số ngày — GIỐNG hệt frontend (page.tsx) để không lệch khi sửa. */
@@ -72,17 +73,36 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       });
     }
 
-    // 1. Kiểm tra số ngày
+    // 1. Kiểm tra số ngày & điểm đến rõ ràng
     const explicitDays =
       typeof days === "number" && Number.isFinite(days) && days > 0
         ? days
         : typeof days === "string" && /^\d+$/.test(days) && parseInt(days, 10) > 0
           ? parseInt(days, 10)
           : 0;
-    const hasDaysInMessage = explicitDays > 0 || DAY_COUNT_RE.test(message);
-
-    // 2. Kiểm tra điểm đến (thành phố)
     const explicitCity = typeof city === "string" && city.trim().length > 0 ? city.trim() : null;
+    const explicitPeople = typeof people === "number" && people > 0 ? people : null;
+
+    // Chốt chặn Phân giải ý định (Pre-Planner Intent Resolution Layer):
+    // Phát hiện người dùng nhập nhiều điểm đến, nhiều khoảng thời gian mâu thuẫn
+    const resolution = resolveInputIntent(message, {
+      city: explicitCity,
+      days: explicitDays > 0 ? explicitDays : null,
+      people: explicitPeople,
+    });
+
+    if (resolution.status === "AMBIGUOUS") {
+      return res.status(422).json({
+        code: resolution.code,
+        error: resolution.error,
+        ask_user: resolution.ask_user,
+        missing_fields: resolution.missing_fields,
+        suggestions: resolution.suggestions,
+        detected_entities: resolution.detected_entities,
+      });
+    }
+
+    const hasDaysInMessage = explicitDays > 0 || DAY_COUNT_RE.test(message);
     const detectedCity = explicitCity || cityFromMessage(message);
     const candidateCity = detectedCity || detectAnyCityCandidate(message);
 
@@ -283,18 +303,40 @@ export const generateStream = async (req: Request, res: Response) => {
 
     // Validate cơ bản (giống generate)
     const { cityFromMessage, detectAnyCityCandidate } = await import("../services/planner/intentAgent");
+    const { resolveInputIntent } = await import("../services/planner/intentResolver");
     const { getSystemSettings } = await import("../services/settingsService");
 
     const explicitCity = typeof city === "string" && city.trim().length > 0 ? city.trim() : null;
-    const detectedCity = explicitCity || cityFromMessage(message);
-    const candidateCity = detectedCity || detectAnyCityCandidate(message);
-
     const explicitDays =
       typeof days === "number" && Number.isFinite(days) && days > 0
         ? days
         : typeof days === "string" && /^\d+$/.test(days) && parseInt(days, 10) > 0
           ? parseInt(days, 10)
           : 0;
+    const explicitPeople = typeof people === "number" && people > 0 ? people : null;
+
+    // Chốt chặn Phân giải ý định (Pre-Planner Intent Resolution Layer)
+    const resolution = resolveInputIntent(message, {
+      city: explicitCity,
+      days: explicitDays > 0 ? explicitDays : null,
+      people: explicitPeople,
+    });
+
+    if (resolution.status === "AMBIGUOUS") {
+      send("clarification", {
+        code: resolution.code,
+        error: resolution.error,
+        ask_user: resolution.ask_user,
+        missing_fields: resolution.missing_fields,
+        suggestions: resolution.suggestions,
+        detected_entities: resolution.detected_entities,
+      });
+      return res.end();
+    }
+
+    const detectedCity = explicitCity || cityFromMessage(message);
+    const candidateCity = detectedCity || detectAnyCityCandidate(message);
+
     const hasDaysInMessage = explicitDays > 0 || DAY_COUNT_RE.test(message);
 
     const missing_fields: Array<"city" | "days"> = [];

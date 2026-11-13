@@ -23,7 +23,7 @@ export type EditActionType =
 
 export interface EditAction {
   action: EditActionType;
-  /** Từ/cụm chỉ hoạt động cần sửa (VD: "quán ăn trưa", "cafe"). */
+  /** Từ/cụm chỉ hoạt động cần sửa (VD: "quán ăn trưa", "cafe", "bất kỳ"). */
   target?: string;
   /** Cho REPLACE: hoạt động thay thế. */
   replacement?: string;
@@ -31,6 +31,8 @@ export interface EditAction {
   dayIndex?: number;
   /** Cho ADJUST_BUDGET (VND). */
   newBudgetVnd?: number;
+  /** Chế độ chọn mục tiêu: "specific" (cụ thể) | "any_compatible" (tự chọn linh hoạt) | "user_select" */
+  targetSelectionMode?: "specific" | "any_compatible" | "user_select";
 }
 
 /** Chuẩn hóa tiếng Việt để so khớp không phân biệt dấu/case. */
@@ -78,7 +80,15 @@ export function classifyByRules(message: string): EditAction {
   }
   const replace = norm.match(/(?:doi|thay|replace)\s+(.+?)\s+(?:thanh|sang|bang|by)\s+(.+)/);
   if (replace) {
-    return { action: "REPLACE", target: replace[1].trim(), replacement: replace[2].trim(), dayIndex };
+    const rawTarget = replace[1].trim();
+    const isWildcard = /dai|bat ky|bat cu|cai nao|cho nao|nao do|cung duoc|tuy y/.test(rawTarget);
+    return {
+      action: "REPLACE",
+      target: isWildcard ? "bất kỳ" : rawTarget,
+      replacement: replace[2].trim().replace(/\s+(?:di|nao|nhe|gium|giup)$/, ""),
+      dayIndex,
+      targetSelectionMode: isWildcard ? "any_compatible" : "specific",
+    };
   }
   if (/\b(bot|bo|xoa|huy|remove|delete|loai bo)\b/.test(norm)) {
     return { action: "REMOVE", target: stripActionWords(message), dayIndex };
@@ -96,7 +106,11 @@ export async function classifyEditIntent(message: string, history: Array<{ role:
     const prompt = `Phân loại ý định chỉnh sửa lịch trình du lịch. CHỈ trả JSON.
 Các action hợp lệ: ADD, REMOVE, REPLACE, REOPTIMIZE_ROUTE, ADJUST_BUDGET, NONE.
 - ADD/REMOVE: target = tên hoạt động/địa điểm được nói tới (ngắn gọn, không dấu cũng được).
-- REPLACE: target = thứ bị thay, replacement = thứ thay thế.
+- REPLACE:
+  target = thứ bị thay trong lịch trình hiện tại. Nếu người dùng nói "thay đại", "bất kỳ", "cái nào cũng được" thì đặt target = "bất kỳ" và targetSelectionMode = "any_compatible".
+  TUYỆT ĐỐI KHÔNG tự sinh hoặc gán tên quán/món ăn mới vào trường target.
+  replacement = thứ thay thế (món ăn, quán, trải nghiệm người dùng muốn thêm vào).
+  targetSelectionMode = "specific" (nếu có điểm cụ thể) hoặc "any_compatible" (nếu nói thay đại/bất kỳ/tuỳ ý).
 - REOPTIMIZE_ROUTE: sắp xếp lại lộ trình / giảm quãng đường.
 - ADJUST_BUDGET: đổi ngân sách → newBudgetVnd (VND, ví dụ "2 triệu" = 2000000).
 - NONE: không phải yêu cầu chỉnh sửa lịch trình (chỉ hỏi/tư vấn).
@@ -110,12 +124,16 @@ JSON:`;
     const raw = await callLLMForJSON<any>(prompt);
     const allowed: EditActionType[] = ["ADD", "REMOVE", "REPLACE", "REOPTIMIZE_ROUTE", "ADJUST_BUDGET", "NONE"];
     if (raw && allowed.includes(raw.action)) {
+      const isWildcard =
+        raw.targetSelectionMode === "any_compatible" ||
+        /dai|bat ky|bat cu|cai nao|cho nao|nao do|cung duoc|tuy y/.test(normalized(raw.target || message));
       return {
         action: raw.action,
-        target: typeof raw.target === "string" ? raw.target : undefined,
+        target: isWildcard ? "bất kỳ" : (typeof raw.target === "string" ? raw.target : undefined),
         replacement: typeof raw.replacement === "string" ? raw.replacement : undefined,
         dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message),
         newBudgetVnd: typeof raw.newBudgetVnd === "number" ? raw.newBudgetVnd : parseVnd(message) ?? undefined,
+        targetSelectionMode: isWildcard ? "any_compatible" : (raw.targetSelectionMode || "specific"),
       };
     }
   } catch {
@@ -151,6 +169,7 @@ const GENERIC_REPLACE_WORDS = new Set([
 
 /** Nhận diện category theo từ khóa trong câu (dùng chung cho ADD/REPLACE). */
 const CATEGORY_HINTS: Array<{ re: RegExp; category: string | string[] }> = [
+  { re: /chay|quan chay|an chay|com chay|am thuc chay|thuan chay|rau cu/, category: "RESTAURANT" },
   { re: /an uong|quan an|nha hang|an trua|an toi|am thuc|bun|mi|banh|com|lau|nuong|bua (sang|trua|toi)/, category: "RESTAURANT" },
   { re: /cafe|ca phe|quan nuoc|do uong|tra sua/, category: "RESTAURANT" },
   { re: /khach san|luu tru|homestay|resort|hotel|villa/, category: "HOTEL" },
@@ -359,8 +378,40 @@ export async function applyItineraryEdit(
     case "REPLACE": {
       const maxDay = Math.max(...trip.itineraryDays.map((d) => d.dayIndex), 1);
       const effectiveDay = action.dayIndex ?? (/cuoi|sau cung/.test(normalized(action.target || originalMessage)) ? maxDay : (/dau|dau tien/.test(normalized(action.target || originalMessage)) ? 1 : undefined));
+
+      // Tự động nhận diện thay đại / bất kỳ và tự sửa lỗi inversion
+      const msgNorm = normalized(originalMessage);
+      const isWildcard =
+        action.targetSelectionMode === "any_compatible" ||
+        /dai|bat ky|bat cu|cai nao|cho nao|nao do|cung duoc|tuy y/.test(normalized(action.target || "")) ||
+        /thay dai|thay bat ky|doi bat ky|bat ky cai nao/.test(msgNorm);
+
+      if (isWildcard) {
+        action.targetSelectionMode = "any_compatible";
+        if (!action.replacement || action.replacement === action.target || /dai|bat ky|cai nao/.test(normalized(action.replacement))) {
+          const mRepl = originalMessage.match(/(?:thành|sang|bằng|by)\s+(.+?)(?:\s+đi|\s+nào|\s+nhé|[.!?]|$)/i);
+          if (mRepl) {
+            action.replacement = mRepl[1].trim();
+          } else if (action.target && !/dai|bat ky|cai nao/.test(normalized(action.target))) {
+            action.replacement = action.target;
+          }
+        }
+        action.target = "bất kỳ";
+      } else {
+        const exists = pickBestItem(allItems, action.target || "", effectiveDay);
+        if (!exists) {
+          const mThanh = originalMessage.match(/(?:thành|sang|bằng|by)\s+(.+)/i);
+          if (mThanh || /chay|cafe|tra sua|lau|nuong|pho|bun|com/.test(normalized(action.target || ""))) {
+            action.replacement = action.target;
+            action.target = "bất kỳ";
+            action.targetSelectionMode = "any_compatible";
+          }
+        }
+      }
+
       const target = action.target || "";
-      const cand = pickBestItem(allItems, target, effectiveDay, categoryHint(originalMessage));
+      const effectiveHint = categoryHint(action.replacement || "") ?? categoryHint(originalMessage);
+      const cand = pickBestItem(allItems, target, effectiveDay, effectiveHint, action.targetSelectionMode, action.replacement);
       if (!cand) {
         return {
           ok: false,
@@ -401,13 +452,35 @@ export async function applyItineraryEdit(
       const hint = categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined);
       const hintArray = Array.isArray(hint) ? hint : (hint ? [hint] : undefined);
 
-      const candidates = await prisma.place.findMany({
+      const isChay = replNorm.includes("chay");
+      let candidates = await prisma.place.findMany({
         where: {
           city: trip.city,
           id: { notIn: [...usedIds] as string[] },
-          ...(isGenericRequest && hintArray ? { category: { in: hintArray as any } } : {}),
+          ...(isChay
+            ? {
+                category: "RESTAURANT",
+                OR: [
+                  { name: { contains: "Chay", mode: "insensitive" } },
+                  { description: { contains: "chay", mode: "insensitive" } },
+                  { tags: { hasSome: ["ẩm thực chay", "ăn chay", "cơm chay", "chay"] } },
+                ],
+              }
+            : isGenericRequest && hintArray
+            ? { category: { in: hintArray as any } }
+            : {}),
         },
       });
+
+      if (isChay && candidates.length === 0) {
+        candidates = await prisma.place.findMany({
+          where: {
+            city: trip.city,
+            id: { notIn: [...usedIds] as string[] },
+            category: "RESTAURANT",
+          },
+        });
+      }
 
       let best: (typeof candidates)[number] | null = null;
       if (isGenericRequest) {
@@ -419,6 +492,9 @@ export async function applyItineraryEdit(
         for (const p of candidates) {
           const ns = normalized(p.name);
           let score = 0;
+          if (isChay && (ns.includes("chay") || p.description?.toLowerCase().includes("chay"))) {
+            score += 5.0;
+          }
           if (replNorm.includes("cho dem") && ns.includes("cho dem")) score += 4.0;
           if (ns.includes(replNorm) || replNorm.includes(ns)) score += 3.0;
           for (const t of specificTokens) {
@@ -634,8 +710,40 @@ export async function previewItineraryEdit(
     case "REPLACE": {
       const maxDay = Math.max(...trip.itineraryDays.map((d) => d.dayIndex), 1);
       const effectiveDay = action.dayIndex ?? (/cuoi|sau cung/.test(normalized(action.target || originalMessage)) ? maxDay : (/dau|dau tien/.test(normalized(action.target || originalMessage)) ? 1 : undefined));
+
+      // Tự động nhận diện thay đại / bất kỳ và tự sửa lỗi inversion
+      const msgNorm = normalized(originalMessage);
+      const isWildcard =
+        action.targetSelectionMode === "any_compatible" ||
+        /dai|bat ky|bat cu|cai nao|cho nao|nao do|cung duoc|tuy y/.test(normalized(action.target || "")) ||
+        /thay dai|thay bat ky|doi bat ky|bat ky cai nao/.test(msgNorm);
+
+      if (isWildcard) {
+        action.targetSelectionMode = "any_compatible";
+        if (!action.replacement || action.replacement === action.target || /dai|bat ky|cai nao/.test(normalized(action.replacement))) {
+          const mRepl = originalMessage.match(/(?:thành|sang|bằng|by)\s+(.+?)(?:\s+đi|\s+nào|\s+nhé|[.!?]|$)/i);
+          if (mRepl) {
+            action.replacement = mRepl[1].trim();
+          } else if (action.target && !/dai|bat ky|cai nao/.test(normalized(action.target))) {
+            action.replacement = action.target;
+          }
+        }
+        action.target = "bất kỳ";
+      } else {
+        const exists = pickBestItem(allItems, action.target || "", effectiveDay);
+        if (!exists) {
+          const mThanh = originalMessage.match(/(?:thành|sang|bằng|by)\s+(.+)/i);
+          if (mThanh || /chay|cafe|tra sua|lau|nuong|pho|bun|com/.test(normalized(action.target || ""))) {
+            action.replacement = action.target;
+            action.target = "bất kỳ";
+            action.targetSelectionMode = "any_compatible";
+          }
+        }
+      }
+
       const target = action.target || "";
-      const cand = pickBestItem(allItems, target, effectiveDay, categoryHint(originalMessage));
+      const effectiveHint = categoryHint(action.replacement || "") ?? categoryHint(originalMessage);
+      const cand = pickBestItem(allItems, target, effectiveDay, effectiveHint, action.targetSelectionMode, action.replacement);
       if (!cand) {
         return {
           canApply: false,
@@ -677,13 +785,35 @@ export async function previewItineraryEdit(
       const hint = categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined);
       const hintArray = Array.isArray(hint) ? hint : (hint ? [hint] : undefined);
 
-      const candidates = await prisma.place.findMany({
+      const isChay = replNorm.includes("chay");
+      let candidates = await prisma.place.findMany({
         where: {
           city: trip.city,
           id: { notIn: [...usedIds] as string[] },
-          ...(isGenericRequest && hintArray ? { category: { in: hintArray as any } } : {}),
+          ...(isChay
+            ? {
+                category: "RESTAURANT",
+                OR: [
+                  { name: { contains: "Chay", mode: "insensitive" } },
+                  { description: { contains: "chay", mode: "insensitive" } },
+                  { tags: { hasSome: ["ẩm thực chay", "ăn chay", "cơm chay", "chay"] } },
+                ],
+              }
+            : isGenericRequest && hintArray
+            ? { category: { in: hintArray as any } }
+            : {}),
         },
       });
+
+      if (isChay && candidates.length === 0) {
+        candidates = await prisma.place.findMany({
+          where: {
+            city: trip.city,
+            id: { notIn: [...usedIds] as string[] },
+            category: "RESTAURANT",
+          },
+        });
+      }
 
       let best: (typeof candidates)[number] | null = null;
       if (isGenericRequest) {
@@ -695,6 +825,9 @@ export async function previewItineraryEdit(
         for (const p of candidates) {
           const ns = normalized(p.name);
           let score = 0;
+          if (isChay && (ns.includes("chay") || p.description?.toLowerCase().includes("chay"))) {
+            score += 5.0;
+          }
           if (replNorm.includes("cho dem") && ns.includes("cho dem")) score += 4.0;
           if (ns.includes(replNorm) || replNorm.includes(ns)) score += 3.0;
           for (const t of specificTokens) {
@@ -823,11 +956,50 @@ function pickBestItem(
   items: Array<TripItemRow & { dayId: string; dayIndex: number }>,
   target: string,
   dayIndex?: number,
-  hintCategory?: string | string[]
+  hintCategory?: string | string[],
+  targetSelectionMode?: "specific" | "any_compatible" | "user_select",
+  replacement?: string
 ) {
   const scoped = dayIndex ? items.filter((i) => i.dayIndex === dayIndex) : items;
   const pool = scoped.length ? scoped : items;
   const targetNorm = normalized(target);
+
+  // 0. "bất kỳ / thay đại" hoặc targetSelectionMode === "any_compatible"
+  const isWildcard =
+    targetSelectionMode === "any_compatible" ||
+    /dai|bat ky|bat cu|cai nao|cho nao|cung duoc|tuy y/.test(targetNorm);
+
+  if (isWildcard) {
+    const nonHotel = pool.filter((i) => (i.category || i.place?.category) !== "HOTEL");
+    const candidateList = nonHotel.length ? nonHotel : pool;
+
+    const replText = replacement ? normalized(replacement) : "";
+    const isFood =
+      hintCategory === "RESTAURANT" ||
+      (Array.isArray(hintCategory) && hintCategory.includes("RESTAURANT")) ||
+      /chay|an|com|quan|bun|pho|lau|nuong|banh|cafe|ca phe|uong/.test(replText);
+
+    if (isFood) {
+      // Ưu tiên chọn 1 quán ăn/nhà hàng hiện tại trong lịch trình để thay thế
+      const dining = candidateList.find((i) => (i.category || i.place?.category) === "RESTAURANT");
+      if (dining) return dining;
+    }
+
+    const isActivity =
+      hintCategory === "ACTIVITY" ||
+      hintCategory === "ATTRACTION" ||
+      (Array.isArray(hintCategory) && (hintCategory.includes("ACTIVITY") || hintCategory.includes("ATTRACTION")));
+    if (isActivity) {
+      const act = candidateList.find((i) => {
+        const cat = i.category || i.place?.category;
+        return cat === "ACTIVITY" || cat === "ATTRACTION";
+      });
+      if (act) return act;
+    }
+
+    // Nếu không có slot cùng loại, lấy slot đầu tiên không phải hotel
+    return candidateList[0] || null;
+  }
 
   // 1. "đắt nhất / chi phí cao nhất" → max cost
   if (/cao nhat|dat nhat|mac nhat/.test(targetNorm)) {
