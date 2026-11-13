@@ -50,30 +50,59 @@ function checkSemanticSafe(place: Place, slot: SlotType, intent?: ExtractedInten
   }
 
   if (slot === "lunch" || slot === "dinner") {
-    // Bữa ăn chính BẮT BUỘC phải là nhà hàng/quán ăn (RESTAURANT)
-    if (place.category !== "RESTAURANT") return false;
+    // Bữa ăn chính: Nhà hàng hoặc chợ ẩm thực
+    const isFoodMarket =
+      place.category === "ATTRACTION" &&
+      (tags.some((t) => ["market", "chợ", "food", "street_food", "ẩm thực"].includes(t)) || name.includes("chợ"));
+
+    if (place.category !== "RESTAURANT" && !isFoodMarket) return false;
     if (tags.includes("breakfast") || tags.includes("ăn sáng")) return false;
-    // Bữa ăn chính PHẢI là bữa ăn no. Tuyệt đối KHÔNG chọn quán ăn vặt, đồ uống, tráng miệng
-    if (isCafeOrSnackPlace(place)) return false;
+    // Bữa ăn chính PHẢI là bữa ăn no. Không chọn quán chỉ bán nước giải khát thuần túy
+    if (place.category === "RESTAURANT" && isCafeOrSnackPlace(place)) {
+      const hasFoodTag = tags.some((t) => ["cơm", "food", "món ăn", "ăn trưa", "ăn tối", "đặc sản"].includes(t));
+      if (!hasFoodTag) return false;
+    }
   }
 
   if (slot === "breakfast") {
-    // Bữa sáng phải là quán ăn hoặc cafe/bánh ngọt
-    if (place.category !== "RESTAURANT") return false;
+    // Bữa sáng: Quán ăn, cafe điểm tâm hoặc chợ ẩm thực
+    const isFoodMarket =
+      place.category === "ATTRACTION" &&
+      (tags.some((t) => ["market", "chợ", "food"].includes(t)) || name.includes("chợ"));
+    if (place.category !== "RESTAURANT" && !isFoodMarket) return false;
     const blocked = ["nhậu", "bar", "pub", "beer", "nightlife", "bbq", "nướng", "hải sản", "lẩu"];
     if (blocked.some((b) => tags.includes(b) || name.includes(b))) return false;
   }
 
   if (slot === "afternoon_snack") {
-    // Ăn xế phải là quán cafe, ăn vặt, đồ uống
-    if (place.category !== "RESTAURANT") return false;
+    // Ăn xế: Cafe, ăn vặt, tiệm bánh hoặc điểm check-in ẩm thực
+    const isFoodOrMarketAttraction =
+      place.category === "ATTRACTION" &&
+      (tags.some((t) => ["market", "chợ", "food", "snack", "street_food", "ăn vặt"].includes(t)) ||
+        name.includes("chợ"));
+    if (place.category !== "RESTAURANT" && !isFoodOrMarketAttraction) return false;
   }
 
   if (slot === "morning_activity" || slot === "afternoon_activity" || slot === "evening_activity") {
-    // Hoạt động tham quan: không chọn quán ăn đơn thuần làm điểm tham quan
+    // Hoạt động tham quan: Cho phép điểm tham quan (ATTRACTION/ACTIVITY) HOẶC cafe ngắm cảnh, check-in, đồi chè, chợ ẩm thực
     if (place.category === "RESTAURANT") {
       const isNightMarket = tags.includes("market") || tags.includes("chợ") || name.includes("chợ");
-      if (!isNightMarket || slot !== "evening_activity") return false;
+      const isScenicCafeOrLeisure =
+        isCafeOrSnackPlace(place) ||
+        tags.some((t) => ["cafe", "coffee", "view", "chill", "farm", "tea", "photo", "check-in", "nông trại", "đồi chè"].includes(t)) ||
+        name.includes("cà phê") ||
+        name.includes("cafe") ||
+        name.includes("coffee") ||
+        name.includes("trà") ||
+        name.includes("chợ") ||
+        name.includes("farm");
+
+      if (slot === "evening_activity") {
+        if (!isNightMarket && !isScenicCafeOrLeisure) return false;
+      } else {
+        // Sáng hoặc chiều: Cho phép cafe ngắm cảnh, nông trại, đồi chè, chợ; chặn quán ăn mặn chính bữa (cơm, bún, lẩu, nướng)
+        if (!isScenicCafeOrLeisure) return false;
+      }
     }
   }
 

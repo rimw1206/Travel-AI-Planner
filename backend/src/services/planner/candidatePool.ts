@@ -225,10 +225,10 @@ export async function buildPlacePool(
   }
 
   const d = Math.max(1, intent.days);
-  // Cung cấp đủ địa điểm độc nhất cho mọi số ngày (1 đến 14 ngày), tránh thiếu quán ăn khi loại trùng lặp
-  const maxMain = 2 * d + 4;              // Cần 2*d bữa chính + 4 quán dự phòng (VD: 7 ngày = 18 quán, 14 ngày = 32 quán)
-  const maxCafe = Math.ceil(1.5 * d) + 3; // Bữa sáng + ăn vặt
-  const maxAttr = Math.ceil(2.5 * d) + 4; // Hoạt động tham quan các buổi
+  // Cung cấp đủ địa điểm phong phú cho mọi số ngày (1 đến 14 ngày), tránh thiếu quán ăn hoặc trùng lặp giữa các ngày
+  const maxMain = Math.max(12, 3 * d + 6);
+  const maxCafe = Math.max(10, 2 * d + 6);
+  const maxAttr = Math.max(14, 4 * d + 6);
 
   return {
     hotels: hotels.slice(0, Math.min(4, hotels.length)),

@@ -91,13 +91,13 @@ export async function runPlanner(
       const slotList = t.slots
         .map(
           (s) =>
-            `        { "slot": "${s.slot}", "placeId": "ID hoặc tên địa điểm từ pool", "note": "Tên món/hoạt động", "rationale": "Lý do chọn súc tích (~10-15 từ)", "experienceTip": "Mẹo trải nghiệm thực tế (~10-15 từ)" }`
+            `        { "slot": "${s.slot}", "placeId": "ID hoặc tên địa điểm từ pool", "note": "Tên món/hoạt động", "rationale": "Lý do chọn súc tích (~10-15 từ)", "experienceTip": "Mẹo trải nghiệm (~10-15 từ)" }`
         )
         .join(",\n");
       return `    {
       "dayIndex": ${t.dayIndex},
-      "theme": "Chủ đề nghệ thuật của Ngày ${t.dayIndex}",
-      "pacingSummary": "Nhịp điệu của ngày (1 câu)",
+      "theme": "Chủ đề độc bản của Ngày ${t.dayIndex} (KHÔNG sao chép ngày khác)",
+      "pacingSummary": "Nhịp điệu trải nghiệm riêng của Ngày ${t.dayIndex}",
       "assignments": [\n${slotList}\n      ]
     }`;
     })
@@ -127,15 +127,19 @@ ${slotDesc}
 1. TƯ DUY KỂ CHUYỆN (STORYTELLING & PACING):
    - Đặt tiêu đề chuyến đi ("title") gợi cảm hứng và phong cách sống riêng.
    - Viết lời tựa ("overviewStory") gồm 2-3 câu truyền cảm hứng, giải thích tinh thần của hành trình này.
-   - Đặt chủ đề từng ngày ("theme") và nhịp điệu ("pacingSummary") để chuyến đi không bị vội vã.
+   - Mỗi ngày ("dayIndex") PHẢI CÓ chủ đề ("theme") và nhịp điệu ("pacingSummary") RIÊNG BIỆT. Tuyệt đối không sao chép cùng một câu từ Ngày 1 sang Ngày 2!
+
 2. THUYẾT MINH LÝ DO & MẸO TRẢI NGHIỆM (REASONING & TIPS):
    - Với mỗi điểm đến trong "assignments", viết rõ:
      + "rationale": 1 câu súc tích (~10-15 từ) giải thích lý do vì sao bạn chọn điểm này cho du khách (liên kết với sở thích, phong cách hay thời điểm trong ngày).
      + "experienceTip": 1 bí kíp thực tế ngắn (~10-15 từ) (món ăn đặc sắc nên thử, thời điểm ánh sáng đẹp nhất, góc ngồi ngắm cảnh).
-3. ĐẢM BẢO TÍNH KHẢ THI (GROUNDING & RULES):
-   - "placeId": Điền ID (ví dụ cl...) HOẶC tên chính xác của địa điểm từ Candidate Pool tương ứng với từng slot (breakfast/snack từ CAFE_SNACK; lunch/dinner từ MAIN_DINING; hoạt động từ ATTRACTIONS).
-   - Tôn trọng nhãn [Khung giờ vàng: Sáng/Chiều/Tối] để tối ưu trải nghiệm của du khách.
-   - Không lặp lại cùng một quán ăn hay điểm tham quan trong suốt chuyến đi (trừ trường hợp du khách yêu cầu lặp lại).
+
+3. ĐẢM BẢO TÍNH KHẢ THI & CHỐNG TRÙNG LẶP (GROUNDING & DIVERSITY):
+   - "placeId": Điền ID (ví dụ cl...) HOẶC tên chính xác của địa điểm từ Candidate Pool tương ứng:
+     + breakfast, afternoon_snack: Chọn từ CAFE_SNACK
+     + lunch, dinner: Chọn từ MAIN_DINING
+     + morning_activity, afternoon_activity, evening_activity: Chọn từ ATTRACTIONS (hoặc cafe ngắm cảnh/chợ đêm)
+   - TUYỆT ĐỐI KHÔNG TRÙNG LẶP: Mỗi địa điểm chỉ được ghé 1 lần duy nhất trong toàn bộ chuyến đi! Ngày 2, 3 BẮT BUỘC phải chọn các quán ăn và điểm đến KHÁC với Ngày 1. Hãy khai thác tối đa sự phong phú của Candidate Pool!
    - BẮT BUỘC sinh đầy đủ toàn bộ ${intent.days} ngày (từ Ngày 1 đến Ngày ${intent.days}) trong mảng "days", tuyệt đối không được dừng hay bỏ sót ngày nào.
 
 ═══ ĐỊNH DẠNG ĐẦU RA (CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ, ĐỦ ${intent.days} NGÀY) ═══
