@@ -146,18 +146,18 @@ function scoreMatch(haystackTokens: string[], targetNorm: string): number {
 
 
 const GENERIC_REPLACE_WORDS = new Set([
-  "khac", "quan", "diem", "cho", "mon", "bat", "ky", "nua", "nao", "dia"
+  "khac", "quan", "diem", "mon", "bat", "ky", "nua", "nao", "dia", "di", "them"
 ]);
 
 /** Nhận diện category theo từ khóa trong câu (dùng chung cho ADD/REPLACE). */
-const CATEGORY_HINTS: Array<{ re: RegExp; category: string }> = [
+const CATEGORY_HINTS: Array<{ re: RegExp; category: string | string[] }> = [
   { re: /an uong|quan an|nha hang|an trua|an toi|am thuc|bun|mi|banh|com|lau|nuong|bua (sang|trua|toi)/, category: "RESTAURANT" },
   { re: /cafe|ca phe|quan nuoc|do uong|tra sua/, category: "RESTAURANT" },
   { re: /khach san|luu tru|homestay|resort|hotel|villa/, category: "HOTEL" },
-  { re: /tham quan|check.?in|diem tham|lang danh|bao tang|chua|bien/, category: "ATTRACTION" },
-  { re: /hoat dong|trai nghiem|game|spa|tour|cheo/, category: "ACTIVITY" },
+  { re: /tham quan|check.?in|diem tham|lang danh|bao tang|chua|bien|cho dem|cho\b|night market/, category: ["ATTRACTION", "ACTIVITY"] },
+  { re: /trai nghiem|game|spa|tour|cheo|cam trai|săn may/, category: ["ACTIVITY", "ATTRACTION"] },
 ];
-function categoryHint(text: string): string | undefined {
+function categoryHint(text: string): string | string[] | undefined {
   const n = normalized(text);
   return CATEGORY_HINTS.find((h) => h.re.test(n))?.category;
 }
@@ -357,8 +357,10 @@ export async function applyItineraryEdit(
     }
 
     case "REPLACE": {
+      const maxDay = Math.max(...trip.itineraryDays.map((d) => d.dayIndex), 1);
+      const effectiveDay = action.dayIndex ?? (/cuoi|sau cung/.test(normalized(action.target || originalMessage)) ? maxDay : (/dau|dau tien/.test(normalized(action.target || originalMessage)) ? 1 : undefined));
       const target = action.target || "";
-      const cand = pickBestItem(allItems, target, action.dayIndex, categoryHint(originalMessage));
+      const cand = pickBestItem(allItems, target, effectiveDay, categoryHint(originalMessage));
       if (!cand) {
         return {
           ok: false,
@@ -390,18 +392,20 @@ export async function applyItineraryEdit(
       // Closed-world: chỉ chọn Place CÙNG thành phố, chưa có trong lịch trình.
       const usedIds = new Set(allItems.map((i) => i.placeId).filter(Boolean));
       const replNorm = normalized(action.replacement || target);
-      const rawTokens = replNorm.split(/\s+/).filter((t) => t.length >= 3);
+      const rawTokens = replNorm.split(/\s+/).filter((t) => t.length >= 2);
       const specificTokens = rawTokens.filter((t) => !GENERIC_REPLACE_WORDS.has(t));
       const isGenericRequest = specificTokens.length === 0;
 
-      // Ưu tiên ĐÚNG category: hint từ câu gốc, không thì giữ category món bị thay
+      // Ưu tiên category hint từ chính action.replacement trước
       const ownCategory = cand.category || cand.place?.category || null;
-      const hint = categoryHint(originalMessage) ?? ownCategory;
+      const hint = categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined);
+      const hintArray = Array.isArray(hint) ? hint : (hint ? [hint] : undefined);
+
       const candidates = await prisma.place.findMany({
         where: {
           city: trip.city,
           id: { notIn: [...usedIds] as string[] },
-          ...(hint ? { category: hint as any } : {}),
+          ...(isGenericRequest && hintArray ? { category: { in: hintArray as any } } : {}),
         },
       });
 
@@ -415,8 +419,13 @@ export async function applyItineraryEdit(
         for (const p of candidates) {
           const ns = normalized(p.name);
           let score = 0;
-          for (const t of specificTokens) if (ns.includes(t)) score += 0.3;
-          if (p.rating) score += Math.min(p.rating / 10, 0.2);
+          if (replNorm.includes("cho dem") && ns.includes("cho dem")) score += 4.0;
+          if (ns.includes(replNorm) || replNorm.includes(ns)) score += 3.0;
+          for (const t of specificTokens) {
+            if (ns.includes(t)) score += 1.5;
+          }
+          if (hintArray && hintArray.includes(p.category)) score += 0.5;
+          if (p.rating) score += Math.min(p.rating / 10, 0.3);
           if (score > bestScore) {
             bestScore = score;
             best = p;
@@ -623,8 +632,10 @@ export async function previewItineraryEdit(
     }
 
     case "REPLACE": {
+      const maxDay = Math.max(...trip.itineraryDays.map((d) => d.dayIndex), 1);
+      const effectiveDay = action.dayIndex ?? (/cuoi|sau cung/.test(normalized(action.target || originalMessage)) ? maxDay : (/dau|dau tien/.test(normalized(action.target || originalMessage)) ? 1 : undefined));
       const target = action.target || "";
-      const cand = pickBestItem(allItems, target, action.dayIndex, categoryHint(originalMessage));
+      const cand = pickBestItem(allItems, target, effectiveDay, categoryHint(originalMessage));
       if (!cand) {
         return {
           canApply: false,
@@ -657,17 +668,20 @@ export async function previewItineraryEdit(
 
       const usedIds = new Set(allItems.map((i) => i.placeId).filter(Boolean));
       const replNorm = normalized(action.replacement || target);
-      const rawTokens = replNorm.split(/\s+/).filter((t) => t.length >= 3);
+      const rawTokens = replNorm.split(/\s+/).filter((t) => t.length >= 2);
       const specificTokens = rawTokens.filter((t) => !GENERIC_REPLACE_WORDS.has(t));
       const isGenericRequest = specificTokens.length === 0;
 
+      // Ưu tiên category hint từ chính action.replacement trước
       const ownCategory = cand.category || cand.place?.category || null;
-      const hint = categoryHint(originalMessage) ?? ownCategory;
+      const hint = categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined);
+      const hintArray = Array.isArray(hint) ? hint : (hint ? [hint] : undefined);
+
       const candidates = await prisma.place.findMany({
         where: {
           city: trip.city,
           id: { notIn: [...usedIds] as string[] },
-          ...(hint ? { category: hint as any } : {}),
+          ...(isGenericRequest && hintArray ? { category: { in: hintArray as any } } : {}),
         },
       });
 
@@ -681,8 +695,13 @@ export async function previewItineraryEdit(
         for (const p of candidates) {
           const ns = normalized(p.name);
           let score = 0;
-          for (const t of specificTokens) if (ns.includes(t)) score += 0.3;
-          if (p.rating) score += Math.min(p.rating / 10, 0.2);
+          if (replNorm.includes("cho dem") && ns.includes("cho dem")) score += 4.0;
+          if (ns.includes(replNorm) || replNorm.includes(ns)) score += 3.0;
+          for (const t of specificTokens) {
+            if (ns.includes(t)) score += 1.5;
+          }
+          if (hintArray && hintArray.includes(p.category)) score += 0.5;
+          if (p.rating) score += Math.min(p.rating / 10, 0.3);
           if (score > bestScore) {
             bestScore = score;
             best = p;
@@ -804,18 +823,40 @@ function pickBestItem(
   items: Array<TripItemRow & { dayId: string; dayIndex: number }>,
   target: string,
   dayIndex?: number,
-  hintCategory?: string
+  hintCategory?: string | string[]
 ) {
   const scoped = dayIndex ? items.filter((i) => i.dayIndex === dayIndex) : items;
   const pool = scoped.length ? scoped : items;
   const targetNorm = normalized(target);
 
-  // "đắt nhất / chi phí cao nhất" → max cost
+  // 1. "đắt nhất / chi phí cao nhất" → max cost
   if (/cao nhat|dat nhat|mac nhat/.test(targetNorm)) {
     const sorted = [...pool].sort(
       (a, b) => (b.estimatedCostVnd || 0) - (a.estimatedCostVnd || 0)
     );
-    return (sorted[0] && (sorted[0].estimatedCostVnd || 0) > 0 ? sorted[0] : null);
+    return sorted[0] && (sorted[0].estimatedCostVnd || 0) > 0 ? sorted[0] : null;
+  }
+
+  // 2. "hoạt động cuối / điểm cuối / cuối ngày / sau cùng" → lấy hoạt động cuối cùng trong ngày
+  if (/cuoi|sau cung|last|toi muon/.test(targetNorm)) {
+    const nonHotel = pool.filter((i) => (i.category || i.place?.category) !== "HOTEL");
+    const candidateList = nonHotel.length ? nonHotel : pool;
+    const sorted = [...candidateList].sort((a, b) => {
+      if (b.order !== a.order) return b.order - a.order;
+      return (b.startTime || "").localeCompare(a.startTime || "");
+    });
+    return sorted[0] || null;
+  }
+
+  // 3. "hoạt động đầu / điểm đầu / đầu ngày / đầu tiên" → lấy hoạt động đầu tiên trong ngày
+  if (/dau|dau tien|first|som nhat/.test(targetNorm)) {
+    const nonHotel = pool.filter((i) => (i.category || i.place?.category) !== "HOTEL");
+    const candidateList = nonHotel.length ? nonHotel : pool;
+    const sorted = [...candidateList].sort((a, b) => {
+      if (a.order !== b.order) return a.order - b.order;
+      return (a.startTime || "").localeCompare(b.startTime || "");
+    });
+    return sorted[0] || null;
   }
 
   let best: (typeof items)[number] | null = null;
@@ -834,7 +875,10 @@ function pickBestItem(
   if (hintCategory || /sang|trua|chieu|toi/.test(targetNorm)) {
     const effectiveCat = hintCategory || (/an|quan|mon/.test(targetNorm) ? "RESTAURANT" : undefined);
     const byCat = effectiveCat
-      ? pool.filter((i) => (i.category || i.place?.category) === effectiveCat)
+      ? pool.filter((i) => {
+          const cat = i.category || i.place?.category;
+          return Array.isArray(effectiveCat) ? effectiveCat.includes(cat as any) : cat === effectiveCat;
+        })
       : pool;
 
     if (byCat.length) {
