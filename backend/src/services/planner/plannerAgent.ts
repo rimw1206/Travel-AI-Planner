@@ -172,11 +172,11 @@ ${slotDesc}
      + "experienceTip": 1 bí kíp thực tế ngắn (~10-15 từ) (món ăn đặc sắc nên thử, thời điểm ánh sáng đẹp nhất, góc ngồi ngắm cảnh).
 
 3. ĐẢM BẢO TÍNH KHẢ THI & CHỐNG TRÙNG LẶP TUYỆT ĐỐI (GROUNDING & DIVERSITY):
-   - NGUYÊN TẮC VÀNG CHỐNG TRÙNG LẶP THEO NGÀY:
-     + Khi chọn địa điểm cho Ngày 1: BẮT BUỘC chọn trong [DANH MỤC ĐỊA ĐIỂM DÀNH RIÊNG CHO NGÀY 1].
-     + Khi chọn địa điểm cho Ngày 2: BẮT BUỘC chọn trong [DANH MỤC ĐỊA ĐIỂM DÀNH RIÊNG CHO NGÀY 2].
-     + Khi chọn địa điểm cho Ngày 3: BẮT BUỘC chọn trong [DANH MỤC ĐỊA ĐIỂM DÀNH RIÊNG CHO NGÀY 3].
-     (Mỗi ngày đã được chuẩn bị sẵn một danh mục riêng biệt, tuyệt đối không chọn lại quán hay điểm đến của ngày khác!)
+   - NGUYÊN TẮC CHỐNG TRÙNG LẶP:
+     + TRONG CÙNG 1 NGÀY: Bữa trưa ("lunch") và Bữa tối ("dinner") BẮT BUỘC là 2 quán khác nhau! Bữa sáng và Ăn xế là 2 quán khác nhau! Hoạt động sáng, chiều và tối là 3 điểm khác nhau! Tuyệt đối không chọn cùng 1 quán cho 2 slot trong một ngày!
+     + GIỮA CÁC NGÀY KHÁC NHAU: Khi chọn địa điểm cho Ngày 1, BẮT BUỘC chọn trong [DANH MỤC ĐỊA ĐIỂM DÀNH RIÊNG CHO NGÀY 1]. Ngày 2 chọn trong [DANH MỤC DÀNH RIÊNG CHO NGÀY 2]. Ngày 3 chọn trong [DANH MỤC DÀNH RIÊNG CHO NGÀY 3]. Tuyệt đối không chọn lại quán của ngày khác!
+   - QUY TẮC KHUNG GIỜ HOẠT ĐỘNG:
+     + Slot "evening_activity" (20:00 buổi tối): BẮT BUỘC CHỈ CHỌN các điểm mở cửa buổi tối [Tối] (như Chợ Đêm, Quảng Trường, Cafe ngắm cảnh đêm...). TUYỆT ĐỐI KHÔNG xếp các điểm chỉ mở ban ngày (bảo tàng, thác nước, đồi hoa đóng cửa lúc 17:00) vào buổi tối 20:00!
    - "placeId": Điền ID (ví dụ cl...) HOẶC tên chính xác của địa điểm từ Candidate Pool tương ứng:
      + breakfast, afternoon_snack: Chọn từ CAFE_SNACK
      + lunch, dinner: Chọn từ MAIN_DINING
@@ -185,7 +185,7 @@ ${slotDesc}
 
 ═══ ĐỊNH DẠNG ĐẦU RA (CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ, ĐỦ ${intent.days} NGÀY) ═══
 {
-  "title": "Tiêu đề chuyến đi truyền cảm hứng",
+  "title": "Tên chuyến đi gợi cảm (Ví dụ: 'Đà Lạt - Sương Mù & Hương Cà Phê Mây')",
   "overviewStory": "Lời tựa 2-3 câu thuyết minh bức tranh tổng thể của chuyến đi dành riêng cho khách",
   "days": [
 ${expectedDaysSkeleton}

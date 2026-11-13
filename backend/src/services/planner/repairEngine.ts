@@ -56,10 +56,9 @@ function checkSemanticSafe(place: Place, slot: SlotType, intent?: ExtractedInten
       (tags.some((t) => ["market", "chợ", "food", "street_food", "ẩm thực"].includes(t)) || name.includes("chợ"));
 
     if (place.category !== "RESTAURANT" && !isFoodMarket) return false;
-    if (tags.includes("breakfast") || tags.includes("ăn sáng")) return false;
     // Bữa ăn chính PHẢI là bữa ăn no. Không chọn quán chỉ bán nước giải khát thuần túy
     if (place.category === "RESTAURANT" && isCafeOrSnackPlace(place)) {
-      const hasFoodTag = tags.some((t) => ["cơm", "food", "món ăn", "ăn trưa", "ăn tối", "đặc sản"].includes(t));
+      const hasFoodTag = tags.some((t) => ["cơm", "food", "món ăn", "ăn trưa", "ăn tối", "đặc sản", "bún", "phở", "bánh"].includes(t));
       if (!hasFoodTag) return false;
     }
   }
@@ -70,8 +69,11 @@ function checkSemanticSafe(place: Place, slot: SlotType, intent?: ExtractedInten
       place.category === "ATTRACTION" &&
       (tags.some((t) => ["market", "chợ", "food"].includes(t)) || name.includes("chợ"));
     if (place.category !== "RESTAURANT" && !isFoodMarket) return false;
-    const blocked = ["nhậu", "bar", "pub", "beer", "nightlife", "bbq", "nướng", "hải sản", "lẩu"];
-    if (blocked.some((b) => tags.includes(b) || name.includes(b))) return false;
+    const isNightPub =
+      tags.some((t) => ["nhậu", "pub", "beer", "nightlife"].includes(t)) ||
+      name.includes("nhậu") ||
+      name.includes("beer club");
+    if (isNightPub) return false;
   }
 
   if (slot === "afternoon_snack") {
@@ -940,8 +942,23 @@ export function validateAndRepair(
       ? "incomplete"
       : "confirmed";
 
+  // Sanitize title: Không để nguyên placeholder từ prompt
+  let finalTitle = (draft.title || "").trim();
+  if (
+    !finalTitle ||
+    finalTitle.toLowerCase().includes("tiêu đề") ||
+    finalTitle.toLowerCase().includes("truyền cảm hứng") ||
+    finalTitle.length < 5
+  ) {
+    const vibeTitle =
+      intent.vibe && intent.vibe !== "tổng hợp"
+        ? intent.vibe.charAt(0).toUpperCase() + intent.vibe.slice(1)
+        : "Khám Phá Trọn Vẹn";
+    finalTitle = `Hành Trình ${intent.city}: ${vibeTitle} (${intent.days}N${Math.max(0, intent.days - 1)}Đ)`;
+  }
+
   return {
-    title: draft.title,
+    title: finalTitle,
     overviewStory: draft.overviewStory,
     days: finalDays,
     hotel: isGeoConflict ? null : selectedHotel,
