@@ -38,9 +38,24 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
       },
     });
 
-    const authUser: AuthUser = { id: user.id, email: user.email, name: user.name, role: user.role };
+    const authUser: AuthUser = {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      isEmailVerified: user.isEmailVerified,
+    };
     res.status(201).json({
-      data: { token: signToken(authUser), user: { id: user.id, email: user.email, name: user.name, role: user.role } },
+      data: {
+        token: signToken(authUser),
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          isEmailVerified: user.isEmailVerified,
+        },
+      },
     });
   } catch (error) {
     next(error);
@@ -67,9 +82,24 @@ export const login = async (req: Request, res: Response, next: NextFunction) => 
         .json({ error: "Tài khoản đã bị khóa — liên hệ quản trị viên để mở khóa." });
     }
 
-    const authUser: AuthUser = { id: user.id, email: user.email, name: user.name, role: user.role };
+    const authUser: AuthUser = {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      isEmailVerified: user.isEmailVerified,
+    };
     res.json({
-      data: { token: signToken(authUser), user: { id: user.id, email: user.email, name: user.name, role: user.role } },
+      data: {
+        token: signToken(authUser),
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          isEmailVerified: user.isEmailVerified,
+        },
+      },
     });
   } catch (error) {
     next(error);
@@ -87,6 +117,8 @@ export const me = async (req: Request, res: Response, next: NextFunction) => {
         name: true,
         role: true,
         disabled: true,
+        isEmailVerified: true,
+        preferences: true,
         createdAt: true,
       },
     });
@@ -94,6 +126,137 @@ export const me = async (req: Request, res: Response, next: NextFunction) => {
       return res.status(404).json({ error: "Không tìm thấy tài khoản" });
     }
     res.json({ data: user });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** POST /api/auth/send-verify-otp — gửi mã xác thực 6 số (cần requireAuth) */
+export const sendVerifyOtp = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { id: true, email: true, isEmailVerified: true },
+    });
+
+    if (!user) {
+      return res.status(404).json({ error: "Không tìm thấy tài khoản" });
+    }
+
+    if (user.isEmailVerified) {
+      return res.status(400).json({ error: "Email của bạn đã được xác thực trước đó." });
+    }
+
+    // Sinh mã ngẫu nhiên 6 chữ số
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 phút
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        verifyOtp: otp,
+        verifyOtpExpiresAt: expiresAt,
+      },
+    });
+
+    console.log(`[AUTH-OTP] Mã xác thực cho ${user.email}: ${otp}`);
+
+    res.json({
+      message: `Mã xác thực 6 số đã được tạo (hết hạn sau 10 phút).`,
+      // devOtp trả về để thuận tiện test demo khi chưa gắn dịch vụ gửi mail SMTP thực tế
+      devOtp: otp,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** POST /api/auth/verify-email — xác thực mã OTP (cần requireAuth) */
+export const verifyEmail = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { otp } = req.body;
+    if (!otp || typeof otp !== "string" || otp.trim().length !== 6) {
+      return res.status(400).json({ error: "Vui lòng nhập đúng mã xác thực 6 chữ số." });
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        isEmailVerified: true,
+        verifyOtp: true,
+        verifyOtpExpiresAt: true,
+        preferences: true,
+      },
+    });
+
+    if (!user) {
+      return res.status(404).json({ error: "Không tìm thấy tài khoản" });
+    }
+
+    if (user.isEmailVerified) {
+      return res.json({
+        message: "Email đã được xác thực thành công.",
+        data: {
+          user: {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            role: user.role,
+            isEmailVerified: true,
+          },
+        },
+      });
+    }
+
+    if (!user.verifyOtp || !user.verifyOtpExpiresAt) {
+      return res.status(400).json({ error: "Chưa có mã xác thực nào được gửi. Vui lòng bấm 'Gửi mã xác thực' trước." });
+    }
+
+    if (new Date() > user.verifyOtpExpiresAt) {
+      return res.status(400).json({ error: "Mã xác thực đã hết hạn (quá 10 phút). Vui lòng yêu cầu mã mới." });
+    }
+
+    if (user.verifyOtp !== otp.trim()) {
+      return res.status(400).json({ error: "Mã xác thực không chính xác." });
+    }
+
+    // Cập nhật đã xác thực
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        isEmailVerified: true,
+        verifyOtp: null,
+        verifyOtpExpiresAt: null,
+      },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        isEmailVerified: true,
+        preferences: true,
+      },
+    });
+
+    const authUser: AuthUser = {
+      id: updated.id,
+      email: updated.email,
+      name: updated.name,
+      role: updated.role,
+      isEmailVerified: true,
+    };
+
+    res.json({
+      message: "Xác thực email thành công! Bạn hiện có thể bình luận và đánh giá địa điểm.",
+      data: {
+        token: signToken(authUser),
+        user: updated,
+      },
+    });
   } catch (error) {
     next(error);
   }

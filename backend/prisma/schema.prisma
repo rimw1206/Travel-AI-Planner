@@ -48,19 +48,23 @@ enum ModerationStatus {
 // ---------- Models ----------
 
 model User {
-  id          String      @id @default(cuid())
-  email       String      @unique
-  name        String?
-  passwordHash String?    // null = tài khoản chưa đặt mật khẩu (ví dụ seed nội bộ)
-  role        Role        @default(USER)
-  disabled    Boolean     @default(false) // bị admin khóa → không đăng nhập được
-  createdAt   DateTime    @default(now())
-  itineraries Itinerary[]
-  reviews     Review[]
-  posts       Post[]
-  postLikes   PostLike[]
-  helpfulVotes ReviewHelpful[]
-  comments    Comment[]
+  id                  String      @id @default(cuid())
+  email               String      @unique
+  name                String?
+  passwordHash        String?    // null = tài khoản chưa đặt mật khẩu (ví dụ seed nội bộ)
+  role                Role        @default(USER)
+  disabled            Boolean     @default(false) // bị admin khóa → không đăng nhập được
+  isEmailVerified     Boolean     @default(false)
+  verifyOtp           String?
+  verifyOtpExpiresAt  DateTime?
+  preferences         Json?
+  createdAt           DateTime    @default(now())
+  itineraries         Itinerary[]
+  reviews             Review[]
+  posts               Post[]
+  postLikes           PostLike[]
+  helpfulVotes        ReviewHelpful[]
+  comments            Comment[]
 }
 
 model Place {

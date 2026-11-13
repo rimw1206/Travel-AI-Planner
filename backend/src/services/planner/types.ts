@@ -18,6 +18,12 @@ export interface TripRequest {
   budget?: string;
   interests?: string[];
   enableCritic?: boolean; // true = 3-LLM (với Critic riêng), false/undefined = 2-LLM (Planner Self-Review)
+  weights?: {
+    cost: number;
+    food: number;
+    shopping: number;
+    entertainment: number;
+  };
 }
 
 export interface StructuredMeals {

@@ -11,6 +11,7 @@ import { prisma } from "../../db/prismaClient";
 import { Place } from "@prisma/client";
 import { ExtractedIntent, PlacePool, DayTemplate, SlotType, textOf, shuffle } from "./types";
 import { sortByProximity } from "./routeOptimizer";
+import { RecommendationEngine, WeightOptions } from "../recommendationEngine";
 
 const CAFE_SNACK_TAGS = new Set([
   "coffee", "cafe", "dessert", "snack", "pastry", "sweet", "drinks", "milk", "tea", "cake",
@@ -108,7 +109,10 @@ export function resolveAnchorPlace(city: string, query: string, places: Place[])
   return null;
 }
 
-export async function buildPlacePool(intent: ExtractedIntent): Promise<PlacePool> {
+export async function buildPlacePool(
+  intent: ExtractedIntent,
+  weights?: Partial<WeightOptions>
+): Promise<PlacePool> {
   const allPlaces = await prisma.place.findMany({ where: { city: intent.city } });
 
   let hotels = allPlaces.filter((p) => p.category === "HOTEL");
@@ -204,6 +208,20 @@ export async function buildPlacePool(intent: ExtractedIntent): Promise<PlacePool
     mainDining = [...shuffle(matched), ...shuffle(unmatched)];
   } else {
     mainDining = shuffle(mainDining);
+  }
+
+  // Nếu có bộ trọng số cá nhân (hoặc hệ thống), sắp xếp các địa điểm có điểm số cao hơn lên trước
+  if (weights) {
+    attractions = [...attractions].sort((a, b) => {
+      const scoreA = RecommendationEngine.scorePlace(a, weights).score;
+      const scoreB = RecommendationEngine.scorePlace(b, weights).score;
+      return scoreB - scoreA;
+    });
+    mainDining = [...mainDining].sort((a, b) => {
+      const scoreA = RecommendationEngine.scorePlace(a, weights).score;
+      const scoreB = RecommendationEngine.scorePlace(b, weights).score;
+      return scoreB - scoreA;
+    });
   }
 
   const d = Math.max(1, intent.days);

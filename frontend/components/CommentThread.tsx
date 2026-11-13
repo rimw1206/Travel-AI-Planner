@@ -133,24 +133,41 @@ export default function CommentThread({
 
           {/* Form gửi bình luận */}
           {user ? (
-            <form onSubmit={handleSubmit} className="mt-3 border-t border-slate-100 pt-2.5">
-              <textarea
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                rows={2}
-                placeholder="Viết cảm nghĩ của bạn…"
-                className="w-full resize-none rounded-lg border border-slate-200 p-2 text-xs text-slate-800 placeholder:text-slate-500 focus:border-brand-500 focus:outline-hidden"
-              />
-              <div className="mt-1.5 flex justify-end">
-                <button
-                  type="submit"
-                  disabled={sending || !text.trim()}
-                  className="btn btn-primary !py-1 !px-2.5 text-xs"
+            !user.isEmailVerified ? (
+              <div className="mt-3 border-t border-slate-100 pt-2.5 rounded-lg bg-amber-50 p-2.5 text-center text-xs text-amber-900 border border-amber-200">
+                <p className="font-semibold flex items-center justify-center gap-1">
+                  <IconShield size={13} className="text-amber-600" /> Cần xác thực email
+                </p>
+                <p className="mt-1 text-[11px] text-amber-700">
+                  Bạn cần xác thực email để tham gia bình luận.
+                </p>
+                <Link
+                  href="/profile"
+                  className="mt-1.5 inline-block text-[11px] font-bold text-brand-600 hover:underline"
                 >
-                  {sending ? "Đang gửi…" : "Gửi bình luận"}
-                </button>
+                  Xác thực ngay tại Hồ sơ →
+                </Link>
               </div>
-            </form>
+            ) : (
+              <form onSubmit={handleSubmit} className="mt-3 border-t border-slate-100 pt-2.5">
+                <textarea
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  rows={2}
+                  placeholder="Viết cảm nghĩ của bạn…"
+                  className="w-full resize-none rounded-lg border border-slate-200 p-2 text-xs text-slate-800 placeholder:text-slate-500 focus:border-brand-500 focus:outline-hidden"
+                />
+                <div className="mt-1.5 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={sending || !text.trim()}
+                    className="btn btn-primary !py-1 !px-2.5 text-xs"
+                  >
+                    {sending ? "Đang gửi…" : "Gửi bình luận"}
+                  </button>
+                </div>
+              </form>
+            )
           ) : (
             <div className="mt-3 border-t border-slate-100 pt-2 text-center text-xs text-slate-500">
               <Link href="/login" className="font-semibold text-brand-600 hover:underline">

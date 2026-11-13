@@ -65,7 +65,7 @@ export async function generateTripPlanWithProgress(
 
   // ── Bước 2: Candidate Pool ───────────────────────────────────
   onProgress({ step: "pool", message: "🗄️ Truy xuất địa điểm từ cơ sở dữ liệu...", hotels: 0, dining: 0, attractions: 0 });
-  const pool = await buildPlacePool(intent);
+  const pool = await buildPlacePool(intent, req.weights);
   const poolSize = pool.hotels.length + pool.mainDining.length + pool.cafeAndSnacks.length + pool.attractions.length;
   if (poolSize === 0) {
     throw new CityDataUnavailableError(intent.city);

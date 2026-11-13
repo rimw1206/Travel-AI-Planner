@@ -35,3 +35,9 @@ authRoutes.post("/login", loginByIp, loginByEmail, authController.login);
 
 // Thông tin người dùng hiện tại (cần header Authorization: Bearer <token>)
 authRoutes.get("/me", requireAuth, authController.me);
+
+// Gửi mã OTP xác thực email
+authRoutes.post("/send-verify-otp", requireAuth, authController.sendVerifyOtp);
+
+// Xác thực email qua mã OTP
+authRoutes.post("/verify-email", requireAuth, authController.verifyEmail);

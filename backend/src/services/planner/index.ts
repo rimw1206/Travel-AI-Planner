@@ -79,7 +79,7 @@ export async function generateTripPlan(req: TripRequest): Promise<PlannerResult>
 
   // Step 2: Pool
   console.log("🗄️  [DB] Pool...");
-  const pool = await buildPlacePool(intent);
+  const pool = await buildPlacePool(intent, req.weights);
   console.log(
     `   → H:${pool.hotels.length} M:${pool.mainDining.length} S:${pool.cafeAndSnacks.length} A:${pool.attractions.length}`
   );

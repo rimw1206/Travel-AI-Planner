@@ -201,7 +201,7 @@ export default function SiteHeader({
                         <p className="truncate text-[11px] text-slate-500">
                           {user.email}
                         </p>
-                        <div className="mt-1">
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           {isAdmin ? (
                             <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">
                               <IconShield size={10} /> Quản trị viên
@@ -211,12 +211,39 @@ export default function SiteHeader({
                               <IconUser size={10} /> Thành viên
                             </span>
                           )}
+
+                          {user.isEmailVerified ? (
+                            <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200">
+                              ✓ Đã xác thực
+                            </span>
+                          ) : (
+                            <Link
+                              href="/profile"
+                              onClick={() => setUserMenuOpen(false)}
+                              className="inline-flex items-center gap-0.5 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200 hover:bg-amber-100"
+                              title="Bấm để xác thực email"
+                            >
+                              ⚠️ Chưa xác thực
+                            </Link>
+                          )}
                         </div>
                       </div>
                     </div>
 
                     {/* Navigation Links inside Dropdown */}
                     <div className="mt-2 space-y-0.5 border-t border-slate-100 pt-2 text-xs">
+                      <Link
+                        href="/profile"
+                        onClick={() => setUserMenuOpen(false)}
+                        className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-brand-700"
+                        role="menuitem"
+                      >
+                        <IconUser size={15} className="text-slate-500" />
+                        Hồ sơ & Trọng số AI
+                        {!user.isEmailVerified && (
+                          <span className="ml-auto rounded-full bg-amber-500 w-2 h-2" title="Chưa xác thực email" />
+                        )}
+                      </Link>
                       <Link
                         href="/my-trips"
                         onClick={() => setUserMenuOpen(false)}

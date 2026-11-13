@@ -161,6 +161,19 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       });
     }
 
+    // Trọng số ưu tiên: User Personal Weights (nếu có) -> System Baseline Weights
+    let userWeights: any = null;
+    if (req.user?.id) {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: { preferences: true },
+      });
+      if (dbUser?.preferences && typeof dbUser.preferences === "object") {
+        userWeights = (dbUser.preferences as any).weights;
+      }
+    }
+    const effectiveWeights = userWeights || settings.weights;
+
     const result: PlannerResult = await generateTripPlan({
       message,
       city: targetCity,
@@ -169,6 +182,7 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       budget,
       interests,
       enableCritic,
+      weights: effectiveWeights,
     });
 
     // Lưu vào DB — gắn với user đang đăng nhập (nếu có), không bao giờ "mượn" user khác
@@ -330,9 +344,31 @@ export const generateStream = async (req: Request, res: Response) => {
       return res.end();
     }
 
+    // Trọng số ưu tiên: User Personal Weights (nếu có) -> System Baseline Weights
+    let userWeightsStream: any = null;
+    if (req.user?.id) {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: { preferences: true },
+      });
+      if (dbUser?.preferences && typeof dbUser.preferences === "object") {
+        userWeightsStream = (dbUser.preferences as any).weights;
+      }
+    }
+    const effectiveWeightsStream = userWeightsStream || settings.weights;
+
     // Chạy pipeline với progress callback
     const result = await generateTripPlanWithProgress(
-      { message, city: targetCity, days: finalDays, people, budget, interests, enableCritic },
+      {
+        message,
+        city: targetCity,
+        days: finalDays,
+        people,
+        budget,
+        interests,
+        enableCritic,
+        weights: effectiveWeightsStream,
+      },
       (progress) => send("progress", progress)
     );
 
