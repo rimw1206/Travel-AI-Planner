@@ -584,10 +584,15 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         /^(đúng|đồng ý|dong y|xác nhận|xac nhan|ok|oke|chấp nhận|chap nhan|áp dụng|ap dung|yes|y|chuẩn|chuan|được|duoc|thực hiện|thuc hien|tiến hành|tien hanh|ừ|uh|có|co)$/i.test(normMsg) ||
         /^(đồng ý|xác nhận|áp dụng|thực hiện|tiến hành)/i.test(normMsg);
 
-      const isRejection =
+      const isPureRejection =
         confirmed === false ||
         /^(hủy|huy|thôi|thoi|không|khong|hủy bỏ|huy bo|dừng|dung|bỏ qua|bo qua|giữ nguyên|giu nguyen|no|n|cancel)$/i.test(normMsg) ||
-        /^(hủy|không áp dụng|thôi không)/i.test(normMsg);
+        /^(hủy|không áp dụng|thôi không)$/i.test(normMsg);
+
+      const isCorrectionOrRejection =
+        isPureRejection ||
+        /^(không|khong|chứ không|chu khong|đâu phải|dau phai|sai rồi|nhầm rồi|không phải|khong phai|không ý là|khong y la)/i.test(normMsg) ||
+        /chứ không phải|không phải khách sạn|khong phai khach san/i.test(normMsg);
 
       // A. Nếu có pendingAction đang chờ xác nhận:
       if (pendingAction && typeof pendingAction === "object" && pendingAction.action) {
@@ -622,7 +627,7 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
           });
         }
 
-        if (isRejection) {
+        if (isPureRejection) {
           return res.json({
             data: {
               response: "Đã hủy thao tác. Lịch trình của bạn được giữ nguyên.",
@@ -634,11 +639,26 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
             },
           });
         }
-        // Nếu người dùng không đồng ý cũng không từ chối (hỏi câu khác) → bỏ qua pendingAction cũ và xử lý câu hỏi mới bên dưới
+        // Nếu người dùng phản hồi đính chính / từ chối đề xuất cũ (VD: "không ý là...", "không phải khách sạn...")
+        // hoặc hỏi câu khác → hủy bỏ pendingAction cũ và phân tích yêu cầu mới sạch sẽ.
+      }
+
+      // Xử lý làm sạch câu đính chính: loại bỏ các mệnh đề phủ định ("chứ không phải khách sạn...")
+      // để tránh LLM trích xuất ngược đối tượng bị phủ định làm mục tiêu.
+      let effectiveMessage = message || "";
+      if (isCorrectionOrRejection && !isPureRejection) {
+        effectiveMessage = effectiveMessage
+          .replace(/(?:chứ\s+)?không\s+phải\s+(?:là\s+)?(?:khách\s+sạn|hotel|nhà\s+nghỉ)[^,;.!?]*/gi, " ")
+          .replace(/^(?:không\s+ý\s+là|ý\s+là|không\s+phải|không)\s+/i, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!effectiveMessage || effectiveMessage.length < 3) {
+          effectiveMessage = message;
+        }
       }
 
       // B. Phân loại ý định tin nhắn mới:
-      const action = await classifyEditIntent(message, history);
+      const action = await classifyEditIntent(effectiveMessage, history);
       if (action.action !== "NONE") {
         // Tạo câu hỏi xác nhận kèm bản xem trước (Preview)
         const preview = await previewItineraryEdit(itineraryId, action, message);

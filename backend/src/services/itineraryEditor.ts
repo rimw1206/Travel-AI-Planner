@@ -109,6 +109,8 @@ Các action hợp lệ: ADD, REMOVE, REPLACE, REOPTIMIZE_ROUTE, ADJUST_BUDGET, N
 - REPLACE:
   target = thứ bị thay trong lịch trình hiện tại. Nếu người dùng nói "thay đại", "bất kỳ", "cái nào cũng được" thì đặt target = "bất kỳ" và targetSelectionMode = "any_compatible".
   TUYỆT ĐỐI KHÔNG tự sinh hoặc gán tên quán/món ăn mới vào trường target.
+  TUYỆT ĐỐI KHÔNG chọn khách sạn / nơi lưu trú trừ khi người dùng nói rõ muốn đổi khách sạn.
+  CHÚ Ý CÂU PHỦ ĐỊNH / ĐÍNH CHÍNH: Nếu câu có "không phải X", "chứ không phải X", "đừng đổi X" thì X TUYỆT ĐỐI KHÔNG PHẢI là target!
   replacement = thứ thay thế (món ăn, quán, trải nghiệm người dùng muốn thêm vào).
   targetSelectionMode = "specific" (nếu có điểm cụ thể) hoặc "any_compatible" (nếu nói thay đại/bất kỳ/tuỳ ý).
 - REOPTIMIZE_ROUTE: sắp xếp lại lộ trình / giảm quãng đường.
@@ -413,6 +415,14 @@ export async function applyItineraryEdit(
       const effectiveHint = categoryHint(action.replacement || "") ?? categoryHint(originalMessage);
       const cand = pickBestItem(allItems, target, effectiveDay, effectiveHint, action.targetSelectionMode, action.replacement);
       if (!cand) {
+        // Fallback thông minh: nếu yêu cầu thay thế một khung giờ chưa có hoạt động (VD: tối Ngày 2 chưa có hoạt động tham quan),
+        // tự động chuyển thành ADD để thêm hoạt động mới vào ngày đó thay vì báo lỗi hoặc đè lên khách sạn.
+        if (action.replacement && effectiveDay) {
+          action.action = "ADD";
+          action.target = action.replacement;
+          action.dayIndex = effectiveDay;
+          return applyItineraryEdit(tripId, action, originalMessage);
+        }
         return {
           ok: false,
           message: `Mình không tìm thấy hoạt động "${target}" trong lịch trình để thay.`,
@@ -580,6 +590,8 @@ export async function applyItineraryEdit(
         const ns = normalized(p.name);
         let score = 0;
         for (const t of tokens) if (ns.includes(t)) score += 0.4;
+        if (targetNorm.includes("cho dem") && ns.includes("cho dem")) score += 3.0;
+        if (ns.includes(targetNorm) || targetNorm.includes(ns)) score += 2.0;
         // Chưa từng vào itinerary nào + có rating → ưu tiên
         if (!p.items.length) score += 0.1;
         if (p.rating) score += Math.min(p.rating / 10, 0.2);
@@ -602,15 +614,37 @@ export async function applyItineraryEdit(
           applied: null,
         };
       }
-      const maxOrder = day.items.reduce((m, it) => Math.max(m, it.order), -1);
-      await prisma.itineraryItem.create({
-        data: {
-          itineraryDayId: day.id,
-          placeId: best.id,
-          order: maxOrder + 1,
-          estimatedCostVnd: best.avgPriceVnd,
-        },
-      });
+
+      // Sắp xếp thứ tự thông minh: Nếu ngày có Khách Sạn (HOTEL hoặc slot 22:00) ở cuối, chèn vào trước khách sạn
+      const hotelItem = day.items.find(
+        (it) => it.category === "HOTEL" || it.place?.category === "HOTEL" || (it.startTime && it.startTime.startsWith("22:"))
+      );
+      if (hotelItem) {
+        await prisma.itineraryItem.create({
+          data: {
+            itineraryDayId: day.id,
+            placeId: best.id,
+            order: hotelItem.order,
+            startTime: "20:00 - 21:30",
+            estimatedCostVnd: best.avgPriceVnd,
+          },
+        });
+        await prisma.itineraryItem.update({
+          where: { id: hotelItem.id },
+          data: { order: hotelItem.order + 1 },
+        });
+      } else {
+        const maxOrder = day.items.reduce((m, it) => Math.max(m, it.order), -1);
+        await prisma.itineraryItem.create({
+          data: {
+            itineraryDayId: day.id,
+            placeId: best.id,
+            order: maxOrder + 1,
+            startTime: "20:00 - 21:30",
+            estimatedCostVnd: best.avgPriceVnd,
+          },
+        });
+      }
       await recomputeDayCosts(tripId);
       return {
         ok: true,
@@ -745,6 +779,21 @@ export async function previewItineraryEdit(
       const effectiveHint = categoryHint(action.replacement || "") ?? categoryHint(originalMessage);
       const cand = pickBestItem(allItems, target, effectiveDay, effectiveHint, action.targetSelectionMode, action.replacement);
       if (!cand) {
+        if (action.replacement && effectiveDay) {
+          const addAction: EditAction = {
+            action: "ADD",
+            target: action.replacement,
+            dayIndex: effectiveDay,
+          };
+          const addPreview = await previewItineraryEdit(tripId, addAction, originalMessage);
+          if (addPreview.canApply) {
+            return {
+              ...addPreview,
+              message: `Lịch trình Ngày ${effectiveDay} chưa có hoạt động buổi tối để thay thế. Tôi đề xuất **thêm "${addPreview.action.target || action.replacement}"** vào khung giờ 20:00 Ngày ${effectiveDay} (trước giờ về khách sạn). Bạn có xác nhận thêm không?`,
+              summary: addPreview.summary,
+            };
+          }
+        }
         return {
           canApply: false,
           message: `Mình không tìm thấy hoạt động "${target}" trong lịch trình để thay thế.`,
@@ -909,6 +958,8 @@ export async function previewItineraryEdit(
         const ns = normalized(p.name);
         let score = 0;
         for (const t of tokens) if (ns.includes(t)) score += 0.4;
+        if (targetNorm.includes("cho dem") && ns.includes("cho dem")) score += 3.0;
+        if (ns.includes(targetNorm) || targetNorm.includes(ns)) score += 2.0;
         if (!p.items.length) score += 0.1;
         if (p.rating) score += Math.min(p.rating / 10, 0.2);
         if (score > bestScore) {
@@ -961,8 +1012,17 @@ function pickBestItem(
   replacement?: string
 ) {
   const scoped = dayIndex ? items.filter((i) => i.dayIndex === dayIndex) : items;
-  const pool = scoped.length ? scoped : items;
+  const rawPool = scoped.length ? scoped : items;
   const targetNorm = normalized(target);
+
+  // TUYỆT ĐỐI KHÔNG CHỌN KHÁCH SẠN / LƯU TRÚ trừ khi user nói rõ "khách sạn" / "hotel" / "lưu trú"
+  const isExplicitHotelTarget = /khach san|hotel|luu tru|homestay|resort|nha nghi/.test(targetNorm);
+  const eligibleItems = isExplicitHotelTarget
+    ? rawPool
+    : rawPool.filter((i) => (i.category || i.place?.category) !== "HOTEL" && !i.includedInPackage);
+
+  const pool = eligibleItems.length ? eligibleItems : (isExplicitHotelTarget ? rawPool : []);
+  if (pool.length === 0) return null;
 
   // 0. "bất kỳ / thay đại" hoặc targetSelectionMode === "any_compatible"
   const isWildcard =
