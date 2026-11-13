@@ -269,25 +269,49 @@ function asksToRepeatNightMarketEveryEvening(text: string): boolean {
 export async function extractIntent(message: string): Promise<ExtractedIntent> {
   const prompt = `Trích xuất JSON intent du lịch từ câu nói của người dùng. CHỈ lấy thông tin CÓ THẬT TRONG CÂU.
 
-QUY TẮC BÓC TÁCH NGHIÊM NGẶT:
-1. mealPreferences:
+QUY TẮC BÓC TÁCH:
+1. interests (SỞ THÍCH TRỌNG TÂM - CỰC KỲ QUAN TRỌNG):
+   - Bắt buộc trích xuất mọi sở thích cá nhân, gu du lịch hoặc hoạt động mong muốn:
+     + "thích cà phê và thiên nhiên" -> interests: ["cà phê", "thiên nhiên"].
+     + "thích ẩm thực, ăn vặt" -> interests: ["ẩm thực", "ăn vặt"].
+     + "thích check-in, chụp ảnh" -> interests: ["check-in"].
+     + "thích văn hóa, lịch sử" -> interests: ["văn hóa", "lịch sử"].
+     + "thích chill, yên bình" -> interests: ["chill"].
+   - Nếu có nhắc đến cà phê, ăn uống chung -> đưa vào interests VÀ mealPreferences.general.
+   - Nếu có nhắc đến thiên nhiên, ngắm cảnh -> đưa vào interests VÀ activityPreferences.general.
+
+2. vibe (Phong cách chuyến đi):
+   - Tự động suy luận vibe phù hợp từ interests:
+     + Thích cà phê & thiên nhiên -> vibe: "cà phê & thiên nhiên"
+     + Thích cà phê/chill -> vibe: "chill & cà phê"
+     + Thích thiên nhiên/đồi núi -> vibe: "thiên nhiên & khám phá"
+     + Thích ẩm thực -> vibe: "ẩm thực trải nghiệm"
+     + Thích văn hóa/lịch sử -> vibe: "văn hóa & lịch sử"
+     + Thích check-in -> vibe: "check-in & chụp ảnh"
+     + Mặc định: "tổng hợp"
+
+3. mealPreferences:
    - User nói "ăn lẩu nướng TỐI" → dinner: ["lẩu", "nướng"]. Bữa khác để [].
-   - User nói "thích ăn vặt" (không chỉ định bữa) → general: ["ăn vặt"].
-   - Nếu không nhắc món ăn → để [].
-2. activityPreferences (Hoạt động theo khung giờ cụ thể):
-   - User nói "tối cả 2 ngày đi chợ đêm" / "đêm đi chợ đêm" → evening: ["chợ đêm"].
-   - User nói "sáng sớm săn mây" → morning: ["săn mây"].
-   - User nói "chiều ngắm hoàng hôn" → afternoon: ["ngắm hoàng hôn"].
-3. mustVisitPlaces (Địa điểm chỉ đích danh):
+   - User nói "trưa ăn cơm niêu" → lunch: ["cơm niêu"].
+   - User nói "sáng ăn bánh mì xíu mại" → breakfast: ["bánh mì xíu mại"].
+   - User nói "thích ăn vặt", "thích cà phê", "thích ẩm thực" (không chỉ định bữa) → general: ["ăn vặt", "cà phê"].
+
+4. activityPreferences (Hoạt động theo khung giờ cụ thể hoặc chung):
+   - evening: ["chợ đêm"] (khi nói "tối đi chợ đêm").
+   - morning: ["săn mây"] (khi nói "sáng sớm săn mây").
+   - afternoon: ["ngắm hoàng hôn"] (khi nói "chiều ngắm hoàng hôn").
+   - general: ["thiên nhiên", "cà phê ngắm cảnh"] (sở thích hoạt động chung).
+
+5. mustVisitPlaces (Địa điểm chỉ đích danh):
    - Bất kỳ địa điểm cụ thể nào được user nêu tên: "chợ đêm", "Langbiang", "Dinh Bảo Đại", "Vườn hoa Đà Lạt"...
-4. spatialConstraints (Ràng buộc vị trí / Neo địa lý):
+
+6. spatialConstraints (Ràng buộc vị trí / Neo địa lý):
    - "tìm khách sạn gần chợ đêm" / "khách sạn trung tâm" → hotelNear: "chợ đêm".
    - "ăn trưa gần hồ xuân hương" → diningNear: "hồ xuân hương".
    - CHỈ tạo diningLocation khi có giới từ vị trí: "uống cà phê trứng ở Hà Nội" → diningLocation: "Hà Nội".
-   - "cà phê trứng Hà Nội" không có giới từ vị trí: coi là tên/phong cách đồ uống, KHÔNG tự tạo diningLocation.
-5. vibe: Phong cách chuyến đi. CHỈ trích xuất nếu user nói rõ ("chill", "khám phá", "phượt"). Mặc định: "tổng hợp".
-6. people: Số người. Nếu user nói "cho t", "cho tôi", "cho mình", "1 mình", "solo" hoặc KHÔNG nói rõ số người → mặc định là 1. Chỉ trích xuất >1 khi user nói rõ ("2 người", "4 đứa", "vợ chồng", "cặp đôi").
-7. negativePreferences & dietaryRestrictions: Nếu user dặn KHÔNG ăn món gì (VD: "không ăn chay", "không ăn hải sản") → ghi nhận vào đây. TUYỆT ĐỐI KHÔNG đưa món bị cấm vào mealPreferences!
+
+7. people: Số người (nếu "2 người" -> 2, "4 đứa" -> 4, "1 mình" -> 1).
+8. negativePreferences & dietaryRestrictions: Cấm kỵ (VD: "không ăn chay", "dị ứng hải sản").
 
 Câu: "${message}"
 
@@ -516,6 +540,73 @@ Câu: "${message}"
   let cleanLunch = parseArr(rawMeals.lunch);
   let cleanDinner = parseArr(rawMeals.dinner);
   let cleanGeneral = parseArr(rawMeals.general || rawMeals.any);
+  let cleanActsGeneral = parseArr(rawActs.general);
+
+  // === Deterministic Keyword Harvester (Bảo đảm không bao giờ sót sở thích) ===
+  const detectedInterests = new Set<string>(interests);
+
+  if (normMsg.includes("ca phe") || normMsg.includes("cafe") || normMsg.includes("coffee")) {
+    detectedInterests.add("cà phê");
+    if (!cleanGeneral.some((m) => m.toLowerCase().includes("cà phê") || m.toLowerCase().includes("cafe"))) {
+      cleanGeneral.push("cà phê");
+    }
+  }
+  if (
+    normMsg.includes("thien nhien") ||
+    normMsg.includes("rung thong") ||
+    normMsg.includes("san may") ||
+    normMsg.includes("doi nui") ||
+    normMsg.includes("thac") ||
+    normMsg.includes("suoi")
+  ) {
+    detectedInterests.add("thiên nhiên");
+    if (!cleanActsGeneral.some((a) => a.toLowerCase().includes("thiên nhiên"))) {
+      cleanActsGeneral.push("thiên nhiên");
+    }
+  }
+  if (normMsg.includes("am thuc") || normMsg.includes("an uong") || normMsg.includes("an vat") || normMsg.includes("dac san")) {
+    detectedInterests.add("ẩm thực");
+    if (!cleanGeneral.some((m) => m.toLowerCase().includes("ẩm thực") || m.toLowerCase().includes("ăn vặt"))) {
+      cleanGeneral.push("ẩm thực");
+    }
+  }
+  if (normMsg.includes("check-in") || normMsg.includes("checkin") || normMsg.includes("song ao") || normMsg.includes("chup anh") || normMsg.includes("chup hinh")) {
+    detectedInterests.add("check-in");
+    if (!cleanActsGeneral.some((a) => a.toLowerCase().includes("check-in"))) {
+      cleanActsGeneral.push("check-in");
+    }
+  }
+  if (normMsg.includes("van hoa") || normMsg.includes("lich su") || normMsg.includes("kien truc") || normMsg.includes("tam linh") || normMsg.includes("chua")) {
+    detectedInterests.add("văn hóa");
+  }
+  if (normMsg.includes("chill") || normMsg.includes("nghi duong") || normMsg.includes("yen tinh") || normMsg.includes("thu thai")) {
+    detectedInterests.add("chill");
+  }
+  if (normMsg.includes("phuot") || normMsg.includes("kham pha") || normMsg.includes("mao hiem")) {
+    detectedInterests.add("khám phá");
+  }
+
+  interests = Array.from(detectedInterests);
+
+  // Vibe Resolution: Nếu LLM để mặc định "tổng hợp" thì nâng cấp theo sở thích đã nhận diện
+  let resolvedVibe = vibe;
+  if (resolvedVibe === "tổng hợp" || !resolvedVibe) {
+    if (interests.includes("cà phê") && interests.includes("thiên nhiên")) {
+      resolvedVibe = "cà phê & thiên nhiên";
+    } else if (interests.includes("cà phê") || interests.includes("chill")) {
+      resolvedVibe = "chill & cà phê";
+    } else if (interests.includes("thiên nhiên")) {
+      resolvedVibe = "thiên nhiên & khám phá";
+    } else if (interests.includes("ẩm thực")) {
+      resolvedVibe = "ẩm thực trải nghiệm";
+    } else if (interests.includes("văn hóa")) {
+      resolvedVibe = "văn hóa & lịch sử";
+    } else if (interests.includes("check-in")) {
+      resolvedVibe = "check-in & chụp ảnh";
+    } else if (interests.length > 0) {
+      resolvedVibe = interests.slice(0, 2).join(" & ");
+    }
+  }
 
   if (negativePreferences.length > 0) {
     const isNeg = (val: string) => negativePreferences.some((neg) => normalized(val).includes(normalized(neg)));
@@ -525,6 +616,7 @@ Câu: "${message}"
     cleanLunch = cleanLunch.filter((m) => !isNeg(m));
     cleanDinner = cleanDinner.filter((m) => !isNeg(m));
     cleanGeneral = cleanGeneral.filter((m) => !isNeg(m));
+    cleanActsGeneral = cleanActsGeneral.filter((a) => !isNeg(a));
   }
 
   // 3. Phân tích ngân sách (Budget Resolution)
@@ -561,7 +653,7 @@ Câu: "${message}"
       morning: parseArr(rawActs.morning),
       afternoon: parseArr(rawActs.afternoon),
       evening: eveningPreferences,
-      general: parseArr(rawActs.general),
+      general: cleanActsGeneral,
     },
     spatialConstraints: {
       hotelNear: hotelNearNightMarket
@@ -578,6 +670,6 @@ Câu: "${message}"
       diningNear: typeof rawSpatial.diningNear === "string" ? rawSpatial.diningNear.trim() : null,
       activityNear: typeof rawSpatial.activityNear === "string" ? rawSpatial.activityNear.trim() : null,
     },
-    vibe,
+    vibe: resolvedVibe,
   };
 }

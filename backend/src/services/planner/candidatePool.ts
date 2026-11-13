@@ -160,18 +160,20 @@ export async function buildPlacePool(
   }
 
   // ============================================================
-  // 3. Ưu tiên Must-Visit Places và Slot-Specific Activities
+  // 3. Ưu tiên Must-Visit Places, Sở thích (Interests) và Slot-Specific Activities
   // ============================================================
-  const mustVisitTerms = [
+  const activityTerms = [
     ...(intent.mustVisitPlaces || []),
     ...(intent.activityPreferences?.evening || []),
     ...(intent.activityPreferences?.morning || []),
     ...(intent.activityPreferences?.afternoon || []),
+    ...(intent.activityPreferences?.general || []),
+    ...(intent.interests || []),
   ].map((t) => t.toLowerCase());
 
   // Night markets are not generic itinerary suggestions. They enter the pool
   // only when the traveller explicitly asks to visit one.
-  const requestedNightMarket = mustVisitTerms.some((term) => term.includes("chợ đêm") || term.includes("cho dem"));
+  const requestedNightMarket = activityTerms.some((term) => term.includes("chợ đêm") || term.includes("cho dem"));
   if (!requestedNightMarket) {
     attractions = attractions.filter((place) => {
       const searchable = textOf(place);
@@ -179,18 +181,74 @@ export async function buildPlacePool(
     });
   }
 
-  if (mustVisitTerms.length > 0) {
-    const matchedAttractions = attractions.filter((p) =>
-      mustVisitTerms.some((term) => textOf(p).includes(term))
-    );
-    const unmatchedAttractions = attractions.filter((p) => !matchedAttractions.includes(p));
-    attractions = [...matchedAttractions, ...shuffle(unmatchedAttractions)];
+  // Khớp sở thích hoạt động & thiên nhiên / văn hóa
+  const matchesActivityInterest = (p: Place) => {
+    const pText = textOf(p).toLowerCase();
+    return activityTerms.some((term) => {
+      if (pText.includes(term)) return true;
+      if (term.includes("thien nhien") || term.includes("thiên nhiên")) {
+        return (
+          pText.includes("thác") ||
+          pText.includes("rừng") ||
+          pText.includes("đồi") ||
+          pText.includes("hồ") ||
+          pText.includes("thung lũng") ||
+          pText.includes("vườn") ||
+          pText.includes("nature") ||
+          pText.includes("săn mây") ||
+          p.tags.some((t) => ["nature", "outdoor", "lake", "waterfall", "park", "garden"].includes(t.toLowerCase()))
+        );
+      }
+      if (term.includes("van hoa") || term.includes("văn hóa")) {
+        return (
+          pText.includes("bảo tàng") ||
+          pText.includes("dinh") ||
+          pText.includes("nhà thờ") ||
+          pText.includes("chùa") ||
+          pText.includes("cổ") ||
+          p.tags.some((t) => ["history", "culture", "heritage", "architecture"].includes(t.toLowerCase()))
+        );
+      }
+      if (term.includes("check-in") || term.includes("chụp ảnh")) {
+        return (
+          pText.includes("check-in") ||
+          pText.includes("view") ||
+          pText.includes("quảng trường") ||
+          p.tags.some((t) => ["photo", "view", "landmark"].includes(t.toLowerCase()))
+        );
+      }
+      return false;
+    });
+  };
+
+  if (activityTerms.length > 0) {
+    const matchedAttractions = attractions.filter(matchesActivityInterest);
+    const unmatchedAttractions = attractions.filter((p) => !matchesActivityInterest(p));
+    attractions = [...shuffle(matchedAttractions), ...shuffle(unmatchedAttractions)];
   } else {
     attractions = shuffle(attractions);
   }
 
-  const cafeAndSnacks = shuffle(restaurants.filter((p) => isCafeOrSnackPlace(p)));
+  let cafeAndSnacks = restaurants.filter((p) => isCafeOrSnackPlace(p));
   let mainDining = restaurants.filter((p) => !isCafeOrSnackPlace(p));
+
+  // Ưu tiên cà phê ngắm cảnh/chill nếu khách thích cà phê
+  const cafePrefs = [
+    ...intent.mealPreferences.breakfast,
+    ...intent.mealPreferences.general,
+    ...(intent.interests.filter((i) => i.includes("cà phê") || i.includes("cafe") || i.includes("chill"))),
+  ].map((p) => p.toLowerCase());
+
+  if (cafePrefs.length > 0) {
+    const matchedCafes = cafeAndSnacks.filter((p) =>
+      cafePrefs.some((pref) => textOf(p).toLowerCase().includes(pref)) ||
+      p.tags.some((t) => ["cafe", "coffee", "view", "chill"].includes(t.toLowerCase()))
+    );
+    const unmatchedCafes = cafeAndSnacks.filter((p) => !matchedCafes.includes(p));
+    cafeAndSnacks = [...shuffle(matchedCafes), ...shuffle(unmatchedCafes)];
+  } else {
+    cafeAndSnacks = shuffle(cafeAndSnacks);
+  }
 
   // Đẩy exact match món ăn lên đầu
   const allPrefs = [
@@ -198,6 +256,7 @@ export async function buildPlacePool(
     ...intent.mealPreferences.lunch,
     ...intent.mealPreferences.dinner,
     ...intent.mealPreferences.general,
+    ...(intent.interests.filter((i) => i.includes("ẩm thực") || i.includes("ăn"))),
   ].map((p) => p.toLowerCase());
 
   if (allPrefs.length > 0) {

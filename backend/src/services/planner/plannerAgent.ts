@@ -35,6 +35,49 @@ function buildCandidateBlock(
   return `  ${label} (${places.length} candidates):\n${lines.join("\n")}`;
 }
 
+function buildPartitionedCandidateBlock(
+  pool: PlacePool,
+  days: number,
+  allPrefs: string[],
+  mustVisitTerms: string[]
+): string {
+  const numDays = Math.max(1, days);
+  if (numDays === 1) {
+    return [
+      buildCandidateBlock("MAIN_DINING (cho lunch, dinner)", pool.mainDining, allPrefs, mustVisitTerms),
+      buildCandidateBlock("CAFE_SNACK (cho breakfast, afternoon_snack)", pool.cafeAndSnacks, allPrefs, mustVisitTerms),
+      buildCandidateBlock("ATTRACTIONS (cho morning/afternoon/evening activity)", pool.attractions, allPrefs, mustVisitTerms),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+
+  // Multi-day trip: Phân bổ Candidate theo từng ngày để LLM không bao giờ bị trùng lặp chéo giữa các ngày
+  const blocks: string[] = [];
+  const mainChunk = Math.ceil(pool.mainDining.length / numDays);
+  const cafeChunk = Math.ceil(pool.cafeAndSnacks.length / numDays);
+  const attrChunk = Math.ceil(pool.attractions.length / numDays);
+
+  for (let d = 1; d <= numDays; d++) {
+    const dayMain = pool.mainDining.slice((d - 1) * mainChunk, d * mainChunk);
+    const dayCafe = pool.cafeAndSnacks.slice((d - 1) * cafeChunk, d * cafeChunk);
+    const dayAttr = pool.attractions.slice((d - 1) * attrChunk, d * attrChunk);
+
+    const lines: string[] = [
+      `  [DANH MỤC ĐỊA ĐIỂM DÀNH RIÊNG CHO NGÀY ${d} (BẮT BUỘC CHỌN TỪ ĐÂY)]:`,
+      `    * MAIN_DINING (Bữa trưa & Bữa tối):`,
+      ...dayMain.map((p) => "      " + formatCandidateWithFeatures(p, mustVisitTerms.some((t) => textOf(p).includes(t)), allPrefs.some((m) => textOf(p).includes(m)))),
+      `    * CAFE_SNACK (Bữa sáng & Ăn xế):`,
+      ...dayCafe.map((p) => "      " + formatCandidateWithFeatures(p, false, allPrefs.some((m) => textOf(p).includes(m)))),
+      `    * ATTRACTIONS (Hoạt động tham quan & trải nghiệm):`,
+      ...dayAttr.map((p) => "      " + formatCandidateWithFeatures(p, mustVisitTerms.some((t) => textOf(p).includes(t)), false)),
+    ];
+    blocks.push(lines.join("\n"));
+  }
+
+  return blocks.join("\n\n");
+}
+
 export async function runPlanner(
   intent: ExtractedIntent,
   pool: PlacePool,
@@ -54,13 +97,7 @@ export async function runPlanner(
     ...(intent.activityPreferences?.afternoon || []),
   ].map((t) => t.toLowerCase());
 
-  const poolBlock = [
-    buildCandidateBlock("MAIN_DINING (cho lunch, dinner)", pool.mainDining, allPrefs, mustVisitTerms),
-    buildCandidateBlock("CAFE_SNACK (cho breakfast, afternoon_snack)", pool.cafeAndSnacks, allPrefs, mustVisitTerms),
-    buildCandidateBlock("ATTRACTIONS (cho morning/afternoon/evening activity)", pool.attractions, allPrefs, mustVisitTerms),
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const poolBlock = buildPartitionedCandidateBlock(pool, intent.days, allPrefs, mustVisitTerms);
 
   const slotDesc = templates
     .map(
@@ -134,12 +171,16 @@ ${slotDesc}
      + "rationale": 1 câu súc tích (~10-15 từ) giải thích lý do vì sao bạn chọn điểm này cho du khách (liên kết với sở thích, phong cách hay thời điểm trong ngày).
      + "experienceTip": 1 bí kíp thực tế ngắn (~10-15 từ) (món ăn đặc sắc nên thử, thời điểm ánh sáng đẹp nhất, góc ngồi ngắm cảnh).
 
-3. ĐẢM BẢO TÍNH KHẢ THI & CHỐNG TRÙNG LẶP (GROUNDING & DIVERSITY):
+3. ĐẢM BẢO TÍNH KHẢ THI & CHỐNG TRÙNG LẶP TUYỆT ĐỐI (GROUNDING & DIVERSITY):
+   - NGUYÊN TẮC VÀNG CHỐNG TRÙNG LẶP THEO NGÀY:
+     + Khi chọn địa điểm cho Ngày 1: BẮT BUỘC chọn trong [DANH MỤC ĐỊA ĐIỂM DÀNH RIÊNG CHO NGÀY 1].
+     + Khi chọn địa điểm cho Ngày 2: BẮT BUỘC chọn trong [DANH MỤC ĐỊA ĐIỂM DÀNH RIÊNG CHO NGÀY 2].
+     + Khi chọn địa điểm cho Ngày 3: BẮT BUỘC chọn trong [DANH MỤC ĐỊA ĐIỂM DÀNH RIÊNG CHO NGÀY 3].
+     (Mỗi ngày đã được chuẩn bị sẵn một danh mục riêng biệt, tuyệt đối không chọn lại quán hay điểm đến của ngày khác!)
    - "placeId": Điền ID (ví dụ cl...) HOẶC tên chính xác của địa điểm từ Candidate Pool tương ứng:
      + breakfast, afternoon_snack: Chọn từ CAFE_SNACK
      + lunch, dinner: Chọn từ MAIN_DINING
      + morning_activity, afternoon_activity, evening_activity: Chọn từ ATTRACTIONS (hoặc cafe ngắm cảnh/chợ đêm)
-   - TUYỆT ĐỐI KHÔNG TRÙNG LẶP: Mỗi địa điểm chỉ được ghé 1 lần duy nhất trong toàn bộ chuyến đi! Ngày 2, 3 BẮT BUỘC phải chọn các quán ăn và điểm đến KHÁC với Ngày 1. Hãy khai thác tối đa sự phong phú của Candidate Pool!
    - BẮT BUỘC sinh đầy đủ toàn bộ ${intent.days} ngày (từ Ngày 1 đến Ngày ${intent.days}) trong mảng "days", tuyệt đối không được dừng hay bỏ sót ngày nào.
 
 ═══ ĐỊNH DẠNG ĐẦU RA (CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ, ĐỦ ${intent.days} NGÀY) ═══
