@@ -1564,6 +1564,28 @@ export default function HomePage() {
                 </div>
               )}
 
+              {/* Thuyết minh câu chuyện hành trình từ AI Storyteller */}
+              {result.overviewStory && (
+                <div className="card relative overflow-hidden border-brand-200 bg-gradient-to-r from-brand-50/90 via-sky-50/70 to-emerald-50/80 p-5 shadow-xs">
+                  <div className="flex items-start gap-3.5">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 text-white shadow-sm">
+                      <IconSparkles size={20} />
+                    </span>
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-brand-100/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand-800">
+                          ✨ Thuyết minh hành trình AI
+                        </span>
+                        <span className="text-xs text-slate-500 font-medium">May đo theo phong cách {result.intent.vibe}</span>
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-slate-800 font-medium italic">
+                        &ldquo;{result.overviewStory}&rdquo;
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Thanh chuyển chế độ xem: Timeline / Bản đồ */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
                 <div className="flex items-center gap-2">
@@ -2027,6 +2049,7 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
   const days = (itinerary.days ?? []).map((d) => ({
     dayIndex: d.dayIndex,
     theme: d.theme,
+    pacingSummary: (d as any).pacingSummary,
     estimatedCostVnd: d.estimatedCost ?? 0,
     route: d.route,
     items: (d.activities ?? []).map((a, i) => ({
@@ -2035,6 +2058,8 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
       time: a.time,
       title: a.place?.name ?? a.note ?? "Hoạt động",
       description: a.note || a.place?.address || undefined,
+      rationale: (a as any).rationale,
+      experienceTip: (a as any).experienceTip,
       type: (a.place?.category as ActivityType) ?? "ACTIVITY",
       costVnd: a.costVnd ?? 0,
       costIncludedInAccommodation: a.costIncludedInAccommodation,
@@ -2088,6 +2113,7 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
 
   return {
     title: itinerary.title,
+    overviewStory: (itinerary as any).overviewStory,
     explanation:
       `Lịch trình ${intent.days} ngày tại ${intent.city} cho ${intent.people} người, ` +
       `tổng chi phí ước tính ${formatVND(total)}. Yêu cầu: “${message.trim()}”.`,

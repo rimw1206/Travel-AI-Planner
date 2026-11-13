@@ -16,7 +16,7 @@ import {
 } from "../services/itineraryEditor";
 import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middleware/auth";
 import { cityFromMessage, detectAnyCityCandidate } from "../services/planner/intentAgent";
-import { resolveInputIntent } from "../services/planner/intentResolver";
+import { resolveInputIntent, generateConsultativeAdvice } from "../services/planner/intentResolver";
 import { getSystemSettings } from "../services/settingsService";
 
 /** Regex chốt chặn số ngày — GIỐNG hệt frontend (page.tsx) để không lệch khi sửa. */
@@ -92,10 +92,11 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
     });
 
     if (resolution.status === "AMBIGUOUS") {
+      const customAdvice = await generateConsultativeAdvice(message, resolution.detected_entities!);
       return res.status(422).json({
         code: resolution.code,
         error: resolution.error,
-        ask_user: resolution.ask_user,
+        ask_user: customAdvice || resolution.ask_user,
         missing_fields: resolution.missing_fields,
         suggestions: resolution.suggestions,
         detected_entities: resolution.detected_entities,
@@ -303,7 +304,7 @@ export const generateStream = async (req: Request, res: Response) => {
 
     // Validate cơ bản (giống generate)
     const { cityFromMessage, detectAnyCityCandidate } = await import("../services/planner/intentAgent");
-    const { resolveInputIntent } = await import("../services/planner/intentResolver");
+    const { resolveInputIntent, generateConsultativeAdvice } = await import("../services/planner/intentResolver");
     const { getSystemSettings } = await import("../services/settingsService");
 
     const explicitCity = typeof city === "string" && city.trim().length > 0 ? city.trim() : null;
@@ -323,10 +324,11 @@ export const generateStream = async (req: Request, res: Response) => {
     });
 
     if (resolution.status === "AMBIGUOUS") {
+      const customAdvice = await generateConsultativeAdvice(message, resolution.detected_entities!);
       send("clarification", {
         code: resolution.code,
         error: resolution.error,
-        ask_user: resolution.ask_user,
+        ask_user: customAdvice || resolution.ask_user,
         missing_fields: resolution.missing_fields,
         suggestions: resolution.suggestions,
         detected_entities: resolution.detected_entities,

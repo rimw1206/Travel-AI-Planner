@@ -9,6 +9,7 @@
  */
 
 import { CITY_ALIASES, KNOWN_OTHER_DESTINATIONS } from "./intentAgent";
+import { callLLM } from "../llmService";
 
 export interface ResolutionResult {
   status: "VALID" | "AMBIGUOUS";
@@ -227,4 +228,36 @@ export function resolveInputIntent(
     },
     detected_entities,
   };
+}
+
+/**
+ * Sử dụng LLM như một Chuyên gia tư vấn du lịch (Travel Advisor)
+ * để giải thích lý do thực tế & đưa ra lời khuyên định hướng khi khách nhập mâu thuẫn.
+ */
+export async function generateConsultativeAdvice(
+  message: string,
+  detected: { cities: string[]; days: number[]; people: string[] }
+): Promise<string> {
+  try {
+    const prompt = `Bạn là Chuyên gia tư vấn du lịch am hiểu sâu sắc về địa lý và trải nghiệm du lịch.
+Du khách đang gửi một yêu cầu chứa nhiều phương án mâu thuẫn:
+"${message}"
+Các thông tin đã phát hiện:
+- Điểm đến: ${detected.cities.join(", ") || "(chưa rõ)"}
+- Số ngày: ${detected.days.map((d) => `${d} ngày`).join(", ") || "(chưa rõ)"}
+- Số người: ${detected.people.join(", ") || "(chưa rõ)"}
+
+Hãy viết một lời tư vấn ngắn gọn, ấm áp và chuyên nghiệp (khoảng 2-3 câu, tối đa 65 từ):
+- Phân tích thực tế địa lý/thời gian (vì sao không nên dồn ép quá nhiều thành phố cách xa nhau hoặc mốc ngày mâu thuẫn trong 1 chuyến).
+- Khuyên du khách nên chọn 1 điểm đến và số ngày cốt lõi để chuyến đi có chiều sâu và thảnh thơi nhất.
+CHỈ trả về lời tư vấn dạng văn bản thuần, không dùng Markdown tiêu đề, không xưng hô rườm rà.`;
+
+    const advice = await callLLM(prompt);
+    if (advice && advice.trim().length >= 25) {
+      return advice.trim().replace(/^["']|["']$/g, "");
+    }
+  } catch {
+    // LLM offline -> fallback static
+  }
+  return "";
 }

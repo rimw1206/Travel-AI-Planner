@@ -302,6 +302,8 @@ function sanitizeDraftPlan(
 // ============================================================
 
 export interface RepairResult {
+  title?: string;
+  overviewStory?: string;
   days: FinalDay[];
   hotel?: Place | null;
   accommodation?: AccommodationInfo | null;
@@ -577,6 +579,8 @@ export function validateAndRepair(
           slot: slotDef.slot,
           placeId: place.id,
           note: finalNote,
+          rationale: assignment?.rationale || (filledBy === "backend_fallback" ? `Địa điểm phù hợp với phong cách ${intent.vibe} tại ${intent.city}` : undefined),
+          experienceTip: assignment?.experienceTip,
           filledBy,
           costVnd: (place.avgPriceVnd || 0) * intent.people,
           place: {
@@ -598,6 +602,7 @@ export function validateAndRepair(
     finalDays.push({
       dayIndex: template.dayIndex,
       theme: rawDay?.theme || `Ngày ${template.dayIndex}`,
+      pacingSummary: rawDay?.pacingSummary,
       activities,
       estimatedCost: activities.reduce(
         (sum, a) => sum + (a.place.avgPriceVnd || 0) * intent.people,
@@ -891,6 +896,8 @@ export function validateAndRepair(
       : "confirmed";
 
   return {
+    title: draft.title,
+    overviewStory: draft.overviewStory,
     days: finalDays,
     hotel: isGeoConflict ? null : selectedHotel,
     accommodation,

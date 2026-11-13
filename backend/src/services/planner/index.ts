@@ -198,6 +198,7 @@ export async function generateTripPlan(req: TripRequest): Promise<PlannerResult>
     },
     itinerary: {
       title: draftPlan.title || `Chuyến đi ${intent.city}`,
+      overviewStory: draftPlan.overviewStory,
       hotel: hotel || null,
       accommodation: accommodation || null,
       days: optimizedDays,

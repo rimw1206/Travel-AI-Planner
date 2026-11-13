@@ -110,10 +110,13 @@ export interface LLMSlotAssignment {
   slot: string;
   placeId: string;
   note: string;
+  rationale?: string;
+  experienceTip?: string;
 }
 
 export interface LLMResponse {
   title: string;
+  overviewStory?: string;
   thoughtProcess?: {
     intentAnalysis?: string;
     selfReviewNotes?: string;
@@ -121,6 +124,7 @@ export interface LLMResponse {
   days: Array<{
     dayIndex: number;
     theme: string;
+    pacingSummary?: string;
     assignments: LLMSlotAssignment[];
   }>;
   usedPlaceIds?: string[];
@@ -183,6 +187,8 @@ export interface FinalActivity {
   slot: SlotType;
   placeId: string;
   note: string;
+  rationale?: string;
+  experienceTip?: string;
   filledBy: "llm" | "backend_fallback";
   /** Canonical cost for the entire party. */
   costVnd: number;
@@ -244,6 +250,7 @@ export interface DayRouteInfo {
 export interface FinalDay {
   dayIndex: number;
   theme: string;
+  pacingSummary?: string;
   activities: FinalActivity[];
   estimatedCost: number;
   route?: DayRouteInfo;
@@ -298,6 +305,7 @@ export interface PlannerResult {
   };
   itinerary: {
     title: string;
+    overviewStory?: string;
     hotel?: Place | null;
     accommodation?: AccommodationInfo | null;
     days: FinalDay[];
