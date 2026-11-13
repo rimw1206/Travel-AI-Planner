@@ -56,7 +56,13 @@ function getGeminiModel() {
   if (geminiModel) return geminiModel;
   if (!GEMINI_KEY) return null;
   const genAI = new GoogleGenerativeAI(GEMINI_KEY);
-  geminiModel = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
+  geminiModel = genAI.getGenerativeModel({
+    model: "gemini-2.0-flash",
+    generationConfig: {
+      maxOutputTokens: 8192,
+      temperature: 0.4,
+    },
+  });
   return geminiModel;
 }
 

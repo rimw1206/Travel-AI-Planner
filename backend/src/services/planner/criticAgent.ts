@@ -15,6 +15,7 @@ import {
   CriticIssue,
   CriticResponse,
 } from "./types";
+import { resolvePlaceFromAssignment } from "./repairEngine";
 
 export async function runCritic(
   userMessage: string,
@@ -28,8 +29,6 @@ export async function runCritic(
     ...pool.cafeAndSnacks,
     ...pool.attractions,
   ];
-  const lookup = new Map<string, Place>();
-  for (const p of allPool) lookup.set(p.id, p);
 
   const draftContext = draft.days
     .map((d) => {
@@ -37,8 +36,8 @@ export async function runCritic(
         `Day ${d.dayIndex}:\n` +
         d.assignments
           .map((a) => {
-            const p = lookup.get(a.placeId);
-            return `  [${a.slot}] ID:${a.placeId} | Name: ${p?.name || "UNKNOWN"} | Tags: [${p?.tags.join(",") || ""}] | Note: "${a.note}"`;
+            const p = resolvePlaceFromAssignment(a, allPool);
+            return `  [${a.slot}] ID:${p?.id || a.placeId} | Name: ${p?.name || "UNKNOWN"} | Tags: [${p?.tags.join(",") || ""}] | Note: "${a.note}"`;
           })
           .join("\n")
       );

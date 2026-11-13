@@ -91,19 +91,13 @@ export async function runPlanner(
       const slotList = t.slots
         .map(
           (s) =>
-            `        {
-          "slot": "${s.slot}",
-          "placeId": "COPY_EXACT_ID_FROM_POOL",
-          "note": "Tên hoạt động hoặc món ăn nổi bật",
-          "rationale": "Lý do vì sao địa điểm này phù hợp với gu, cảm xúc hoặc nhu cầu của khách vào thời điểm này",
-          "experienceTip": "Mẹo trải nghiệm thực tế (món nên thử, góc ngồi đẹp, thời điểm lý tưởng)"
-        }`
+            `        { "slot": "${s.slot}", "placeId": "ID hoặc tên địa điểm từ pool", "note": "Tên món/hoạt động", "rationale": "Lý do chọn súc tích (~10-15 từ)", "experienceTip": "Mẹo trải nghiệm thực tế (~10-15 từ)" }`
         )
         .join(",\n");
       return `    {
       "dayIndex": ${t.dayIndex},
-      "theme": "Chủ đề mang tính nghệ thuật của Ngày ${t.dayIndex}",
-      "pacingSummary": "Nhịp điệu của ngày (ví dụ: 'Khởi động thư thái ngắm sương sớm, chiều khám phá văn hóa')",
+      "theme": "Chủ đề nghệ thuật của Ngày ${t.dayIndex}",
+      "pacingSummary": "Nhịp điệu của ngày (1 câu)",
       "assignments": [\n${slotList}\n      ]
     }`;
     })
@@ -136,12 +130,13 @@ ${slotDesc}
    - Đặt chủ đề từng ngày ("theme") và nhịp điệu ("pacingSummary") để chuyến đi không bị vội vã.
 2. THUYẾT MINH LÝ DO & MẸO TRẢI NGHIỆM (REASONING & TIPS):
    - Với mỗi điểm đến trong "assignments", viết rõ:
-     + "rationale": Giải thích lý do vì sao bạn chọn điểm này cho du khách (liên kết với sở thích, phong cách hay thời điểm trong ngày).
-     + "experienceTip": 1 bí kíp thực tế (món ăn đặc sắc nên thử, thời điểm ánh sáng đẹp nhất, góc ngồi ngắm cảnh).
-3. ĐẢM BẢO TÍNH KHẢ THI (GROUNDING):
-   - "placeId": Chọn chính xác ID từ Candidate Pool tương ứng với từng slot (breakfast/snack từ CAFE_SNACK; lunch/dinner từ MAIN_DINING; hoạt động từ ATTRACTIONS).
+     + "rationale": 1 câu súc tích (~10-15 từ) giải thích lý do vì sao bạn chọn điểm này cho du khách (liên kết với sở thích, phong cách hay thời điểm trong ngày).
+     + "experienceTip": 1 bí kíp thực tế ngắn (~10-15 từ) (món ăn đặc sắc nên thử, thời điểm ánh sáng đẹp nhất, góc ngồi ngắm cảnh).
+3. ĐẢM BẢO TÍNH KHẢ THI (GROUNDING & RULES):
+   - "placeId": Điền ID (ví dụ cl...) HOẶC tên chính xác của địa điểm từ Candidate Pool tương ứng với từng slot (breakfast/snack từ CAFE_SNACK; lunch/dinner từ MAIN_DINING; hoạt động từ ATTRACTIONS).
    - Tôn trọng nhãn [Khung giờ vàng: Sáng/Chiều/Tối] để tối ưu trải nghiệm của du khách.
    - Không lặp lại cùng một quán ăn hay điểm tham quan trong suốt chuyến đi (trừ trường hợp du khách yêu cầu lặp lại).
+   - BẮT BUỘC sinh đầy đủ toàn bộ ${intent.days} ngày (từ Ngày 1 đến Ngày ${intent.days}) trong mảng "days", tuyệt đối không được dừng hay bỏ sót ngày nào.
 
 ═══ ĐỊNH DẠNG ĐẦU RA (CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ, ĐỦ ${intent.days} NGÀY) ═══
 {
