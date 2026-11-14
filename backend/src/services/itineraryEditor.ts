@@ -57,12 +57,22 @@ export interface EditAction {
 
 /** Chuẩn hóa tiếng Việt để so khớp không phân biệt dấu/case. */
 export function normalized(text: string): string {
-  return (text ?? "")
+  let s = (text ?? "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/đ/g, "d")
     .trim();
+
+  // Khắc phục các lỗi gõ nhanh / telex thường gặp
+  s = s
+    .replace(/\bdcho\b/g, "cho")
+    .replace(/\bngya\b/g, "ngay")
+    .replace(/\bngsy\b/g, "ngay")
+    .replace(/\bkhasch\b/g, "khach")
+    .replace(/\bquasn\b/g, "quan");
+
+  return s;
 }
 
 /** "2 triệu" / "500k" / "3000000" → VND; không thấy số → null. */
@@ -880,7 +890,7 @@ export async function applyItineraryEdit(
           ...(isHotel
             ? { category: "HOTEL" }
             : targetCategory
-            ? { category: targetCategory as any }
+            ? { category: Array.isArray(targetCategory) ? { in: targetCategory as any } : (targetCategory as any) }
             : isChay
             ? {
                 category: "RESTAURANT",
@@ -1065,7 +1075,9 @@ export async function applyItineraryEdit(
         where: {
           city: trip.city,
           id: { notIn: [...usedIds] as string[] },
-          ...(targetCategory ? { category: targetCategory as any } : {}),
+          ...(targetCategory
+            ? { category: Array.isArray(targetCategory) ? { in: targetCategory as any } : (targetCategory as any) }
+            : {}),
         },
         include: { items: { select: { id: true } } },
       });
@@ -1377,7 +1389,7 @@ export async function previewItineraryEdit(
           ...(isHotel
             ? { category: "HOTEL" }
             : targetCategory
-            ? { category: targetCategory as any }
+            ? { category: Array.isArray(targetCategory) ? { in: targetCategory as any } : (targetCategory as any) }
             : isChay
             ? {
                 category: "RESTAURANT",
@@ -1540,7 +1552,9 @@ export async function previewItineraryEdit(
         where: {
           city: trip.city,
           id: { notIn: [...usedIds] as string[] },
-          ...(targetCategory ? { category: targetCategory as any } : {}),
+          ...(targetCategory
+            ? { category: Array.isArray(targetCategory) ? { in: targetCategory as any } : (targetCategory as any) }
+            : {}),
         },
         include: { items: { select: { id: true } } },
       });

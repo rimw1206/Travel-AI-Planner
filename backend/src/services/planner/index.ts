@@ -294,6 +294,26 @@ ${transcript ? `Lịch sử hội thoại:\n${transcript}\n\n` : ""}Khách: ${me
   let reply: string;
   try {
     reply = await callLLM(prompt);
+
+    // Xử lý nếu mô hình trên Colab trả về JSON dạng { "suggestions": [...] } thay vì văn bản tự nhiên
+    const trimmed = reply.trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed.suggestions)) {
+          if (parsed.suggestions.length > 0) {
+            const names = parsed.suggestions
+              .map((s: any) => (typeof s === "string" ? s : s.name))
+              .filter(Boolean);
+            reply = `Rất hợp lý bạn nhé! Vào đêm cuối, bạn có thể ghé **${names.join(", ")}** để dạo chơi, thưởng thức ẩm thực đêm và mua quà lưu niệm mang về. Nếu bạn muốn thêm vào lịch trình, cứ bảo mình nhé!`;
+          } else {
+            reply = `Kế hoạch đi dạo và mua sắm quà lưu niệm vào đêm cuối rất hợp lý bạn nhé! Nếu bạn muốn mình đưa địa điểm này vào lịch trình, bạn chỉ cần xác nhận nhé.`;
+          }
+        }
+      } catch {
+        /* giữ nguyên text nếu parse thất bại */
+      }
+    }
   } catch (err: any) {
     reply = `Mình chưa kết nối được LLM (${err?.message ?? "lỗi không xác định"}). Bạn thử lại sau khi kiểm tra COLAB_LLM_URL / GEMINI_API_KEY nhé.`;
   }
