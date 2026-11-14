@@ -16,6 +16,7 @@ import {
   tripInclude,
   formatItinerarySnapshot,
   isIncompleteTemporalMessage,
+  isQuestionOrConsultation,
 } from "../services/itineraryEditor";
 import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middleware/auth";
 import { cityFromMessage, detectAnyCityCandidate } from "../services/planner/intentAgent";
@@ -677,7 +678,7 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
       // B. Phân loại ý định tin nhắn mới qua Tool-Calling Agent với Itinerary Snapshot:
       const itinerarySnapshot = formatItinerarySnapshot(trip);
       const action = await classifyEditIntent(effectiveMessage, history, itinerarySnapshot);
-      if (pendingAction && isCorrectionOrRejection && !isPureRejection) {
+      if (action.action !== "NONE" && pendingAction && isCorrectionOrRejection && !isPureRejection) {
         // Kế thừa ngữ cảnh (Context Memory): nếu câu mới là câu đính chính thì giữ lại slot đang sửa (TRỪ KHI pendingAction cũ là ADJUST_BUDGET nhầm lẫn)
         const explicitDayInMsg = (message || "").match(/ngay\s*(\d{1,2})/i);
         if (explicitDayInMsg) {
@@ -685,7 +686,9 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         } else if (!action.dayIndex && pendingAction.dayIndex && pendingAction.action !== "ADJUST_BUDGET") {
           action.dayIndex = pendingAction.dayIndex;
         }
-        if (pendingAction.action !== "ADJUST_BUDGET") {
+        // Chỉ kế thừa target nếu người dùng không nhắc tới một địa điểm hoặc phân loại khác (như chợ đêm, cafe, tham quan)
+        const isSwitchingCategoryOrPlace = /cho dem|cho\b|ho xuan huong|quang truong|thac|chua|bao tang|vuon hoa|lang biang|cafe|ca phe|an|quan|lau|nuong/.test(normMsg);
+        if (!isSwitchingCategoryOrPlace && pendingAction.action !== "ADJUST_BUDGET") {
           if ((!action.target || action.target === "bất kỳ" || action.targetSelectionMode === "any_compatible") && pendingAction.target) {
             action.target = pendingAction.target;
           }

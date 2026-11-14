@@ -78,6 +78,47 @@ export function parseVnd(message: string): number | null {
   return null;
 }
 
+/**
+ * Kiểm tra câu nói có phải là câu hỏi thông tin, xin lời khuyên / tư vấn
+ * hay hỏi về tính năng hệ thống (không phải là lệnh chỉnh sửa lịch trình).
+ */
+export function isQuestionOrConsultation(message: string): boolean {
+  const norm = normalized(message);
+
+  // 1. Câu hỏi xin lời khuyên / đánh giá tính hợp lý (Consultative Advice)
+  // VD: "có hợp lý không nhỉ", "có nên đi chợ đêm không", "nên đi đâu", "ăn gì ngon"
+  if (/(?:co\s+hop\s+ly\s+khong|hop\s+ly\s+khong|co\s+nen\b|nen\s+di\b|nen\s+an\b|nen\s+o\b|on\s+khong|co\s+on\s+khong|co\s+phu\s+hop\s+khong|phu\s+hop\s+khong)/i.test(norm)) {
+    return true;
+  }
+
+  // 2. Câu hỏi thông tin / kiến thức / địa lý / thời tiết / giá cả (Informational Query)
+  // VD: "đà lạt ở miền nào vậy", "thời tiết đà lạt thế nào", "mấy giờ chợ đêm mở cửa", "giá vé bao nhiêu"
+  if (/(?:o\s+mien\s+nao|mien\s+nao\s+vay|mien\s+nao\b|o\s+dau\s+vay|o\s+dau\b|thoi\s+tiet|khi\s+hau|may\s+gio|bao\s+nhieu\s+tien|gia\s+ve|gia\s+ca|bao\s+xa|cach\s+bao\s+xa|la\s+gi|la\s+ai|the\s+nao|ra\s+sao|tai\s+sao|vi\s+sao)\b/i.test(norm)) {
+    return true;
+  }
+
+  // 3. Câu hỏi về khả năng / tính năng hệ thống (Feature / Capability Inquiry)
+  // VD: "đổi hết toàn bộ lịch trình thành đà nẵng được không", "có đổi sang đà nẵng được không", "làm sao để..."
+  if (/(?:duoc\s+khong|co\s+duoc\s+khong|duoc\s+chu|co\s+the\s+khong|lam\s+sao\s+de|co\s+chuc\s+nang|co\s+ho\s+tro)\b/i.test(norm)) {
+    if (!/^(?:duoc|duoc nhe|duoc roi|ok|dong y)$/i.test(norm)) {
+      return true;
+    }
+  }
+
+  // 4. Câu hỏi xin gợi ý chung chung (Open-ended inquiry)
+  // VD: "có gì vui không", "có gì ngon", "gợi ý vài quán", "cho mình hỏi", "tư vấn giúp"
+  if (/(?:co\s+gi\s+vui|co\s+gi\s+ngon|co\s+gi\s+dep|cho\s+minh\s+hoi|tu\s+van\s+giup|cho\s+loi\s+khuyen|xin\s+y\s+kien)/i.test(norm)) {
+    return true;
+  }
+
+  // 5. Câu chào hỏi / cảm ơn đơn thuần
+  if (/^(?:chao|xin chao|hello|hi|alo|cam on|thanks|thank you|ok ban|hay qua|tuyet voi)[.!?,]?$/i.test(norm)) {
+    return true;
+  }
+
+  return false;
+}
+
 /** Kiểm tra câu nói chỉ chứa mốc thời gian / từ đệm lấp lửng mà chưa có địa điểm hoặc hành động cụ thể */
 export function isIncompleteTemporalMessage(message: string): boolean {
   const norm = normalized(message);
@@ -209,7 +250,12 @@ export async function classifyEditIntent(
   history: Array<{ role: string; content: string }> = [],
   itinerarySnapshot?: string
 ): Promise<EditAction> {
-  // Nếu câu nói chỉ chứa mốc thời gian dở dang mà chưa nêu địa điểm/hoạt động cụ thể (VD: "chắc đêm ngày cuối", "ngày 2", "buổi trưa")
+  // 1. Nếu là câu hỏi thông tin, tư vấn, hoặc chào hỏi -> KHÔNG can thiệp lịch trình (trả về NONE)
+  if (isQuestionOrConsultation(message)) {
+    return { action: "NONE" };
+  }
+
+  // 2. Nếu câu nói chỉ chứa mốc thời gian dở dang mà chưa nêu địa điểm/hoạt động cụ thể (VD: "chắc đêm ngày cuối", "ngày 2", "buổi trưa")
   // -> Trả về NONE để hệ thống hỏi lại du khách, tuyệt đối không tự bịa đặt hoạt động.
   if (isIncompleteTemporalMessage(message)) {
     return { action: "NONE" };
@@ -217,6 +263,13 @@ export async function classifyEditIntent(
 
   const maxDaysMatch = itinerarySnapshot?.match(/THỜI LƯỢNG:\s*(\d+)\s*ngày/i);
   const maxDays = maxDaysMatch ? parseInt(maxDaysMatch[1], 10) : 3;
+
+  // 3. High-Confidence Rule Matching:
+  // Nếu câu nói đã có ý định chỉnh sửa rõ ràng (vd: muốn đi chợ đêm, đổi món, đổi khách sạn, xóa điểm...)
+  const ruleAction = classifyByRules(message, maxDays);
+  if (ruleAction.action !== "NONE") {
+    return ruleAction;
+  }
 
   try {
     const recent = history.slice(-4).map((h) => `${h.role}: ${h.content}`).join("\n");
@@ -807,7 +860,11 @@ export async function applyItineraryEdit(
       // Ưu tiên category hint từ chính action.replacement hoặc Schema LLM trước
       const ownCategory = cand.category || cand.place?.category || null;
       const isCandRestaurant = ownCategory === "RESTAURANT";
-      const isHotel = action.targetCategory === "HOTEL" || action.replacementCategory === "HOTEL" || ownCategory === "HOTEL" || /khach san|hotel|homestay|resort|nha nghi/.test(replNorm) || /khach san|hotel|homestay|resort|nha nghi/.test(normalized(target));
+      const isHotel =
+        (action.targetCategory === "HOTEL" && (!action.replacementCategory || action.replacementCategory === "HOTEL")) ||
+        action.replacementCategory === "HOTEL" ||
+        /khach san|hotel|homestay|resort|nha nghi/.test(replNorm) ||
+        /khach san|hotel|homestay|resort|nha nghi/.test(normalized(target));
       const hint = isHotel
         ? "HOTEL"
         : (action.replacementCategory || (categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined)));
@@ -1300,7 +1357,11 @@ export async function previewItineraryEdit(
       // Ưu tiên category hint từ chính action.replacement hoặc Schema LLM trước
       const ownCategory = cand.category || cand.place?.category || null;
       const isCandRestaurant = ownCategory === "RESTAURANT";
-      const isHotel = action.targetCategory === "HOTEL" || action.replacementCategory === "HOTEL" || ownCategory === "HOTEL" || /khach san|hotel|homestay|resort|nha nghi/.test(replNorm) || /khach san|hotel|homestay|resort|nha nghi/.test(normalized(target));
+      const isHotel =
+        (action.targetCategory === "HOTEL" && (!action.replacementCategory || action.replacementCategory === "HOTEL")) ||
+        action.replacementCategory === "HOTEL" ||
+        /khach san|hotel|homestay|resort|nha nghi/.test(replNorm) ||
+        /khach san|hotel|homestay|resort|nha nghi/.test(normalized(target));
       const hint = isHotel
         ? "HOTEL"
         : (action.replacementCategory || (categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined)));
