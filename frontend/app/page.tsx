@@ -38,7 +38,12 @@ import {
   IconChevronDown,
   IconChevronUp,
 } from "../components/Icons";
-import { EXAMPLE_PROMPTS, MOCK_PLANNER_RESULT } from "../lib/mock";
+import {
+  EXAMPLE_PROMPTS,
+  MOCK_PLANNER_RESULT,
+  SCENARIO_PROMPTS,
+  CITY_CONTEXT_TAGS,
+} from "../lib/mock";
 import { apiFetch, useAuth } from "../lib/auth";
 import { formatVND } from "../lib/format";
 import type {
@@ -88,12 +93,65 @@ export default function HomePage() {
   const { user } = useAuth();
   const [message, setMessage] = useState(EXAMPLE_PROMPTS[0]);
 
-  function handleAppendTag(tag: string) {
+  // Nhận diện thành phố hiện tại đang có trong prompt của người dùng
+  const currentCity = useMemo(() => {
+    const norm = message.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+    for (const c of QUICK_OPTIONS.cities) {
+      const cNorm = c.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+      if (norm.includes(cNorm)) return c;
+    }
+    return null;
+  }, [message]);
+
+  /** Chèn / thay thế tham số thông minh theo ngữ cảnh thay vì nối chuỗi cơ học */
+  function handleSmartInsert(type: "city" | "days" | "people" | "interest", value: string) {
     setMessage((prev) => {
-      const trimmed = prev.trim();
-      if (!trimmed) return tag;
-      if (trimmed.toLowerCase().includes(tag.toLowerCase())) return trimmed;
-      return `${trimmed}, ${tag}`;
+      let trimmed = prev.trim();
+      if (!trimmed) {
+        if (type === "city") return `${value} 3 ngày 2 đêm, 2 người, thích khám phá và ẩm thực`;
+        if (type === "days") return `Đà Lạt ${value}, 2 người, thích chill`;
+        if (type === "people") return `Đà Lạt 3 ngày 2 đêm, ${value}, thích ẩm thực`;
+        return `Đà Lạt 3 ngày 2 đêm, thích ${value.toLowerCase()}`;
+      }
+
+      if (type === "city") {
+        for (const c of QUICK_OPTIONS.cities) {
+          const regex = new RegExp(`\\b${c}\\b`, "i");
+          if (regex.test(trimmed)) {
+            return trimmed.replace(regex, value);
+          }
+        }
+        if (/(?:\d+\s*(?:ngày|ngay|n\b))/i.test(trimmed)) {
+          return `${value} ${trimmed}`;
+        }
+        return `${trimmed}, ${value}`;
+      }
+
+      if (type === "days") {
+        const dayPattern = /(?:\d+\s*(?:ngày|ngay)(?:\s*\d+\s*(?:đêm|dem))?|\d+n\d+[đd]|\d+\s*(?:ngày|ngay|n\b))/i;
+        if (dayPattern.test(trimmed)) {
+          return trimmed.replace(dayPattern, value);
+        }
+        return `${trimmed}, ${value}`;
+      }
+
+      if (type === "people") {
+        const peoplePattern = /(?:\d+\s*(?:người|nguoi|đứa|dua|bạn|ban|khách|khach|pax)|gia đình(?:\s*\d+\s*người)?|cặp đôi|hai vợ chồng|2 vợ chồng|2 vc)/i;
+        if (peoplePattern.test(trimmed)) {
+          return trimmed.replace(peoplePattern, value);
+        }
+        return `${trimmed}, ${value}`;
+      }
+
+      if (type === "interest") {
+        const cleanTag = value.replace(/^[\p{Emoji}\s]+/u, "").trim();
+        if (trimmed.toLowerCase().includes(cleanTag.toLowerCase())) {
+          return trimmed;
+        }
+        return `${trimmed}, thích ${cleanTag.toLowerCase()}`;
+      }
+
+      return trimmed;
     });
   }
 
@@ -907,6 +965,28 @@ export default function HomePage() {
           {/* Khung nhập liệu thông minh */}
           <div className="mx-auto mt-7 max-w-3xl">
             <div className="card p-4 sm:p-5 shadow-lift border-slate-200">
+              {/* Kịch bản du lịch mẫu */}
+              <div className="mb-3 flex items-center gap-1.5 overflow-x-auto pb-1.5 no-scrollbar text-xs">
+                <span className="shrink-0 text-slate-500 font-semibold mr-1 flex items-center gap-1">
+                  <IconSparkles size={13} className="text-brand-600" /> Kịch bản mẫu:
+                </span>
+                {SCENARIO_PROMPTS.map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    onClick={() => setMessage(sc.prompt)}
+                    className={`shrink-0 rounded-full border px-2.5 py-1 text-[11.5px] font-semibold transition-all ${
+                      message === sc.prompt
+                        ? "border-brand-500 bg-brand-50 text-brand-700 shadow-2xs"
+                        : "border-slate-200 bg-slate-50/80 text-slate-700 hover:border-slate-300 hover:bg-white"
+                    }`}
+                    title={sc.prompt}
+                  >
+                    {sc.badge}
+                  </button>
+                ))}
+              </div>
+
               <div className="mb-2 flex items-center justify-between text-xs text-slate-500">
                 <span className="flex items-center gap-1.5 font-medium text-slate-700">
                   <span className="text-brand-600">✨</span>
@@ -936,28 +1016,56 @@ export default function HomePage() {
                   }
                 }}
                 rows={3}
-                placeholder="Ví dụ: Đà Lạt 3 ngày 2 đêm, 2 người, ngân sách 5 triệu, thích cà phê chill và ngắm thiên nhiên..."
+                placeholder="Ví dụ: Đà Lạt 3 ngày 2 đêm, 2 người, ngân sách 5 triệu, thích cà phê chill ngắm đồi thông và săn mây Cầu Đất..."
                 className="w-full resize-none border-0 bg-transparent px-1 py-1 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
               />
 
               {/* Các thẻ chọn nhanh gợi ý */}
-              <div className="border-t border-slate-100 pt-3 pb-1 space-y-2 text-xs">
+              <div className="border-t border-slate-100 pt-3 pb-1 space-y-2.5 text-xs">
+                {/* 1. Điểm đến */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-slate-500 font-medium mr-1 flex items-center gap-1">
                     <IconPin size={12} /> Điểm đến:
                   </span>
-                  {QUICK_OPTIONS.cities.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => handleAppendTag(c)}
-                      className="rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2.5 py-1 text-slate-700 font-medium transition-all"
-                    >
-                      {c}
-                    </button>
-                  ))}
+                  {QUICK_OPTIONS.cities.map((c) => {
+                    const isCurrent = currentCity === c;
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => handleSmartInsert("city", c)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-all ${
+                          isCurrent
+                            ? "border-brand-600 bg-brand-600 text-white shadow-2xs ring-2 ring-brand-500/20"
+                            : "border-slate-200 bg-slate-50/80 text-slate-700 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700"
+                        }`}
+                      >
+                        {c}
+                      </button>
+                    );
+                  })}
                 </div>
 
+                {/* 2. Gợi ý điểm nhấn & đặc sản động theo thành phố */}
+                {currentCity && CITY_CONTEXT_TAGS[currentCity] && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-brand-200/80 bg-gradient-to-r from-brand-50/90 via-amber-50/40 to-white p-2.5 shadow-2xs">
+                    <span className="text-brand-800 font-semibold mr-1 flex items-center gap-1 text-[11.5px]">
+                      ✨ Điểm nhấn tại {currentCity}:
+                    </span>
+                    {CITY_CONTEXT_TAGS[currentCity].map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => handleSmartInsert("interest", tag)}
+                        className="rounded-lg border border-brand-200 bg-white hover:bg-brand-600 hover:text-white px-2.5 py-1 text-brand-900 font-medium transition-all text-xs shadow-2xs"
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* 3. Thời gian */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-slate-500 font-medium mr-1 flex items-center gap-1">
                     <IconCalendar size={12} /> Thời gian:
@@ -966,7 +1074,7 @@ export default function HomePage() {
                     <button
                       key={d}
                       type="button"
-                      onClick={() => handleAppendTag(d)}
+                      onClick={() => handleSmartInsert("days", d)}
                       className="rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2.5 py-1 text-slate-700 font-medium transition-all"
                     >
                       {d}
@@ -974,6 +1082,7 @@ export default function HomePage() {
                   ))}
                 </div>
 
+                {/* 4. Số người */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-slate-500 font-medium mr-1 flex items-center gap-1">
                     <IconUsers size={12} /> Số người:
@@ -982,7 +1091,7 @@ export default function HomePage() {
                     <button
                       key={p}
                       type="button"
-                      onClick={() => handleAppendTag(p)}
+                      onClick={() => handleSmartInsert("people", p)}
                       className="rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2.5 py-1 text-slate-700 font-medium transition-all"
                     >
                       {p}
@@ -990,6 +1099,7 @@ export default function HomePage() {
                   ))}
                 </div>
 
+                {/* 5. Sở thích chung */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-slate-500 font-medium mr-1 flex items-center gap-1">
                     <IconTag size={12} /> Sở thích:
@@ -998,7 +1108,7 @@ export default function HomePage() {
                     <button
                       key={it}
                       type="button"
-                      onClick={() => handleAppendTag(`thích ${it.toLowerCase()}`)}
+                      onClick={() => handleSmartInsert("interest", it)}
                       className="rounded-lg border border-slate-200 bg-slate-50/80 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 px-2.5 py-1 text-slate-700 font-medium transition-all"
                     >
                       {it}
@@ -1980,8 +2090,11 @@ function adaptPlan(res: ApiPlannerResponse, message: string): PlannerResult {
       : intent.budget === "high"
         ? 3000000
         : 1500000;
+  // Ưu tiên ngân sách thực tế người dùng đã chỉ định (VD: 5 triệu, 4 củ, 12tr)
   const targetBudget =
-    perPersonDaily * (intent.people || 1) * (intent.days || 1);
+    intent.targetBudgetVnd && intent.targetBudgetVnd > 0
+      ? intent.targetBudgetVnd
+      : perPersonDaily * (intent.people || 1) * (intent.days || 1);
   const isBudgetIncomplete = itinerary.budgetStatus === "incomplete";
   const isOver = !isBudgetIncomplete && intent.budget !== "high" && total > targetBudget;
 

@@ -40,6 +40,7 @@ export interface ExtractedIntent {
   days: number;
   people: number;
   budget: "low" | "medium" | "high";
+  targetBudgetVnd?: number | null;
   interests: string[];
   mealPreferences: {
     breakfast: string[];

@@ -65,6 +65,7 @@ export async function generateTripPlan(req: TripRequest): Promise<PlannerResult>
     budget: (req.budget && ["low", "medium", "high"].includes(req.budget)
       ? req.budget
       : rawIntent.budget) as "low" | "medium" | "high",
+    targetBudgetVnd: rawIntent.targetBudgetVnd || null,
     interests: req.interests || rawIntent.interests,
     mustVisitPlaces: rawIntent.mustVisitPlaces || [],
     dietaryRestrictions: rawIntent.dietaryRestrictions || [],

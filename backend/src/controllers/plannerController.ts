@@ -18,8 +18,16 @@ import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middlewar
 import { cityFromMessage, detectAnyCityCandidate } from "../services/planner/intentAgent";
 import { getSystemSettings } from "../services/settingsService";
 
-/** Regex chốt chặn số ngày — GIỐNG hệt frontend (page.tsx) để không lệch khi sửa. */
-export const DAY_COUNT_RE = /(\d+)\s*(?:ngày|ngay|đêm|dem|n\b)/i;
+/** Regex chốt chặn số ngày — hỗ trợ cả "2 ngày", "3 ngày 2 đêm", "2n1đ", "3n2d", "2n". */
+export const DAY_COUNT_RE = /(?:(\d+)\s*(?:ngày|ngay|đêm|dem|n\b)|(\d+)\s*n\s*\d+\s*[đd])/i;
+
+export function parseDaysFromMessage(message: string): number | null {
+  const match = message.match(DAY_COUNT_RE);
+  if (!match) return null;
+  const daysStr = match[1] || match[2];
+  const d = parseInt(daysStr, 10);
+  return isNaN(d) || d <= 0 ? null : d;
+}
 
 /** Danh sách các thành phố hệ thống đã có dữ liệu mẫu sẵn sàng */
 export const SUPPORTED_CITIES = [
@@ -145,9 +153,7 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
 
     // 4. Kiểm tra giới hạn số ngày tối đa (theo cấu hình hệ thống)
     const settings = await getSystemSettings();
-    const finalDays =
-      explicitDays ||
-      (message.match(DAY_COUNT_RE) ? parseInt(message.match(DAY_COUNT_RE)![1], 10) : 1);
+    const finalDays = explicitDays || parseDaysFromMessage(message) || 1;
 
     if (finalDays > settings.maxDays) {
       return res.status(422).json({
@@ -180,7 +186,7 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
         city: result.intent.city,
         days: result.intent.days,
         people: result.intent.people,
-        totalBudgetVnd: result.itinerary.totalCost || null,
+        totalBudgetVnd: result.intent.targetBudgetVnd || result.itinerary.totalCost || null,
         userId: ownerId,
         itineraryDays: {
           create: result.itinerary.days.map((day) => ({

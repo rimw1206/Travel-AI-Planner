@@ -49,6 +49,7 @@ export interface ExtractedIntent {
   days: number;
   people: number;
   budget: "low" | "medium" | "high";
+  targetBudgetVnd?: number | null; // Ngân sách bằng VND thực tế bóc tách được (VD: 5.000.000đ từ "5 củ", "5tr")
   interests: string[];
   mealPreferences: StructuredMeals;
   activityPreferences: StructuredActivities;
