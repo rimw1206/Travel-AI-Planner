@@ -15,6 +15,7 @@ import {
   previewItineraryEdit,
   tripInclude,
   formatItinerarySnapshot,
+  isIncompleteTemporalMessage,
 } from "../services/itineraryEditor";
 import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middleware/auth";
 import { cityFromMessage, detectAnyCityCandidate } from "../services/planner/intentAgent";
@@ -717,6 +718,26 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
             requiresConfirmation: true,
             pendingAction: preview.action,
             summary: preview.summary,
+            timestamp: new Date().toISOString(),
+          },
+        });
+      }
+
+      // action === NONE: nếu câu nói dở dang chỉ có mốc thời gian -> chủ động hỏi làm rõ
+      if (isIncompleteTemporalMessage(effectiveMessage)) {
+        const norm = effectiveMessage.toLowerCase();
+        const timeText = /cuoi/.test(norm)
+          ? "đêm ngày cuối"
+          : /dau/.test(norm)
+          ? "ngày đầu"
+          : (norm.match(/ngay\s*\d/i) ? norm.match(/ngay\s*\d/i)![0] : "thời điểm này");
+        return res.json({
+          data: {
+            response: `Bạn muốn sắp xếp hoạt động gì vào ${timeText}? Bạn có thể cho mình biết cụ thể nhé (ví dụ: muốn đi dạo chợ đêm mua quà, ghé quán cafe view đẹp, hay ăn món gì đặc sản?).`,
+            intent: action,
+            applied: false,
+            requiresConfirmation: false,
+            pendingAction: null,
             timestamp: new Date().toISOString(),
           },
         });

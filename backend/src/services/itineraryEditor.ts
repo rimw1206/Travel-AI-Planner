@@ -78,6 +78,25 @@ export function parseVnd(message: string): number | null {
   return null;
 }
 
+/** Kiểm tra câu nói chỉ chứa mốc thời gian / từ đệm lấp lửng mà chưa có địa điểm hoặc hành động cụ thể */
+export function isIncompleteTemporalMessage(message: string): boolean {
+  const norm = normalized(message);
+  // Nếu có từ chỉ địa điểm/hoạt động cụ thể thì không phải câu cụt
+  if (/(?:cho dem|cho\b|cafe|ca phe|khach san|hotel|homestay|resort|quan|lau|nuong|banh|bun|pho|com|chua|thac|ho xuan huong|quang truong|bao tang|dinh|doi|lang biang|vuon hoa|ga da lat)/.test(norm)) {
+    return false;
+  }
+  if (/(?:thay|doi|xoa|bo|bot|them|add|replace|remove|sang|thanh|bang)\b/.test(norm)) {
+    return false;
+  }
+  const stripped = norm
+    .replace(/\b(chac|chac la|tinh|du dinh|se|co the|nhi|nhe|ha|a|oi|da|vang|u|uh|thi|sao|nhu the nao|di|den|toi|mua|an|uong)\b/g, " ")
+    .replace(/\b(ngay\s*\d{1,2}|ngay\s*cuoi|hom\s*cuoi|ngay\s*ve|dem\s*cuoi|toi\s*cuoi|ngay\s*dau|hom\s*dau|dem\s*dau|buoi\s*sang|buoi\s*trua|buoi\s*chieu|buoi\s*toi|dem|toi|sang|trua|chieu|ngay|hom)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return stripped.length <= 2;
+}
+
 /** Số ngày/ngày trong lời nhắn: "ngày 2" → 2, "ngày cuối" / "đêm cuối" → maxDays, "ngày đầu" → 1. */
 function dayIndexFrom(message: string, maxDays: number = 3): number | undefined {
   const norm = normalized(message);
@@ -190,6 +209,12 @@ export async function classifyEditIntent(
   history: Array<{ role: string; content: string }> = [],
   itinerarySnapshot?: string
 ): Promise<EditAction> {
+  // Nếu câu nói chỉ chứa mốc thời gian dở dang mà chưa nêu địa điểm/hoạt động cụ thể (VD: "chắc đêm ngày cuối", "ngày 2", "buổi trưa")
+  // -> Trả về NONE để hệ thống hỏi lại du khách, tuyệt đối không tự bịa đặt hoạt động.
+  if (isIncompleteTemporalMessage(message)) {
+    return { action: "NONE" };
+  }
+
   const maxDaysMatch = itinerarySnapshot?.match(/THỜI LƯỢNG:\s*(\d+)\s*ngày/i);
   const maxDays = maxDaysMatch ? parseInt(maxDaysMatch[1], 10) : 3;
 
@@ -200,25 +225,25 @@ Nhiệm vụ: Bạn được cấp quyền XEM LỊCH TRÌNH THỰC TẾ và B�
 
 ═══ BỘ CÔNG CỤ (TOOLS) BẠN CÓ QUYỀN GỌI ═══
 1. propose_replace:
-   Dùng khi người dùng muốn đổi/thay một hoạt động, HOẶC khi người dùng nêu ý định/nguyện vọng muốn đi đâu đó trong một buổi/ngày cụ thể (VD: "chắc đêm ngày cuối đi chợ đêm", "tối mai đi dạo hồ", "trưa ăn lẩu bò").
+   Dùng khi người dùng muốn đổi/thay một hoạt động, hoặc khi người dùng nêu nguyện vọng muốn đi/ăn/ghé điểm cụ thể trong một buổi/ngày.
    - targetItemId: ID chính xác của hoạt động bị thay (lấy từ [ID: ...] trong Lịch trình bên dưới).
    - targetName: Tên hoạt động bị thay.
    - dayIndex: Ngày chứa hoạt động (1, 2, ...).
    - searchCriteria:
      + category: "HOTEL" | "RESTAURANT" | "ATTRACTION" | "ACTIVITY". (LƯU Ý: Nếu thay quán ăn thì category BẮT BUỘC là RESTAURANT, tuyệt đối không lấy ATTRACTION).
-     + query: Điểm đến mới mong muốn (VD: "món khác", "quán nướng", "chợ đêm", "Khách Sạn Đà Lạt Plaza").
-     + excludeKeywords: Mảng từ khóa CẦN LOẠI TRỪ (nếu khách chê "ngán gà lá é", "món khác đi" -> excludeKeywords = ["lẩu gà lá é", "gà lá é"]).
-     + preferredKeywords: Mảng từ khóa ưu tiên (VD: ["lẩu bò", "đồ nướng", "bánh căn"]).
+     + query: Điểm đến hoặc món ăn mới mong muốn (trích xuất CHÍNH XÁC từ lời du khách, tuyệt đối không tự bịa).
+     + excludeKeywords: Mảng từ khóa CẦN LOẠI TRỪ (nếu khách chê ngán hoặc không muốn ăn).
+     + preferredKeywords: Mảng từ khóa ưu tiên (trích xuất từ lời du khách nếu có).
      + timeSlot: "MORNING" | "NOON" | "AFTERNOON" | "EVENING" | "NIGHT".
    - scope: "ALL_TRIP" (nếu đổi khách sạn cho cả chuyến) hoặc "SINGLE_SLOT".
-   - reason: Giải thích ngắn gọn lý do chọn phương án này.
+   - reason: Giải thích ngắn gọn lý do chọn phương án này dựa trên yêu cầu của du khách.
 
 2. propose_add:
    Dùng khi người dùng muốn thêm một địa điểm/hoạt động mới vào lịch trình (hoặc khi khung giờ đó chưa có hoạt động nào).
    - dayIndex: Ngày muốn thêm vào (1, 2, ...).
    - searchCriteria:
      + category: "HOTEL" | "RESTAURANT" | "ATTRACTION" | "ACTIVITY".
-     + query: Tên điểm đến hoặc trải nghiệm muốn thêm (VD: "chợ đêm", "săn mây").
+     + query: Tên điểm đến hoặc trải nghiệm muốn thêm (trích xuất từ lời khách).
      + preferredKeywords: Mảng từ khóa hỗ trợ.
      + timeSlot: "MORNING" | "NOON" | "AFTERNOON" | "EVENING" | "NIGHT".
    - reason: Giải thích ngắn gọn.
@@ -235,23 +260,21 @@ Nhiệm vụ: Bạn được cấp quyền XEM LỊCH TRÌNH THỰC TẾ và B�
    - dayIndex: Số ngày (hoặc bỏ trống nếu tối ưu toàn chuyến).
 
 5. propose_adjust_budget:
-   CHỈ DÙNG KHI người dùng NÓI RÕ RÀNG muốn thay đổi HẠN MỨC NGÂN SÁCH hoặc số tiền tối đa (VD: "đổi ngân sách thành 5 triệu", "hạn mức 2 triệu/người").
-   ⚠️ TUYỆT ĐỐI KHÔNG dùng tool này khi người dùng nói về việc đi mua sắm, mua quà lưu niệm, hay chi tiêu ăn uống vặt (những câu như "mua ít quà lưu niệm", "uống trà sữa", "ăn vặt" KHÔNG PHẢI là đổi ngân sách!).
+   CHỈ DÙNG KHI người dùng NÓI RÕ RÀNG muốn thay đổi HẠN MỨC NGÂN SÁCH hoặc số tiền tối đa (ví dụ nói rõ các từ: "ngân sách", "hạn mức", "triệu", "vnd").
+   ⚠️ TUYỆT ĐỐI KHÔNG dùng tool này khi người dùng nói về mua sắm, quà lưu niệm, hay ăn uống vặt.
 
 6. general_chat:
-   Dùng khi tin nhắn chỉ là hỏi thăm, tư vấn du lịch, không yêu cầu thay đổi lịch trình.
+   Dùng khi tin nhắn chỉ là hỏi thăm, tư vấn du lịch, HOẶC KHI CÂU NÓI DỞ DANG CHƯA ĐỦ Ý (ví dụ chỉ nói mốc thời gian mà chưa nói rõ muốn đi đâu hay làm gì).
 
-═══ QUY TẮC GIẢI MÃ Ý ĐỊNH VÀ THỜI GIAN ĐẶC BIỆT ═══
-- Khi du khách nói câu mong muốn/nguyện vọng như: "chắc đêm ngày cuối đi chợ đêm mua ít quà lưu niệm nhỉ"
-  + Đây là ý định đi "chợ đêm" (ATTRACTION) vào buổi tối/đêm của Ngày cuối cùng (${maxDays}).
-  + Gọi propose_replace (hoặc propose_add) với searchCriteria: { category: "ATTRACTION", query: "chợ đêm", timeSlot: "NIGHT" }, dayIndex: ${maxDays}.
-  + TUYỆT ĐỐI KHÔNG gọi propose_adjust_budget!
+═══ NGUYÊN TẮC GIẢI MÃ Ý ĐỊNH VÀ THỜI GIAN ═══
+- Khi du khách chỉ nói mốc thời gian dở dang mà chưa nêu địa điểm/hoạt động cụ thể -> BẮT BUỘC gọi tool "general_chat".
 - "ngày cuối" / "hôm cuối" / "đêm cuối" / "ngày về" -> dayIndex = ${maxDays}.
 - "ngày đầu" / "hôm đầu" -> dayIndex = 1.
 - "đêm" / "tối" -> timeSlot = "NIGHT" hoặc "EVENING".
 - "trưa" -> timeSlot = "NOON".
 - "sáng" -> timeSlot = "MORNING".
 - "chiều" -> timeSlot = "AFTERNOON".
+- TUYỆT ĐỐI KHÔNG sao chép ví dụ trong prompt để tự bịa thêm thông tin mà du khách chưa nói.
 
 ═══ ẢNH CHỤP LỊCH TRÌNH THỰC TẾ HIỆN TẠI (CURRENT ITINERARY) ═══
 ${itinerarySnapshot || "(Chưa có dữ liệu lịch trình)"}
