@@ -13,6 +13,8 @@ import {
   classifyEditIntent,
   applyItineraryEdit,
   previewItineraryEdit,
+  tripInclude,
+  formatItinerarySnapshot,
 } from "../services/itineraryEditor";
 import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middleware/auth";
 import { cityFromMessage, detectAnyCityCandidate } from "../services/planner/intentAgent";
@@ -548,7 +550,10 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
     if (itineraryId && typeof itineraryId === "string") {
       const trip = await prisma.itinerary.findUnique({
         where: { id: itineraryId },
-        select: { id: true, userId: true, isPublic: true, user: { select: { email: true } } },
+        include: {
+          ...tripInclude,
+          user: { select: { email: true } },
+        },
       });
       if (!trip) {
         return res.status(404).json({ error: "Không tìm thấy lịch trình." });
@@ -658,8 +663,9 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         }
       }
 
-      // B. Phân loại ý định tin nhắn mới:
-      const action = await classifyEditIntent(effectiveMessage, history);
+      // B. Phân loại ý định tin nhắn mới qua Tool-Calling Agent với Itinerary Snapshot:
+      const itinerarySnapshot = formatItinerarySnapshot(trip);
+      const action = await classifyEditIntent(effectiveMessage, history, itinerarySnapshot);
       if (pendingAction && isCorrectionOrRejection && !isPureRejection) {
         // Kế thừa ngữ cảnh (Context Memory): nếu câu mới là câu đính chính thì giữ lại slot đang sửa
         const explicitDayInMsg = (message || "").match(/ngay\s*(\d{1,2})/i);
