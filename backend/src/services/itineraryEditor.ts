@@ -90,6 +90,16 @@ export function classifyByRules(message: string): EditAction {
       targetSelectionMode: isWildcard ? "any_compatible" : "specific",
     };
   }
+  const hotelChange = norm.match(/(?:doi|thay|replace)\s+(?:qua\s+)?(khach san|hotel|homestay|resort|nha nghi)(?:\s+(?:khac|nao re hon|cao cap hon|dep hon))?/);
+  if (hotelChange) {
+    return {
+      action: "REPLACE",
+      target: "khách sạn",
+      replacement: "khách sạn",
+      dayIndex,
+      targetSelectionMode: "any_compatible",
+    };
+  }
   if (/\b(bot|bo|xoa|huy|remove|delete|loai bo)\b/.test(norm)) {
     return { action: "REMOVE", target: stripActionWords(message), dayIndex };
   }
@@ -459,15 +469,18 @@ export async function applyItineraryEdit(
 
       // Ưu tiên category hint từ chính action.replacement trước
       const ownCategory = cand.category || cand.place?.category || null;
-      const hint = categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined);
+      const isHotel = ownCategory === "HOTEL" || /khach san|hotel|homestay|resort|nha nghi/.test(replNorm) || /khach san|hotel|homestay|resort|nha nghi/.test(normalized(target));
+      const hint = isHotel ? "HOTEL" : (categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined));
       const hintArray = Array.isArray(hint) ? hint : (hint ? [hint] : undefined);
 
-      const isChay = replNorm.includes("chay");
+      const isChay = !isHotel && replNorm.includes("chay");
       let candidates = await prisma.place.findMany({
         where: {
           city: trip.city,
           id: { notIn: [...usedIds] as string[] },
-          ...(isChay
+          ...(isHotel
+            ? { category: "HOTEL" }
+            : isChay
             ? {
                 category: "RESTAURANT",
                 OR: [
@@ -526,20 +539,47 @@ export async function applyItineraryEdit(
         };
       }
       const oldName = itemName(cand);
+      if (isHotel && !action.dayIndex) {
+        // Cập nhật nơi lưu trú cho toàn bộ các ngày có khách sạn trong chuyến đi
+        const hotelItems = allItems.filter(
+          (i) => (i.category || i.place?.category) === "HOTEL" || i.placeId === cand.placeId
+        );
+        for (const hItem of hotelItems) {
+          await prisma.itineraryItem.update({
+            where: { id: hItem.id },
+            data: {
+              placeId: best.id,
+              title: null,
+              description: best.address,
+              category: "HOTEL",
+              estimatedCostVnd: hItem.includedInPackage ? 0 : (best.avgPriceVnd ?? hItem.estimatedCostVnd),
+            },
+          });
+        }
+        await recomputeDayCosts(tripId);
+        return {
+          ok: true,
+          message: `Đã đổi nơi lưu trú từ "${oldName}" sang "${best.name}" cho toàn bộ chuyến đi.`,
+          applied: action,
+        };
+      }
+
       await prisma.itineraryItem.update({
         where: { id: cand.id },
         data: {
           placeId: best.id,
           title: null, // để Place.name làm tên hiển thị
           description: best.address,
-          category: null,
+          category: isHotel ? "HOTEL" : null,
           estimatedCostVnd: best.avgPriceVnd ?? cand.estimatedCostVnd,
         },
       });
       await recomputeDayCosts(tripId);
       return {
         ok: true,
-        message: `Đã thay "${oldName}" bằng "${best.name}" (Ngày ${cand.dayIndex}).`,
+        message: isHotel
+          ? `Đã đổi khách sạn "${oldName}" thành "${best.name}" (Ngày ${cand.dayIndex}).`
+          : `Đã thay "${oldName}" bằng "${best.name}" (Ngày ${cand.dayIndex}).`,
         applied: action,
       };
     }
@@ -831,15 +871,18 @@ export async function previewItineraryEdit(
 
       // Ưu tiên category hint từ chính action.replacement trước
       const ownCategory = cand.category || cand.place?.category || null;
-      const hint = categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined);
+      const isHotel = ownCategory === "HOTEL" || /khach san|hotel|homestay|resort|nha nghi/.test(replNorm) || /khach san|hotel|homestay|resort|nha nghi/.test(normalized(target));
+      const hint = isHotel ? "HOTEL" : (categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined));
       const hintArray = Array.isArray(hint) ? hint : (hint ? [hint] : undefined);
 
-      const isChay = replNorm.includes("chay");
+      const isChay = !isHotel && replNorm.includes("chay");
       let candidates = await prisma.place.findMany({
         where: {
           city: trip.city,
           id: { notIn: [...usedIds] as string[] },
-          ...(isChay
+          ...(isHotel
+            ? { category: "HOTEL" }
+            : isChay
             ? {
                 category: "RESTAURANT",
                 OR: [
@@ -899,11 +942,18 @@ export async function previewItineraryEdit(
         };
       }
       const oldName = itemName(cand);
-      const priceStr = best.avgPriceVnd ? ` (~${best.avgPriceVnd.toLocaleString()}đ)` : "";
+      const isWholeTripHotel = isHotel && !action.dayIndex;
+      const priceStr = best.avgPriceVnd ? ` (~${best.avgPriceVnd.toLocaleString()}đ${isHotel ? "/đêm" : ""})` : "";
+      const message = isWholeTripHotel
+        ? `Tôi đề xuất đổi nơi lưu trú từ **"${oldName}"** sang **"${best.name}"**${priceStr} cho toàn bộ chuyến đi. Bạn có xác nhận đổi không?`
+        : `Tôi đề xuất thay thế **"${oldName}"** bằng **"${best.name}"**${priceStr} vào Ngày ${cand.dayIndex}. Bạn có xác nhận đổi không?`;
+      const summary = isWholeTripHotel
+        ? `Đổi khách sạn ➔ "${best.name}" (Toàn bộ chuyến đi)`
+        : `Thay "${oldName}" ➔ "${best.name}" (Ngày ${cand.dayIndex})`;
       return {
         canApply: true,
-        message: `Tôi đề xuất thay thế **"${oldName}"** bằng **"${best.name}"**${priceStr} vào Ngày ${cand.dayIndex}. Bạn có xác nhận đổi không?`,
-        summary: `Thay "${oldName}" ➔ "${best.name}" (Ngày ${cand.dayIndex})`,
+        message,
+        summary,
         action,
       };
     }
@@ -1018,10 +1068,12 @@ function pickBestItem(
   // TUYỆT ĐỐI KHÔNG CHỌN KHÁCH SẠN / LƯU TRÚ trừ khi user nói rõ "khách sạn" / "hotel" / "lưu trú"
   const isExplicitHotelTarget = /khach san|hotel|luu tru|homestay|resort|nha nghi/.test(targetNorm);
   const eligibleItems = isExplicitHotelTarget
-    ? rawPool
+    ? rawPool.filter((i) => (i.category || i.place?.category) === "HOTEL" || i.includedInPackage)
     : rawPool.filter((i) => (i.category || i.place?.category) !== "HOTEL" && !i.includedInPackage);
 
-  const pool = eligibleItems.length ? eligibleItems : (isExplicitHotelTarget ? rawPool : []);
+  const pool = eligibleItems.length
+    ? eligibleItems
+    : (isExplicitHotelTarget ? rawPool.filter((i) => (i.category || i.place?.category) === "HOTEL" || i.includedInPackage) : []);
   if (pool.length === 0) return null;
 
   // 0. "bất kỳ / thay đại" hoặc targetSelectionMode === "any_compatible"
