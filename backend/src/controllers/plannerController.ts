@@ -591,8 +591,9 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
 
       const isCorrectionOrRejection =
         isPureRejection ||
-        /^(không|khong|chứ không|chu khong|đâu phải|dau phai|sai rồi|nhầm rồi|không phải|khong phai|không ý là|khong y la)/i.test(normMsg) ||
-        /chứ không phải|không phải khách sạn|khong phai khach san/i.test(normMsg);
+        /^(không|khong|chứ không|chu khong|đâu phải|dau phai|sai rồi|nhầm rồi|không phải|khong phai|không ý là|khong y la|ý là|y la|ý tôi là|y toi la|nghĩa là|nghia la)/i.test(normMsg) ||
+        /(ngán|ngan|chán|chan|không ăn|khong an|không muốn|khong muon).*(nữa|nua|lắm|lam|rồi|roi)/i.test(normMsg) ||
+        /chứ không phải|không phải|khong phai|món khác|mon khac|quán khác|quan khac|ngày \d+ cơ|ngay \d+ co|ngày \d+ mà|ngay \d+ ma/i.test(normMsg);
 
       // A. Nếu có pendingAction đang chờ xác nhận:
       if (pendingAction && typeof pendingAction === "object" && pendingAction.action) {
@@ -639,8 +640,8 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
             },
           });
         }
-        // Nếu người dùng phản hồi đính chính / từ chối đề xuất cũ (VD: "không ý là...", "không phải khách sạn...")
-        // hoặc hỏi câu khác → hủy bỏ pendingAction cũ và phân tích yêu cầu mới sạch sẽ.
+        // Nếu người dùng phản hồi đính chính / từ chối đề xuất cũ (VD: "không ý là...", "ý là món khác", "ngán lắm")
+        // hoặc hỏi câu khác → hủy bỏ pendingAction cũ và phân tích yêu cầu mới có kế thừa ngữ cảnh.
       }
 
       // Xử lý làm sạch câu đính chính: loại bỏ các mệnh đề phủ định ("chứ không phải khách sạn...")
@@ -649,7 +650,7 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
       if (isCorrectionOrRejection && !isPureRejection) {
         effectiveMessage = effectiveMessage
           .replace(/(?:chứ\s+)?không\s+phải\s+(?:là\s+)?(?:khách\s+sạn|hotel|nhà\s+nghỉ)[^,;.!?]*/gi, " ")
-          .replace(/^(?:không\s+ý\s+là|ý\s+là|không\s+phải|không)\s+/i, " ")
+          .replace(/^(?:không\s+ý\s+là|ý\s+là|không\s+phải|không|chứ\s+không)\s+/i, " ")
           .replace(/\s+/g, " ")
           .trim();
         if (!effectiveMessage || effectiveMessage.length < 3) {
@@ -659,6 +660,21 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
 
       // B. Phân loại ý định tin nhắn mới:
       const action = await classifyEditIntent(effectiveMessage, history);
+      if (pendingAction && isCorrectionOrRejection && !isPureRejection) {
+        // Kế thừa ngữ cảnh (Context Memory): nếu câu mới là câu đính chính thì giữ lại slot đang sửa
+        const explicitDayInMsg = (message || "").match(/ngay\s*(\d{1,2})/i);
+        if (explicitDayInMsg) {
+          action.dayIndex = parseInt(explicitDayInMsg[1], 10);
+        } else if (!action.dayIndex && pendingAction.dayIndex) {
+          action.dayIndex = pendingAction.dayIndex;
+        }
+        if ((!action.target || action.target === "bất kỳ" || action.targetSelectionMode === "any_compatible") && pendingAction.target) {
+          action.target = pendingAction.target;
+        }
+        if (!action.targetCategory && pendingAction.targetCategory) {
+          action.targetCategory = pendingAction.targetCategory;
+        }
+      }
       if (action.action !== "NONE") {
         // Tạo câu hỏi xác nhận kèm bản xem trước (Preview)
         const preview = await previewItineraryEdit(itineraryId, action, message);

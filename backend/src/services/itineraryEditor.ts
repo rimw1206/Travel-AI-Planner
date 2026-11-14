@@ -250,6 +250,37 @@ function categoryHint(text: string): string | string[] | undefined {
   return CATEGORY_HINTS.find((h) => h.re.test(n))?.category;
 }
 
+/** Kiểm tra 2 địa điểm có cùng món ăn đặc trưng hoặc cùng thương hiệu/chi nhánh không */
+function isSameDishOrBrand(candName: string, candidateName: string): boolean {
+  const clean = (s: string) =>
+    normalized(s)
+      .replace(/\b(quan|tiem|nha hang|am thuc|chinh goc|da lat|chi nhanh|original|dac san|\d+)\b/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const n1 = clean(candName);
+  const n2 = clean(candidateName);
+  if (!n1 || !n2) return false;
+  if (n1 === n2 || n1.includes(n2) || n2.includes(n1)) return true;
+
+  // Trùng cụm món đặc trưng: vd "lau ga la e", "lau bo", "banh can", "banh mi xiu mai", "nem nuong"
+  const dishKeywords = [
+    "lau ga la e", "ga la e", "lau bo", "banh can", "banh mi xiu mai",
+    "nem nuong", "nuong ngoi", "lau muc", "kem bo", "banh uot long ga",
+    "cafe", "ca phe", "tra sua", "com tam", "bun bo"
+  ];
+  for (const dk of dishKeywords) {
+    if (n1.includes(dk) && n2.includes(dk)) return true;
+  }
+
+  // Jaccard similarity trên tokens có ý nghĩa
+  const tok1 = n1.split(/\s+/).filter((t) => t.length >= 2);
+  const tok2 = n2.split(/\s+/).filter((t) => t.length >= 2);
+  const hits = tok1.filter((t) => tok2.includes(t));
+  if (tok1.length >= 2 && hits.length >= Math.min(tok1.length, 2)) return true;
+
+  return false;
+}
+
 interface TripItemRow {
   id: string;
   order: number;
@@ -544,9 +575,12 @@ export async function applyItineraryEdit(
 
       // Ưu tiên category hint từ chính action.replacement hoặc Schema LLM trước
       const ownCategory = cand.category || cand.place?.category || null;
+      const isCandRestaurant = ownCategory === "RESTAURANT";
       const isHotel = action.targetCategory === "HOTEL" || action.replacementCategory === "HOTEL" || ownCategory === "HOTEL" || /khach san|hotel|homestay|resort|nha nghi/.test(replNorm) || /khach san|hotel|homestay|resort|nha nghi/.test(normalized(target));
-      const hint = isHotel ? "HOTEL" : (action.replacementCategory || (categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined)));
-      const targetCategory = action.replacementCategory || (isHotel ? "HOTEL" : (action.targetCategory || (hint as PlaceCategory | undefined)));
+      const hint = isHotel
+        ? "HOTEL"
+        : (action.replacementCategory || (categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined)));
+      const targetCategory = action.replacementCategory || (isHotel ? "HOTEL" : (isCandRestaurant ? "RESTAURANT" : (action.targetCategory || (hint as PlaceCategory | undefined))));
       const targetTags = action.replacementTags || [];
       const hintArray = Array.isArray(hint) ? hint : (hint ? [hint] : undefined);
 
@@ -584,14 +618,37 @@ export async function applyItineraryEdit(
         });
       }
 
+      // 1. Loại bỏ các địa điểm trùng món ăn / thương hiệu với điểm đang bị thay thế (tránh đổi từ lẩu gà lá é sang lẩu gà lá é khác)
+      const candPlaceName = itemName(cand);
+      let eligibleCandidates = candidates.filter((p) => !isSameDishOrBrand(candPlaceName, p.name));
+      if (eligibleCandidates.length === 0) {
+        eligibleCandidates = candidates;
+      }
+
+      // 2. Loại bỏ các địa điểm người dùng chê/ngán/không muốn ăn trong câu nói
+      // VD: "gà lá é ngán lắm", "không phải gà lá é", "đừng ăn lẩu nữa"
+      const origNorm = normalized(originalMessage);
+      const mNegative = origNorm.match(/(?:khong phai|cho khong phai|chu khong phai|ngan|chan|dung an|khong an|khong muon an)\s+([a-z0-9\s]+?)(?:ay|nua|lam|nhe|di|co|[.,!?]|$)/i);
+      if (mNegative) {
+        const negKeyword = mNegative[1].trim();
+        const negTokens = negKeyword.split(/\s+/).filter((t) => t.length >= 2 && !GENERIC_REPLACE_WORDS.has(t));
+        if (negTokens.length > 0) {
+          const filtered = eligibleCandidates.filter((p) => {
+            const pNorm = normalized(p.name);
+            return !negTokens.every((nt) => pNorm.includes(nt));
+          });
+          if (filtered.length > 0) eligibleCandidates = filtered;
+        }
+      }
+
       let best: (typeof candidates)[number] | null = null;
       if (isGenericRequest) {
-        best = [...candidates].sort(
+        best = [...eligibleCandidates].sort(
           (a, b) => (b.rating ?? 0) - (a.rating ?? 0) || (b.avgPriceVnd ?? 0) - (a.avgPriceVnd ?? 0)
         )[0] ?? null;
       } else {
         let bestScore = -1;
-        for (const p of candidates) {
+        for (const p of eligibleCandidates) {
           const ns = normalized(p.name);
           let score = 0;
           if (isChay && (ns.includes("chay") || p.description?.toLowerCase().includes("chay"))) {
@@ -986,9 +1043,12 @@ export async function previewItineraryEdit(
 
       // Ưu tiên category hint từ chính action.replacement hoặc Schema LLM trước
       const ownCategory = cand.category || cand.place?.category || null;
+      const isCandRestaurant = ownCategory === "RESTAURANT";
       const isHotel = action.targetCategory === "HOTEL" || action.replacementCategory === "HOTEL" || ownCategory === "HOTEL" || /khach san|hotel|homestay|resort|nha nghi/.test(replNorm) || /khach san|hotel|homestay|resort|nha nghi/.test(normalized(target));
-      const hint = isHotel ? "HOTEL" : (action.replacementCategory || (categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined)));
-      const targetCategory = action.replacementCategory || (isHotel ? "HOTEL" : (action.targetCategory || (hint as PlaceCategory | undefined)));
+      const hint = isHotel
+        ? "HOTEL"
+        : (action.replacementCategory || (categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined)));
+      const targetCategory = action.replacementCategory || (isHotel ? "HOTEL" : (isCandRestaurant ? "RESTAURANT" : (action.targetCategory || (hint as PlaceCategory | undefined))));
       const targetTags = action.replacementTags || [];
       const hintArray = Array.isArray(hint) ? hint : (hint ? [hint] : undefined);
 
@@ -1026,14 +1086,37 @@ export async function previewItineraryEdit(
         });
       }
 
+      // 1. Loại bỏ các địa điểm trùng món ăn / thương hiệu với điểm đang bị thay thế (tránh đổi từ lẩu gà lá é sang lẩu gà lá é khác)
+      const candPlaceName = itemName(cand);
+      let eligibleCandidates = candidates.filter((p) => !isSameDishOrBrand(candPlaceName, p.name));
+      if (eligibleCandidates.length === 0) {
+        eligibleCandidates = candidates;
+      }
+
+      // 2. Loại bỏ các địa điểm người dùng chê/ngán/không muốn ăn trong câu nói
+      // VD: "gà lá é ngán lắm", "không phải gà lá é", "đừng ăn lẩu nữa"
+      const origNorm = normalized(originalMessage);
+      const mNegative = origNorm.match(/(?:khong phai|cho khong phai|chu khong phai|ngan|chan|dung an|khong an|khong muon an)\s+([a-z0-9\s]+?)(?:ay|nua|lam|nhe|di|co|[.,!?]|$)/i);
+      if (mNegative) {
+        const negKeyword = mNegative[1].trim();
+        const negTokens = negKeyword.split(/\s+/).filter((t) => t.length >= 2 && !GENERIC_REPLACE_WORDS.has(t));
+        if (negTokens.length > 0) {
+          const filtered = eligibleCandidates.filter((p) => {
+            const pNorm = normalized(p.name);
+            return !negTokens.every((nt) => pNorm.includes(nt));
+          });
+          if (filtered.length > 0) eligibleCandidates = filtered;
+        }
+      }
+
       let best: (typeof candidates)[number] | null = null;
       if (isGenericRequest) {
-        best = [...candidates].sort(
+        best = [...eligibleCandidates].sort(
           (a, b) => (b.rating ?? 0) - (a.rating ?? 0) || (b.avgPriceVnd ?? 0) - (a.avgPriceVnd ?? 0)
         )[0] ?? null;
       } else {
         let bestScore = -1;
-        for (const p of candidates) {
+        for (const p of eligibleCandidates) {
           const ns = normalized(p.name);
           let score = 0;
           if (isChay && (ns.includes("chay") || p.description?.toLowerCase().includes("chay"))) {
