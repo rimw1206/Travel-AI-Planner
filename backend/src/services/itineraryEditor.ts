@@ -78,18 +78,27 @@ export function parseVnd(message: string): number | null {
   return null;
 }
 
-/** Số ngày/ngày trong lời nhắn: "ngày 2" → 2. */
-function dayIndexFrom(message: string): number | undefined {
-  const m = normalized(message).match(/ngay\s*(\d{1,2})/);
-  if (!m) return undefined;
-  const n = parseInt(m[1], 10);
-  return n >= 1 ? n : undefined;
+/** Số ngày/ngày trong lời nhắn: "ngày 2" → 2, "ngày cuối" / "đêm cuối" → maxDays, "ngày đầu" → 1. */
+function dayIndexFrom(message: string, maxDays: number = 3): number | undefined {
+  const norm = normalized(message);
+  const m = norm.match(/ngay\s*(\d{1,2})/);
+  if (m) {
+    const n = parseInt(m[1], 10);
+    return n >= 1 ? n : undefined;
+  }
+  if (/(ngay\s*cuoi|hom\s*cuoi|ngay\s*ve|dem\s*cuoi|toi\s*cuoi|sau\s*cung)/.test(norm)) {
+    return maxDays;
+  }
+  if (/(ngay\s*dau|hom\s*dau|dem\s*dau|toi\s*dau|dau\s*tien)/.test(norm)) {
+    return 1;
+  }
+  return undefined;
 }
 
-/** Rule-based fallback — chạy được khi LLM offline (Colab tắt, không có Gemini). */
-export function classifyByRules(message: string): EditAction {
+/** Rule-based fallback — chạy được khi LLM offline (Colab tắt, không có Gemini) hoặc LLM bị ảo giác. */
+export function classifyByRules(message: string, maxDays: number = 3): EditAction {
   const norm = normalized(message);
-  const dayIndex = dayIndexFrom(message);
+  const dayIndex = dayIndexFrom(message, maxDays);
 
   if (/(ngan sach|budget|gioi han chi phi)/.test(norm)) {
     const vnd = parseVnd(message);
@@ -126,6 +135,52 @@ export function classifyByRules(message: string): EditAction {
   if (/\b(them|add|ghe them|goi y|荐)\b/.test(norm)) {
     return { action: "ADD", target: stripActionWords(message), dayIndex };
   }
+
+  // Phát hiện ý định đi tham quan/trải nghiệm cụ thể dù không có từ "đổi" hay "thêm"
+  // VD: "chắc đêm ngày cuối đi chợ đêm mua ít quà lưu niệm nhỉ", "tối đi dạo hồ xuân hương", "tính đi chợ đêm mà"
+  if (/cho dem|cho\b|ho xuan huong|quang truong|thac|chua|vuon hoa|ga da lat|lang biang|dinh|bao tang|cafe|ca phe/.test(norm)) {
+    const isDesireToGo = /(?:di|ghe|tham quan|dao|choi|den|toi|tinh|muon|chac|uoc|thich)\b/.test(norm);
+    if (isDesireToGo && !norm.includes("khong di") && !norm.includes("khong phai")) {
+      let placeTarget = "chợ đêm";
+      if (norm.includes("cho dem")) placeTarget = "chợ đêm";
+      else if (norm.includes("ho xuan huong")) placeTarget = "Hồ Xuân Hương";
+      else if (norm.includes("quang truong")) placeTarget = "Quảng trường Lâm Viên";
+      else if (norm.includes("ga da lat")) placeTarget = "Ga Đà Lạt";
+      else if (norm.includes("lang biang")) placeTarget = "Lang Biang";
+      else if (norm.includes("thac")) placeTarget = "thác";
+      else if (norm.includes("vuon hoa")) placeTarget = "vườn hoa";
+      else if (norm.includes("cafe") || norm.includes("ca phe")) placeTarget = "quán cafe";
+
+      const timeSlot: TimeSlot | undefined = /(dem|toi|night|dinner)/.test(norm)
+        ? "NIGHT"
+        : /(trua|lunch)/.test(norm)
+        ? "NOON"
+        : /(sang|morning)/.test(norm)
+        ? "MORNING"
+        : /(chieu|afternoon)/.test(norm)
+        ? "AFTERNOON"
+        : undefined;
+
+      const effectiveCat = (/cho dem|cho\b|ho xuan huong|quang truong|thac|chua|vuon hoa|ga da lat|lang biang|dinh|bao tang/.test(placeTarget))
+        ? "ATTRACTION"
+        : (/chay|cafe|ca phe|lau|nuong|quan|an|mon/.test(placeTarget))
+        ? "RESTAURANT"
+        : undefined;
+
+      return {
+        action: "REPLACE",
+        target: "bất kỳ",
+        targetCategory: effectiveCat,
+        replacement: placeTarget,
+        replacementCategory: effectiveCat,
+        dayIndex: dayIndex ?? maxDays,
+        timeSlot,
+        targetSelectionMode: "any_compatible",
+        reason: `Đề xuất xếp "${placeTarget}" vào lịch trình Ngày ${dayIndex ?? maxDays} theo nguyện vọng của bạn.`,
+      };
+    }
+  }
+
   return { action: "NONE" };
 }
 
@@ -135,6 +190,9 @@ export async function classifyEditIntent(
   history: Array<{ role: string; content: string }> = [],
   itinerarySnapshot?: string
 ): Promise<EditAction> {
+  const maxDaysMatch = itinerarySnapshot?.match(/THỜI LƯỢNG:\s*(\d+)\s*ngày/i);
+  const maxDays = maxDaysMatch ? parseInt(maxDaysMatch[1], 10) : 3;
+
   try {
     const recent = history.slice(-4).map((h) => `${h.role}: ${h.content}`).join("\n");
     const prompt = `Bạn là Trợ lý AI Chuyên gia Thiết kế Lịch trình Du lịch (Autonomous Itinerary Designer).
@@ -142,7 +200,7 @@ Nhiệm vụ: Bạn được cấp quyền XEM LỊCH TRÌNH THỰC TẾ và B�
 
 ═══ BỘ CÔNG CỤ (TOOLS) BẠN CÓ QUYỀN GỌI ═══
 1. propose_replace:
-   Dùng khi người dùng muốn đổi/thay một hoạt động, quán ăn, khách sạn sang điểm khác.
+   Dùng khi người dùng muốn đổi/thay một hoạt động, HOẶC khi người dùng nêu ý định/nguyện vọng muốn đi đâu đó trong một buổi/ngày cụ thể (VD: "chắc đêm ngày cuối đi chợ đêm", "tối mai đi dạo hồ", "trưa ăn lẩu bò").
    - targetItemId: ID chính xác của hoạt động bị thay (lấy từ [ID: ...] trong Lịch trình bên dưới).
    - targetName: Tên hoạt động bị thay.
    - dayIndex: Ngày chứa hoạt động (1, 2, ...).
@@ -177,11 +235,23 @@ Nhiệm vụ: Bạn được cấp quyền XEM LỊCH TRÌNH THỰC TẾ và B�
    - dayIndex: Số ngày (hoặc bỏ trống nếu tối ưu toàn chuyến).
 
 5. propose_adjust_budget:
-   Dùng khi người dùng muốn đổi hạn mức ngân sách.
-   - newBudgetVnd: Số tiền VND (ví dụ: 2000000).
+   CHỈ DÙNG KHI người dùng NÓI RÕ RÀNG muốn thay đổi HẠN MỨC NGÂN SÁCH hoặc số tiền tối đa (VD: "đổi ngân sách thành 5 triệu", "hạn mức 2 triệu/người").
+   ⚠️ TUYỆT ĐỐI KHÔNG dùng tool này khi người dùng nói về việc đi mua sắm, mua quà lưu niệm, hay chi tiêu ăn uống vặt (những câu như "mua ít quà lưu niệm", "uống trà sữa", "ăn vặt" KHÔNG PHẢI là đổi ngân sách!).
 
 6. general_chat:
    Dùng khi tin nhắn chỉ là hỏi thăm, tư vấn du lịch, không yêu cầu thay đổi lịch trình.
+
+═══ QUY TẮC GIẢI MÃ Ý ĐỊNH VÀ THỜI GIAN ĐẶC BIỆT ═══
+- Khi du khách nói câu mong muốn/nguyện vọng như: "chắc đêm ngày cuối đi chợ đêm mua ít quà lưu niệm nhỉ"
+  + Đây là ý định đi "chợ đêm" (ATTRACTION) vào buổi tối/đêm của Ngày cuối cùng (${maxDays}).
+  + Gọi propose_replace (hoặc propose_add) với searchCriteria: { category: "ATTRACTION", query: "chợ đêm", timeSlot: "NIGHT" }, dayIndex: ${maxDays}.
+  + TUYỆT ĐỐI KHÔNG gọi propose_adjust_budget!
+- "ngày cuối" / "hôm cuối" / "đêm cuối" / "ngày về" -> dayIndex = ${maxDays}.
+- "ngày đầu" / "hôm đầu" -> dayIndex = 1.
+- "đêm" / "tối" -> timeSlot = "NIGHT" hoặc "EVENING".
+- "trưa" -> timeSlot = "NOON".
+- "sáng" -> timeSlot = "MORNING".
+- "chiều" -> timeSlot = "AFTERNOON".
 
 ═══ ẢNH CHỤP LỊCH TRÌNH THỰC TẾ HIỆN TẠI (CURRENT ITINERARY) ═══
 ${itinerarySnapshot || "(Chưa có dữ liệu lịch trình)"}
@@ -225,7 +295,7 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
           replacementCategory: cat,
           replacementTags: Array.isArray(raw.searchCriteria?.preferredKeywords) ? raw.searchCriteria.preferredKeywords.map(String) : undefined,
           excludeKeywords: Array.isArray(raw.searchCriteria?.excludeKeywords) ? raw.searchCriteria.excludeKeywords.map(String) : undefined,
-          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message),
+          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message, maxDays),
           timeSlot: ["MORNING", "NOON", "AFTERNOON", "EVENING", "NIGHT"].includes(raw.searchCriteria?.timeSlot) ? raw.searchCriteria.timeSlot : undefined,
           scope: ["ALL_TRIP", "SINGLE_DAY", "SINGLE_SLOT"].includes(raw.scope) ? raw.scope : undefined,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
@@ -240,7 +310,7 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
           replacementCategory: cat,
           replacementTags: Array.isArray(raw.searchCriteria?.preferredKeywords) ? raw.searchCriteria.preferredKeywords.map(String) : undefined,
           excludeKeywords: Array.isArray(raw.searchCriteria?.excludeKeywords) ? raw.searchCriteria.excludeKeywords.map(String) : undefined,
-          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message),
+          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message, maxDays),
           timeSlot: ["MORNING", "NOON", "AFTERNOON", "EVENING", "NIGHT"].includes(raw.searchCriteria?.timeSlot) ? raw.searchCriteria.timeSlot : undefined,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
         };
@@ -250,18 +320,23 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
           action: "REMOVE",
           targetItemId: typeof raw.targetItemId === "string" ? raw.targetItemId : undefined,
           target: raw.targetName || raw.target || stripActionWords(message),
-          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message),
+          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message, maxDays),
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
         };
       }
       if (raw.tool === "propose_reoptimize_route") {
         return {
           action: "REOPTIMIZE_ROUTE",
-          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message),
+          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message, maxDays),
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
         };
       }
       if (raw.tool === "propose_adjust_budget") {
+        const hasBudgetKeywords = /(ngan sach|budget|han muc|gioi han chi phi|chi phi toi da|giam tien|tang tien|trieu|vnd|\btr\b|\bk\b)/.test(normalized(message));
+        if (!hasBudgetKeywords) {
+          console.warn(`[ItineraryEditor] Guard blocked hallucinated propose_adjust_budget for message: "${message}"`);
+          return classifyByRules(message, maxDays);
+        }
         return {
           action: "ADJUST_BUDGET",
           newBudgetVnd: typeof raw.newBudgetVnd === "number" ? raw.newBudgetVnd : parseVnd(message) ?? undefined,
@@ -276,6 +351,12 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
     // 2. Fallback cấu trúc Action nếu LLM trả về format cũ
     const allowed: EditActionType[] = ["ADD", "REMOVE", "REPLACE", "REOPTIMIZE_ROUTE", "ADJUST_BUDGET", "NONE"];
     if (raw && allowed.includes(raw.action)) {
+      if (raw.action === "ADJUST_BUDGET") {
+        const hasBudgetKeywords = /(ngan sach|budget|han muc|gioi han chi phi|chi phi toi da|giam tien|tang tien|trieu|vnd|\btr\b|\bk\b)/.test(normalized(message));
+        if (!hasBudgetKeywords) {
+          return classifyByRules(message, maxDays);
+        }
+      }
       const isWildcard =
         raw.targetSelectionMode === "any_compatible" ||
         /dai|bat ky|bat cu|cai nao|cho nao|nao do|cung duoc|tuy y/.test(normalized(raw.target || message));
@@ -288,7 +369,7 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
         replacementCategory: allowedCats.includes(raw.replacementCategory) ? raw.replacementCategory : undefined,
         replacementTags: Array.isArray(raw.replacementTags) ? raw.replacementTags.map(String) : undefined,
         excludeKeywords: Array.isArray(raw.excludeKeywords) ? raw.excludeKeywords.map(String) : undefined,
-        dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message),
+        dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message, maxDays),
         timeSlot: ["MORNING", "NOON", "AFTERNOON", "EVENING", "NIGHT"].includes(raw.timeSlot) ? raw.timeSlot : undefined,
         scope: ["ALL_TRIP", "SINGLE_DAY", "SINGLE_SLOT"].includes(raw.scope) ? raw.scope : undefined,
         newBudgetVnd: typeof raw.newBudgetVnd === "number" ? raw.newBudgetVnd : parseVnd(message) ?? undefined,
@@ -299,7 +380,7 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
   } catch {
     /* LLM offline → rule-based */
   }
-  return classifyByRules(message);
+  return classifyByRules(message, maxDays);
 }
 
 /** Bỏ các từ chỉ hành động/chỉ số ngày còn lại trong target. */

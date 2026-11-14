@@ -597,6 +597,8 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
       const isCorrectionOrRejection =
         isPureRejection ||
         /^(không|khong|chứ không|chu khong|đâu phải|dau phai|sai rồi|nhầm rồi|không phải|khong phai|không ý là|khong y la|ý là|y la|ý tôi là|y toi la|nghĩa là|nghia la)/i.test(normMsg) ||
+        /^(sao|tại sao|tai sao|sao lại|sao lai|sao đổi|sao thay đổi|sao thay doi|ai bảo|ai bao|đâu có|dau co|nhầm|sai)/i.test(normMsg) ||
+        /(tôi tính|toi tinh|tôi muốn|toi muon|tính đi|tinh di|muốn đi|muon di|đi chợ đêm|di cho dem|cơ mà|co ma|mà lại|ma lai)/i.test(normMsg) ||
         /(ngán|ngan|chán|chan|không ăn|khong an|không muốn|khong muon).*(nữa|nua|lắm|lam|rồi|roi)/i.test(normMsg) ||
         /chứ không phải|không phải|khong phai|món khác|mon khac|quán khác|quan khac|ngày \d+ cơ|ngay \d+ co|ngày \d+ mà|ngay \d+ ma/i.test(normMsg);
 
@@ -653,11 +655,19 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
       // để tránh LLM trích xuất ngược đối tượng bị phủ định làm mục tiêu.
       let effectiveMessage = message || "";
       if (isCorrectionOrRejection && !isPureRejection) {
-        effectiveMessage = effectiveMessage
-          .replace(/(?:chứ\s+)?không\s+phải\s+(?:là\s+)?(?:khách\s+sạn|hotel|nhà\s+nghỉ)[^,;.!?]*/gi, " ")
-          .replace(/^(?:không\s+ý\s+là|ý\s+là|không\s+phải|không|chứ\s+không)\s+/i, " ")
-          .replace(/\s+/g, " ")
-          .trim();
+        // Trích xuất mệnh đề ý định thực sự nếu người dùng chất vấn / nhắc lại
+        // VD: "sao thay đổi ngân sách tôi tính đi chợ đêm mà" -> "đi chợ đêm"
+        const mActualIntent = effectiveMessage.match(/(?:tôi tính|toi tinh|tôi muốn|toi muon|ý là|y la|bảo là|nói là|đang nói|muốn đi|tính đi)\s+([^,;.!?]+?)(?:\s+mà|\s+cơ|\s+đấy|[.,!?]|$)/i);
+        if (mActualIntent && mActualIntent[1].trim().length >= 3) {
+          effectiveMessage = mActualIntent[1].trim();
+        } else {
+          effectiveMessage = effectiveMessage
+            .replace(/^(?:sao\s+(?:lại\s+)?(?:thay\s+đổi|đổi|sửa)\s+(?:ngân\s+sách|khách\s+sạn|quán|lịch\s+trình)[^,;.!?]*[,;]?\s*)/gi, " ")
+            .replace(/(?:chứ\s+)?không\s+phải\s+(?:là\s+)?(?:khách\s+sạn|hotel|nhà\s+nghỉ|ngân\s+sách)[^,;.!?]*/gi, " ")
+            .replace(/^(?:không\s+ý\s+là|ý\s+là|không\s+phải|không|chứ\s+không)\s+/i, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+        }
         if (!effectiveMessage || effectiveMessage.length < 3) {
           effectiveMessage = message;
         }
@@ -667,18 +677,20 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
       const itinerarySnapshot = formatItinerarySnapshot(trip);
       const action = await classifyEditIntent(effectiveMessage, history, itinerarySnapshot);
       if (pendingAction && isCorrectionOrRejection && !isPureRejection) {
-        // Kế thừa ngữ cảnh (Context Memory): nếu câu mới là câu đính chính thì giữ lại slot đang sửa
+        // Kế thừa ngữ cảnh (Context Memory): nếu câu mới là câu đính chính thì giữ lại slot đang sửa (TRỪ KHI pendingAction cũ là ADJUST_BUDGET nhầm lẫn)
         const explicitDayInMsg = (message || "").match(/ngay\s*(\d{1,2})/i);
         if (explicitDayInMsg) {
           action.dayIndex = parseInt(explicitDayInMsg[1], 10);
-        } else if (!action.dayIndex && pendingAction.dayIndex) {
+        } else if (!action.dayIndex && pendingAction.dayIndex && pendingAction.action !== "ADJUST_BUDGET") {
           action.dayIndex = pendingAction.dayIndex;
         }
-        if ((!action.target || action.target === "bất kỳ" || action.targetSelectionMode === "any_compatible") && pendingAction.target) {
-          action.target = pendingAction.target;
-        }
-        if (!action.targetCategory && pendingAction.targetCategory) {
-          action.targetCategory = pendingAction.targetCategory;
+        if (pendingAction.action !== "ADJUST_BUDGET") {
+          if ((!action.target || action.target === "bất kỳ" || action.targetSelectionMode === "any_compatible") && pendingAction.target) {
+            action.target = pendingAction.target;
+          }
+          if (!action.targetCategory && pendingAction.targetCategory) {
+            action.targetCategory = pendingAction.targetCategory;
+          }
         }
       }
       if (action.action !== "NONE") {
