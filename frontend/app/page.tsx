@@ -66,7 +66,7 @@ type Phase = "idle" | "loading" | "done";
 
 /** Các tùy chọn chọn nhanh cho những thông tin backend hỗ trợ */
 const QUICK_OPTIONS = {
-  cities: ["Đà Lạt", "Đà Nẵng", "Hội An", "Nha Trang", "Huế"],
+  cities: ["Đà Lạt", "Đà Nẵng", "Phú Quốc", "Hà Nội", "TP. Hồ Chí Minh", "Sa Pa", "Hội An", "Ninh Bình", "Nha Trang", "Quy Nhơn", "Hạ Long", "Huế", "Vũng Tàu", "Cần Thơ"],
   days: ["1 ngày", "2 ngày 1 đêm", "3 ngày 2 đêm", "4 ngày 3 đêm"],
   people: ["1 người", "2 người", "4 người", "Gia đình"],
   interests: ["Cà phê & chill", "Thiên nhiên", "Ẩm thực", "Check-in", "Văn hóa"],
@@ -1124,10 +1124,18 @@ export default function HomePage() {
                         clarification.suggestions?.cities || [
                           "Đà Lạt",
                           "Đà Nẵng",
+                          "Phú Quốc",
+                          "Sa Pa",
+                          "Hà Nội",
+                          "TP. Hồ Chí Minh",
+                          "Ninh Bình",
+                          "Quy Nhơn",
+                          "Hạ Long",
+                          "Vũng Tàu",
+                          "Cần Thơ",
                           "Nha Trang",
                           "Hội An",
                           "Huế",
-                          "Hà Nội",
                         ]
                       ).map((c) => (
                         <button

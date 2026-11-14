@@ -70,6 +70,8 @@ const CITY_COORDINATES: Record<string, [number, number]> = {
   "Quy Nhơn": [13.7820, 109.2194],
   "Vũng Tàu": [10.3460, 107.0843],
   "Ninh Bình": [20.2506, 105.9745],
+  "Hạ Long": [20.9505, 107.0734],
+  "Cần Thơ": [10.0452, 105.7469],
 };
 
 const CATEGORY_COLORS: Record<string, string> = {

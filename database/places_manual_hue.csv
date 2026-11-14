@@ -1,17 +1,17 @@
 name,category,city,address,latitude,longitude,priceLevel,avgPriceVnd,description
-La Residence Huế Hotel & Spa,HOTEL,Huế,"5 Le Loi, Phú Hội",16.4675,107.5915,4,4200000,Khách sạn 5 sao bên sông Hương có hồ bơi vô cực
-Imperial Hotel Huế,HOTEL,Huế,"8 Lê Lợi, Phú Hội",16.4740,107.5935,4,3200000,Khách sạn cao cấp nhìn ra sông Hương và cầu Tràng Tiền
-Kỳ Anh Hotel Huế,HOTEL,Huế,"20 Nguyễn Thái Học, Phú Hiệp",16.4793,107.5878,2,900000,Khách sạn 3 sao gần Đại Nội giá hợp lý
-Homestay Ngự Bình,HOTEL,Huế,"Hùng Vương, Phú Hiệp",16.4700,107.5950,1,380000,Homestay gần chợ Đông Ba phòng nhỏ gọn sạch sẽ
-Cơm Hến Cô Tám,RESTAURANT,Huế,"Chợ Đông Ba, Phú Hiệp",16.4759,107.5933,1,25000,Cơm hến bánh bột lọc đúng vị Huế trong chợ
-Bún Bò Huế Mệ Kéo,RESTAURANT,Huế,"Nguyễn Văn Tráng, Phú Hiệp",16.4753,107.5914,1,45000,Bún bò Huế nước dùng đậm vị quán nhỏ đông khách
-Bánh Bèo Chợ Đông Ba,RESTAURANT,Huế,"Trần Hưng Đạo, Phú Hiệp",16.4740,107.5901,1,30000,Bánh bèo bánh nậm bánh lọc ăn kèm tôm chay
-Cà Phê Sông Hương,RESTAURANT,Huế,"Trần Hưng Đạo, Phú Hiệp",16.4800,107.5855,1,35000,Cà phê sân vườn nhìn ra cầu Tràng Tiền
-Đại Nội Huế,ATTRACTION,Huế,"492 Nguyễn Thái Học, Phú Hiệp",16.4787,107.5850,2,120000,Kinh thành Nguyễn với điện Thái Hòa và cung Diên Thọ
-Chùa Thiên Mụ,ATTRACTION,Huế,"100 Hương Long, Phú Long",16.4901,107.5857,1,0,Chùa cổ bên sông Hương với tháp Phước Duyên bảy tầng
-Lăng Tự Đức,ATTRACTION,Huế,"Thuy Bieu, Phú Thượng",16.4266,107.5457,2,100000,Lăng tẩm đẹp nhất vùng Nam Giao với hồ bán nguyệt và rừng thông
-Lăng Khải Định,ATTRACTION,Huế,"Chân Mây, Thủy Bâu",16.4550,107.6043,2,100000,Lăng khảm sành sứ đầy màu sắc trên sườn đồi Chân Mây
-Dạo Thuyền Sông Hương,ACTIVITY,Huế,"Bến Đông Ba, Phú Hiệp",16.4815,107.5835,2,150000,Chèo thuyền trên sông Hương nghe ca Huế vào buổi tối
-Nhã Nhạc Cung Đình Huế,ACTIVITY,Huế,"Ngọ Môn, Phú Hiệp",16.4795,107.5845,2,200000,Xem diễn xướng nhã nhạc cung đình tại sân khấu Ngọ Môn
-Thả Đèn Hoa Đăng,ACTIVITY,Huế,"Bờ sông Hương, Phú Hiệp",16.4845,107.5825,1,50000,Thả đèn hoa đăng cầu mong may mắn bên bờ sông
-Tour Xe Đạp Làng Nón Phú Cam,ACTIVITY,Huế,"Phú Cam, Phú Hội",16.4560,107.5760,2,400000,Đạp xe qua làng nón Phú Cam và ruộng lập bình
+La Residence Huế Hotel & Spa,HOTEL,Huế,"5 Le Loi, Phú Hội",16.4675,107.5915,4,4200000,"Khách sạn 5 sao bên sông Hương có hồ bơi vô cực"
+Imperial Hotel Huế,HOTEL,Huế,"8 Lê Lợi, Phú Hội",16.4740,107.5935,4,3200000,"Khách sạn cao cấp nhìn ra sông Hương và cầu Tràng Tiền"
+Kỳ Anh Hotel Huế,HOTEL,Huế,"20 Nguyễn Thái Học, Phú Hiệp",16.4793,107.5878,2,900000,"Khách sạn 3 sao gần Đại Nội giá hợp lý"
+Homestay Ngự Bình,HOTEL,Huế,"Hùng Vương, Phú Hiệp",16.4700,107.5950,1,380000,"Homestay gần chợ Đông Ba phòng nhỏ gọn sạch sẽ"
+Cơm Hến Cô Tám,RESTAURANT,Huế,"Chợ Đông Ba, Phú Hiệp",16.4759,107.5933,1,25000,"Cơm hến bánh bột lọc đúng vị Huế trong chợ"
+Bún Bò Huế Mệ Kéo,RESTAURANT,Huế,"Nguyễn Văn Tráng, Phú Hiệp",16.4753,107.5914,1,45000,"Bún bò Huế nước dùng đậm vị quán nhỏ đông khách"
+Bánh Bèo Chợ Đông Ba,RESTAURANT,Huế,"Trần Hưng Đạo, Phú Hiệp",16.4740,107.5901,1,30000,"Bánh bèo bánh nậm bánh lọc ăn kèm tôm chay"
+Cà Phê Sông Hương,RESTAURANT,Huế,"Trần Hưng Đạo, Phú Hiệp",16.4800,107.5855,1,35000,"Cà phê sân vườn nhìn ra cầu Tràng Tiền"
+Đại Nội Huế,ATTRACTION,Huế,"492 Nguyễn Thái Học, Phú Hiệp",16.4787,107.5850,2,120000,"Kinh thành Nguyễn với điện Thái Hòa và cung Diên Thọ"
+Chùa Thiên Mụ,ATTRACTION,Huế,"100 Hương Long, Phú Long",16.4901,107.5857,1,0,"Chùa cổ bên sông Hương với tháp Phước Duyên bảy tầng"
+Lăng Tự Đức,ATTRACTION,Huế,"Thuy Bieu, Phú Thượng",16.4266,107.5457,2,100000,"Lăng tẩm đẹp nhất vùng Nam Giao với hồ bán nguyệt và rừng thông"
+Lăng Khải Định,ATTRACTION,Huế,"Chân Mây, Thủy Bâu",16.4550,107.6043,2,100000,"Lăng khảm sành sứ đầy màu sắc trên sườn đồi Chân Mây"
+Dạo Thuyền Sông Hương,ACTIVITY,Huế,"Bến Đông Ba, Phú Hiệp",16.4815,107.5835,2,150000,"Chèo thuyền trên sông Hương nghe ca Huế vào buổi tối"
+Nhã Nhạc Cung Đình Huế,ACTIVITY,Huế,"Ngọ Môn, Phú Hiệp",16.4795,107.5845,2,200000,"Xem diễn xướng nhã nhạc cung đình tại sân khấu Ngọ Môn"
+Thả Đèn Hoa Đăng,ACTIVITY,Huế,"Bờ sông Hương, Phú Hiệp",16.4845,107.5825,1,50000,"Thả đèn hoa đăng cầu mong may mắn bên bờ sông"
+Tour Xe Đạp Làng Nón Phú Cam,ACTIVITY,Huế,"Phú Cam, Phú Hội",16.4560,107.5760,2,400000,"Đạp xe qua làng nón Phú Cam và ruộng lập bình"

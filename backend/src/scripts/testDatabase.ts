@@ -13,7 +13,22 @@ async function testDatabase() {
   users.forEach(u => console.log(`   - [${u.role}] ${u.name} <${u.email}>`));
 
   // 2. Places by city & category
-  const cities = ["Đà Lạt", "Đà Nẵng", "Hội An", "Huế", "Hà Nội", "TP. Hồ Chí Minh", "Nha Trang"];
+  const cities = [
+    "Đà Lạt",
+    "Đà Nẵng",
+    "Hà Nội",
+    "TP. Hồ Chí Minh",
+    "Phú Quốc",
+    "Sa Pa",
+    "Ninh Bình",
+    "Quy Nhơn",
+    "Vũng Tàu",
+    "Hạ Long",
+    "Cần Thơ",
+    "Nha Trang",
+    "Hội An",
+    "Huế",
+  ];
   console.log("\n📍 2. Thống kê địa điểm theo thành phố:");
   for (const c of cities) {
     const count = await prisma.place.count({ where: { city: c } });

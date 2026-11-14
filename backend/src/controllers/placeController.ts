@@ -231,6 +231,21 @@ export const findNearbyPlaces = async (req: Request, res: Response, next: NextFu
   }
 };
 
+export const getAvailableCities = async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const grouped = await prisma.place.groupBy({
+      by: ['city'],
+      _count: { _all: true },
+    });
+    const cities = grouped
+      .map((g) => ({ city: g.city, count: g._count._all }))
+      .sort((a, b) => b.count - a.count);
+    res.json({ data: cities });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const getPlace = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { idOrSlug } = req.params;

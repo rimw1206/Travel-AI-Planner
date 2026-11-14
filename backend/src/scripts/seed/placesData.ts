@@ -1,4 +1,5 @@
 import { PlaceCategory } from "@prisma/client";
+import { NEW_CITIES_PLACES } from "./newCitiesPlacesData";
 
 export interface SeedPlaceItem {
   name: string;
@@ -18,7 +19,7 @@ export interface SeedPlaceItem {
   features?: Record<string, any>;
 }
 
-export const SEED_PLACES: SeedPlaceItem[] = [
+const BASE_PLACES: SeedPlaceItem[] = [
   // ==========================================
   // ĐÀ LẠT
   // ==========================================
@@ -1306,4 +1307,9 @@ export const SEED_PLACES: SeedPlaceItem[] = [
     avgDuration: 240,
     features: { scubaDiving: true, certifiedInstructors: true, boatTransfer: true }
   }
+];
+
+export const SEED_PLACES: SeedPlaceItem[] = [
+  ...BASE_PLACES,
+  ...NEW_CITIES_PLACES,
 ];

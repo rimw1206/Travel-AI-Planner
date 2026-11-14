@@ -13,6 +13,7 @@
     "import:places": "tsx src/scripts/importPlacesFromCsv.ts",
     "import:google": "tsx src/scripts/importPlacesFromGoogle.ts",
     "estimate:prices": "tsx src/scripts/estimatePricesWithGemini.ts",
+    "places:sync": "tsx src/scripts/upsertPlaces.ts",
     "seed": "tsx src/scripts/seed.ts",
     "fetch:dalat": "python -X utf8 src/scripts/fetch_vietmap_places.py da_lat",
     "fetch:danang": "python -X utf8 src/scripts/fetch_vietmap_places.py da_nang",

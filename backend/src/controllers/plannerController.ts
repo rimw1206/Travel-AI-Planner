@@ -25,10 +25,18 @@ export const DAY_COUNT_RE = /(\d+)\s*(?:ngày|ngay|đêm|dem|n\b)/i;
 export const SUPPORTED_CITIES = [
   "Đà Lạt",
   "Đà Nẵng",
+  "Hà Nội",
+  "TP. Hồ Chí Minh",
+  "Phú Quốc",
+  "Sa Pa",
+  "Ninh Bình",
+  "Quy Nhơn",
+  "Vũng Tàu",
+  "Hạ Long",
+  "Cần Thơ",
   "Nha Trang",
   "Hội An",
   "Huế",
-  "Hà Nội",
 ];
 
 /**

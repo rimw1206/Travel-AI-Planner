@@ -9,7 +9,7 @@
 import { callLLMForJSON } from "../llmService";
 import { ExtractedIntent } from "./types";
 
-const CITY_ALIASES: Array<{ canonical: string; aliases: string[] }> = [
+export const CITY_ALIASES: Array<{ canonical: string; aliases: string[] }> = [
   { canonical: "Đà Lạt", aliases: ["da lat", "đà lạt"] },
   { canonical: "Đà Nẵng", aliases: ["da nang", "đà nẵng"] },
   { canonical: "Nha Trang", aliases: ["nha trang"] },
@@ -17,6 +17,13 @@ const CITY_ALIASES: Array<{ canonical: string; aliases: string[] }> = [
   { canonical: "Hội An", aliases: ["hoi an", "hội an"] },
   { canonical: "Hà Nội", aliases: ["ha noi", "hà nội"] },
   { canonical: "TP. Hồ Chí Minh", aliases: ["tp ho chi minh", "ho chi minh", "tp hcm", "tphcm", "sai gon", "sài gòn"] },
+  { canonical: "Phú Quốc", aliases: ["phu quoc", "phú quốc", "dao ngoc", "đảo ngọc"] },
+  { canonical: "Sa Pa", aliases: ["sa pa", "sapa"] },
+  { canonical: "Ninh Bình", aliases: ["ninh binh", "ninh bình", "trang an", "tràng an"] },
+  { canonical: "Quy Nhơn", aliases: ["quy nhon", "quy nhơn"] },
+  { canonical: "Vũng Tàu", aliases: ["vung tau", "vũng tàu"] },
+  { canonical: "Hạ Long", aliases: ["ha long", "hạ long", "quang ninh", "quảng ninh"] },
+  { canonical: "Cần Thơ", aliases: ["can tho", "cần thơ"] },
 ];
 
 const KNOWN_OTHER_DESTINATIONS: Array<{ canonical: string; aliases: string[] }> = [
@@ -81,9 +88,15 @@ export function cityFromMessage(message: string): string | null {
     "tham quan",
     "tham",
     "dat phong",
+    "phuot",
+    "kham pha",
+    "tour",
+    "lich trinh",
+    "ke hoach",
+    "goi y",
   ].map(normalized);
 
-  const specificFoodDrinkCitySuffix = /(?:ca phe|bun|mi|banh|ga|lau|nuong|chao|che|tra|xoi|com|sushi|pho|nem|oc|bun cha|mi quang)/i;
+  const specificFoodDrinkCitySuffix = /\b(?:ca phe|bun|mi|banh|ga|lau|nuong|chao|che|tra|xoi|com|sushi|pho|nem|oc|bun cha|mi quang)\b/i;
 
   for (const city of CITY_ALIASES) {
     const matchesAlias = city.aliases.some((alias) => {

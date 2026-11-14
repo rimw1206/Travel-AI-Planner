@@ -224,7 +224,7 @@ export default function AdminDashboard() {
 
         {/* Thống kê theo thành phố */}
         <section className="card overflow-hidden" aria-labelledby="city-h">
-          <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-4">
+          <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-5 py-4">
             <h2
               id="city-h"
               className="flex items-center gap-2 text-[15px] font-semibold text-slate-900"
@@ -234,9 +234,12 @@ export default function AdminDashboard() {
               </span>
               Địa điểm theo thành phố
             </h2>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
+              {byCity.length} thành phố
+            </span>
           </div>
 
-          <ul className="p-5 space-y-3">
+          <ul className="p-4 space-y-2 max-h-[380px] overflow-y-auto divide-y divide-slate-100/80">
             {byCity.length === 0 ? (
               <li className="py-6 text-center text-sm text-slate-500">
                 Chưa có dữ liệu địa điểm.
@@ -245,17 +248,30 @@ export default function AdminDashboard() {
               byCity.map(({ city, count }) => {
                 const pct = placeTotal ? (count / placeTotal) * 100 : 0;
                 return (
-                  <li key={city}>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="font-medium text-slate-700">{city}</span>
-                      <span className="tabular-nums text-slate-500">{count}</span>
-                    </div>
-                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-brand-500 transition-all"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
+                  <li key={city} className="pt-2 first:pt-0">
+                    <Link
+                      href={`/admin/places?city=${encodeURIComponent(city)}`}
+                      className="group block rounded-lg px-2.5 py-1.5 transition-colors hover:bg-slate-100/70"
+                      title={`Quản lý ${count} địa điểm tại ${city}`}
+                    >
+                      <div className="flex items-center justify-between text-sm">
+                        <span className="font-medium text-slate-700 group-hover:text-brand-600 transition-colors flex items-center gap-1.5">
+                          {city}
+                          <span className="opacity-0 group-hover:opacity-100 text-xs text-brand-500 transition-opacity">
+                            →
+                          </span>
+                        </span>
+                        <span className="tabular-nums text-xs font-semibold text-slate-500 bg-slate-50 group-hover:bg-brand-50 group-hover:text-brand-700 px-1.5 py-0.5 rounded transition-colors">
+                          {count}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-brand-500 group-hover:bg-brand-600 transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </Link>
                   </li>
                 );
               })

@@ -65,6 +65,8 @@ export function resolveAnchorPlace(city: string, query: string, places: Place[])
       centerKeywords = ["cho dem phu quoc", "duong dong", "dinh cau"];
     } else if (normCity.includes("can tho")) {
       centerKeywords = ["ben ninh kieu", "cho dem ninh kieu", "cho noi cai rang"];
+    } else if (normCity.includes("ninh binh")) {
+      centerKeywords = ["trang an", "pho co hoa lu", "ho ky lan", "tam coc", "ninh binh"];
     } else if (normCity.includes("quy nhon")) {
       centerKeywords = ["quang truong nguyen tat thanh", "bien quy nhon", "cho dam"];
     } else if (normCity.includes("sa pa") || normCity.includes("sapa")) {

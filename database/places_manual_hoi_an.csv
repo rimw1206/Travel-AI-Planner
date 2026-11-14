@@ -1,17 +1,17 @@
 name,category,city,address,latitude,longitude,priceLevel,avgPriceVnd,description
-Anantara Hoi An Resort,HOTEL,Hội An,"Phạm Đăng Hoa, Cẩm Phô",15.8730,108.3300,4,4200000,Khu nghỉ dưỡng 5 sao ven sông Hoài với hồ bơi và spa
-Vinh Hung Heritage Hotel,HOTEL,Hội An,"Trần Phú, Minh An",15.8777,108.3260,3,1900000,Khách sạn boutique nằm ngay trong khu phố cổ
-Little Riverside Hoi An Hotel & Spa,HOTEL,Hội An,"Đặng Thái Mại, Cẩm Phô",15.8738,108.3330,3,2400000,Khách sạn ven sông có hồ bơi vô cực và dịch vụ spa
-Homestay Biển An Bàng,HOTEL,Hội An,"Nguyễn Văn Tưởng, Cửa Đại",15.9040,108.3390,1,450000,Homestay bình dân cách biển An Bàng 3 phút đi bộ
-Cao Lầu Bà Be,RESTAURANT,Hội An,"Phan Chu Trinh, Minh An",15.8775,108.3262,1,45000,Quán nhỏ trong hẻm phục vụ cao lầu đúng vị phố cổ
-Cơm Gà Bà Buội,RESTAURANT,Hội An,"Nguyễn Thị Minh Khai, Minh An",15.8767,108.3276,1,55000,Cơm gà Hội An nổi tiếng lâu đời với gà xé phay và nước mắm gừng
-Bánh Mì Phượng,RESTAURANT,Hội An,"2B Phan Chu Trinh, Minh An",15.8753,108.3263,1,35000,Bánh mì thập cẩm nổi tiếng nên xếp hàng mới mua được
-Reaching Out Teahouse,RESTAURANT,Hội An,"47 Nguyễn Thái Học, Minh An",15.8766,108.3256,2,80000,Trà thủ công trong không gian tĩnh lặng
-Phố Cổ Hội An,ATTRACTION,Hội An,"Trần Phú, Minh An",15.8775,108.3260,1,120000,Di sản thế giới với đèn lồng nhà cổ và dòng sông Hoài
-Chùa Cầu Nhật Bản,ATTRACTION,Hội An,"Nguyễn Thị Minh Khai, Minh An",15.8766,108.3252,1,0,Cầu mái ngói hơn 300 năm là biểu tượng của Hội An
-Biển An Bàng,ATTRACTION,Hội An,"Bờ biển Cửa Đại",15.9056,108.3372,1,0,Bãi biển cát trắng yên tĩnh phù hợp để bơi lội
-Cù Lao Chàm,ATTRACTION,Hội An,"Bãi Làng, Tân Hiệp",15.8870,108.3800,2,450000,Quần đảo để lặn ngắm san hô thường đi tour trong ngày
-Lớp Nấu Ăn Hội An,ACTIVITY,Hội An,"Trà Quế, Cẩm Nam",15.8795,108.3300,2,550000,Học nấu ăn 4 tiếng gồm đi chợ và thăm làng rau Trà Quế
-Chèo Thúng Chai Cẩm Thanh,ACTIVITY,Hội An,"Sông Hoài, Cẩm Thanh",15.9160,108.3480,2,150000,Trải nghiệm chèo thuyền thúng trên sông Hoài
-Đờn Ca Tài Tử Sông Hoài,ACTIVITY,Hội An,"Cầu An Hội, Minh An",15.8770,108.3268,1,100000,Nghe đờn ca tài tử vào buổi tối bên dòng sông Hoài
-Thuê Xe Đạp Khám Phá Trà Quế,ACTIVITY,Hội An,"Làng rau Trà Quế, Cẩm Nam",15.8830,108.3320,1,60000,Đạp xe qua làng rau và cánh đồng ven phố
+Anantara Hoi An Resort,HOTEL,Hội An,"Phạm Đăng Hoa, Cẩm Phô",15.8730,108.3300,4,4200000,"Khu nghỉ dưỡng 5 sao ven sông Hoài với hồ bơi và spa"
+Vinh Hung Heritage Hotel,HOTEL,Hội An,"Trần Phú, Minh An",15.8777,108.3260,3,1900000,"Khách sạn boutique nằm ngay trong khu phố cổ"
+Little Riverside Hoi An Hotel & Spa,HOTEL,Hội An,"Đặng Thái Mại, Cẩm Phô",15.8738,108.3330,3,2400000,"Khách sạn ven sông có hồ bơi vô cực và dịch vụ spa"
+Homestay Biển An Bàng,HOTEL,Hội An,"Nguyễn Văn Tưởng, Cửa Đại",15.9040,108.3390,1,450000,"Homestay bình dân cách biển An Bàng 3 phút đi bộ"
+Cao Lầu Bà Be,RESTAURANT,Hội An,"Phan Chu Trinh, Minh An",15.8775,108.3262,1,45000,"Quán nhỏ trong hẻm phục vụ cao lầu đúng vị phố cổ"
+Cơm Gà Bà Buội,RESTAURANT,Hội An,"Nguyễn Thị Minh Khai, Minh An",15.8767,108.3276,1,55000,"Cơm gà Hội An nổi tiếng lâu đời với gà xé phay và nước mắm gừng"
+Bánh Mì Phượng,RESTAURANT,Hội An,"2B Phan Chu Trinh, Minh An",15.8753,108.3263,1,35000,"Bánh mì thập cẩm nổi tiếng nên xếp hàng mới mua được"
+Reaching Out Teahouse,RESTAURANT,Hội An,"47 Nguyễn Thái Học, Minh An",15.8766,108.3256,2,80000,"Trà thủ công trong không gian tĩnh lặng"
+Phố Cổ Hội An,ATTRACTION,Hội An,"Trần Phú, Minh An",15.8775,108.3260,1,120000,"Di sản thế giới với đèn lồng nhà cổ và dòng sông Hoài"
+Chùa Cầu Nhật Bản,ATTRACTION,Hội An,"Nguyễn Thị Minh Khai, Minh An",15.8766,108.3252,1,0,"Cầu mái ngói hơn 300 năm là biểu tượng của Hội An"
+Biển An Bàng,ATTRACTION,Hội An,"Bờ biển Cửa Đại",15.9056,108.3372,1,0,"Bãi biển cát trắng yên tĩnh phù hợp để bơi lội"
+Cù Lao Chàm,ATTRACTION,Hội An,"Bãi Làng, Tân Hiệp",15.8870,108.3800,2,450000,"Quần đảo để lặn ngắm san hô thường đi tour trong ngày"
+Lớp Nấu Ăn Hội An,ACTIVITY,Hội An,"Trà Quế, Cẩm Nam",15.8795,108.3300,2,550000,"Học nấu ăn 4 tiếng gồm đi chợ và thăm làng rau Trà Quế"
+Chèo Thúng Chai Cẩm Thanh,ACTIVITY,Hội An,"Sông Hoài, Cẩm Thanh",15.9160,108.3480,2,150000,"Trải nghiệm chèo thuyền thúng trên sông Hoài"
+Đờn Ca Tài Tử Sông Hoài,ACTIVITY,Hội An,"Cầu An Hội, Minh An",15.8770,108.3268,1,100000,"Nghe đờn ca tài tử vào buổi tối bên dòng sông Hoài"
+Thuê Xe Đạp Khám Phá Trà Quế,ACTIVITY,Hội An,"Làng rau Trà Quế, Cẩm Nam",15.8830,108.3320,1,60000,"Đạp xe qua làng rau và cánh đồng ven phố"

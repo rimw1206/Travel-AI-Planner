@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import PlaceCard, { CATEGORY_STYLE, FALLBACK_STYLE } from "../../components/PlaceCard";
 import Pagination from "../../components/Pagination";
@@ -12,8 +13,10 @@ import {
   IconPin,
   IconStarFilled,
   IconAlert,
+  IconSparkles,
+  IconRoute,
 } from "../../components/Icons";
-import { CITIES, CATEGORIES } from "../../lib/mockPlaces";
+import { CITIES, CATEGORIES, CITY_METAS } from "../../lib/mockPlaces";
 import { apiFetch } from "../../lib/auth";
 import type { Place, Paginated } from "../../lib/types";
 
@@ -50,6 +53,40 @@ export default function DiscoverPage() {
   const [error, setError] = useState<string | null>(null);
 
   const LIMIT = 9;
+
+  // Đọc query param khởi tạo khi người dùng truy cập từ URL (VD: /discover?city=Phú Quốc)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const qCity = params.get("city");
+    const qCat = params.get("category");
+    const qSearch = params.get("search");
+    if (qCity) setCity(qCity);
+    if (qCat) setCategory(qCat);
+    if (qSearch) setSearch(qSearch);
+  }, []);
+
+  const selectCity = (newCity: string) => {
+    setCity(newCity);
+    setPage(1);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (newCity) url.searchParams.set("city", newCity);
+      else url.searchParams.delete("city");
+      window.history.replaceState({}, "", url.toString());
+    }
+  };
+
+  const selectCategory = (newCat: string) => {
+    setCategory(newCat);
+    setPage(1);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (newCat) url.searchParams.set("category", newCat);
+      else url.searchParams.delete("category");
+      window.history.replaceState({}, "", url.toString());
+    }
+  };
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -105,6 +142,13 @@ export default function DiscoverPage() {
     setMaxPrice(undefined);
     setSearch("");
     setPage(1);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("city");
+      url.searchParams.delete("category");
+      url.searchParams.delete("search");
+      window.history.replaceState({}, "", url.toString());
+    }
   }
 
   /** Đổi bộ lọc → quay về trang 1 (tránh đang ở trang 3 mà bộ lọc rỗng). */
@@ -129,9 +173,93 @@ export default function DiscoverPage() {
             Địa điểm theo thành phố
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-600 [text-wrap:pretty]">
-            Lọc theo danh mục, thành phố, đánh giá và ngân sách để tìm điểm đến phù hợp nhất với hành trình của bạn.
+            Tuyển chọn 470+ địa điểm đặc sắc tại 14 thành phố du lịch hàng đầu Việt Nam. Lọc theo sở thích và ngân sách để tạo chuyến đi lý tưởng.
           </p>
         </div>
+
+        {/* Thanh cuộn chọn nhanh thành phố */}
+        <div className="mt-5 flex items-center gap-2 overflow-x-auto pb-2 pt-1 no-scrollbar sm:gap-2.5">
+          <button
+            type="button"
+            onClick={() => selectCity("")}
+            className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+              !city
+                ? "bg-slate-900 text-white shadow-sm ring-2 ring-slate-900/10"
+                : "border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-100/80"
+            }`}
+          >
+            🌟 Tất cả thành phố
+          </button>
+          {CITIES.map((c) => {
+            const meta = CITY_METAS[c];
+            const badgeIcon = meta?.badge?.slice(0, 2) || "📍";
+            const isSelected = city === c;
+            return (
+              <button
+                key={c}
+                type="button"
+                onClick={() => selectCity(isSelected ? "" : c)}
+                className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                  isSelected
+                    ? "bg-brand-600 text-white shadow-sm ring-2 ring-brand-500/25"
+                    : "border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-100/80"
+                }`}
+              >
+                <span>{badgeIcon}</span>
+                <span>{c}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* City Highlight Banner khi có thành phố được chọn */}
+        {city && CITY_METAS[city] && (
+          <div className="mt-4 relative overflow-hidden rounded-2xl border border-slate-200/80 shadow-md">
+            <div className="absolute inset-0">
+              <img
+                src={CITY_METAS[city].image}
+                alt={city}
+                className="h-full w-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/75 to-slate-900/40" />
+            </div>
+            <div className="relative z-10 flex flex-col justify-between gap-4 p-5 sm:p-6 sm:flex-row sm:items-center">
+              <div className="max-w-2xl text-white">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-white/20 backdrop-blur-md px-3 py-1 text-xs font-semibold text-white mb-2">
+                  <IconSparkles size={13} className="text-amber-300" />
+                  {CITY_METAS[city].badge}
+                </div>
+                <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+                  Khám phá {city}
+                </h2>
+                <p className="mt-1 text-sm text-slate-200 leading-relaxed">
+                  {CITY_METAS[city].tagline}
+                </p>
+                <div className="mt-2.5 flex items-center gap-3 text-xs text-slate-300">
+                  <span>📍 {loading ? "…" : result.pagination.total} địa điểm phù hợp</span>
+                  <span>•</span>
+                  <span>⭐ Điểm du lịch hấp dẫn</span>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Link
+                  href={`/planner?destination=${encodeURIComponent(city)}`}
+                  className="btn bg-brand-500 hover:bg-brand-600 text-white border-none shadow-md inline-flex items-center gap-1.5 text-xs font-semibold py-2 px-3.5"
+                >
+                  <IconRoute size={15} />
+                  Lên lịch trình {city}
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => selectCity("")}
+                  className="rounded-lg bg-white/15 hover:bg-white/25 text-white px-3 py-2 text-xs font-medium backdrop-blur-sm transition-colors"
+                >
+                  Bỏ chọn
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <h2 className="sr-only">Danh sách địa điểm khám phá</h2>
 
@@ -236,7 +364,7 @@ export default function DiscoverPage() {
                 <div className="flex flex-wrap gap-1.5">
                   <FilterChip
                     active={!category}
-                    onClick={() => applyAndReset(() => setCategory(""))}
+                    onClick={() => selectCategory("")}
                     label="Tất cả"
                   />
                   {CATEGORIES.map((c) => {
@@ -245,11 +373,7 @@ export default function DiscoverPage() {
                       <FilterChip
                         key={c}
                         active={category === c}
-                        onClick={() =>
-                          applyAndReset(() =>
-                            setCategory(category === c ? "" : c),
-                          )
-                        }
+                        onClick={() => selectCategory(category === c ? "" : c)}
                         label={s.label}
                       />
                     );
@@ -260,19 +384,17 @@ export default function DiscoverPage() {
               {/* Thành phố */}
               <fieldset>
                 <legend className="eyebrow mb-2 text-slate-600">Thành phố</legend>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto pr-1">
                   <FilterChip
                     active={!city}
-                    onClick={() => applyAndReset(() => setCity(""))}
+                    onClick={() => selectCity("")}
                     label="Tất cả"
                   />
                   {CITIES.map((c) => (
                     <FilterChip
                       key={c}
                       active={city === c}
-                      onClick={() =>
-                        applyAndReset(() => setCity(city === c ? "" : c))
-                      }
+                      onClick={() => selectCity(city === c ? "" : c)}
                       label={c}
                     />
                   ))}

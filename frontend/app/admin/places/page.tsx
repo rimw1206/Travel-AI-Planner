@@ -66,11 +66,30 @@ export default function AdminPlacesPage() {
   const [creating, setCreating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const [selectedCity, setSelectedCity] = useState<string>("");
+  const [selectedCategory, setSelectedCategory] = useState<string>("");
+
+  // Đọc query param khởi tạo khi người dùng click từ Dashboard (/admin/places?city=Phú Quốc)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const c = params.get("city");
+    if (c) setSelectedCity(c);
+    const cat = params.get("category");
+    if (cat) setSelectedCategory(cat);
+  }, []);
+
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
+      const params = new URLSearchParams();
+      params.set("limit", "500");
+      params.set("sort", "-createdAt");
+      if (selectedCity) params.set("city", selectedCity);
+      if (selectedCategory) params.set("category", selectedCategory);
+
       const res = await apiFetch<{ data: Place[] }>(
-        "/destinations?limit=100&sort=-createdAt",
+        `/destinations?${params.toString()}`,
         { signal },
       );
       setPlaces(res.data ?? []);
@@ -83,13 +102,33 @@ export default function AdminPlacesPage() {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, []);
+  }, [selectedCity, selectedCategory]);
 
   useEffect(() => {
     const ctrl = new AbortController();
     load(ctrl.signal);
     return () => ctrl.abort();
   }, [load]);
+
+  const handleCityFilter = (cityVal: string) => {
+    setSelectedCity(cityVal);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (cityVal) url.searchParams.set("city", cityVal);
+      else url.searchParams.delete("city");
+      window.history.replaceState({}, "", url.toString());
+    }
+  };
+
+  const handleCategoryFilter = (catVal: string) => {
+    setSelectedCategory(catVal);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (catVal) url.searchParams.set("category", catVal);
+      else url.searchParams.delete("category");
+      window.history.replaceState({}, "", url.toString());
+    }
+  };
 
   function flash(msg: string) {
     setNotice(msg);
@@ -260,6 +299,76 @@ export default function AdminPlacesPage() {
         </p>
       )}
 
+      {/* Thanh bộ lọc thành phố & danh mục */}
+      <div className="card p-4 space-y-3 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div>
+              <label htmlFor="admin-city-filter" className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                Lọc theo thành phố
+              </label>
+              <select
+                id="admin-city-filter"
+                value={selectedCity}
+                onChange={(e) => handleCityFilter(e.target.value)}
+                className="field !w-auto min-w-[190px] text-xs font-medium"
+              >
+                <option value="">Tất cả thành phố (14)</option>
+                {CITIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="admin-cat-filter" className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                Lọc theo danh mục
+              </label>
+              <select
+                id="admin-cat-filter"
+                value={selectedCategory}
+                onChange={(e) => handleCategoryFilter(e.target.value)}
+                className="field !w-auto min-w-[170px] text-xs font-medium"
+              >
+                <option value="">Tất cả danh mục</option>
+                {(["ATTRACTION", "RESTAURANT", "HOTEL", "ACTIVITY"] as const).map((c) => (
+                  <option key={c} value={c}>
+                    {(CATEGORY_STYLE[c] ?? FALLBACK_STYLE).label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {(selectedCity || selectedCategory) && (
+              <div className="pt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCityFilter("");
+                    handleCategoryFilter("");
+                  }}
+                  className="btn btn-ghost !py-1.5 !px-3 text-xs text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                >
+                  Xóa lọc
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="text-xs text-slate-500">
+            Hiển thị <span className="font-semibold text-slate-800">{places.length}</span> địa điểm
+            {selectedCity && (
+              <span> tại <strong className="text-brand-600">{selectedCity}</strong></span>
+            )}
+            {selectedCategory && (
+              <span> · <span className="font-medium">{(CATEGORY_STYLE[selectedCategory as keyof typeof CATEGORY_STYLE] ?? FALLBACK_STYLE).label}</span></span>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* Bảng */}
       <AdminTable
         rows={places}
@@ -281,6 +390,7 @@ export default function AdminPlacesPage() {
       {(creating || editing) && (
         <PlaceForm
           place={editing}
+          defaultCity={selectedCity}
           onClose={() => {
             setEditing(null);
             setCreating(false);
@@ -296,10 +406,12 @@ export default function AdminPlacesPage() {
 
 function PlaceForm({
   place,
+  defaultCity,
   onClose,
   onSave,
 }: {
   place: Place | null;
+  defaultCity?: string;
   onClose: () => void;
   onSave: (p: Place) => void;
 }) {
@@ -311,7 +423,7 @@ function PlaceForm({
       id: "",
       name: "",
       category: "ATTRACTION",
-      city: CITIES[0],
+      city: defaultCity || CITIES[0],
       address: "",
       description: "",
       tags: [],
