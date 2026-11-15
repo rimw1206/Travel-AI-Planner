@@ -402,18 +402,55 @@ export function validateAndRepair(
   let slotCategoryMismatchCount = 0;
   let criticCaught = 0;
   let backendFilled = 0;
+function normalizeSlotKey(slot: string): string {
+  const s = (slot || "").toLowerCase().trim();
+  if (s === "breakfast" || s === "sang" || s === "buoi_sang") return "breakfast";
+  if (s === "morning" || s === "morning_activity" || s === "sang_choi" || s === "morningactivity") return "morning_activity";
+  if (s === "lunch" || s === "trua" || s === "an_trua") return "lunch";
+  if (s === "afternoon_snack" || s === "snack" || s === "xe" || s === "an_xe" || s === "afternoonsnack") return "afternoon_snack";
+  if (s === "afternoon" || s === "afternoon_activity" || s === "chieu" || s === "chieu_choi" || s === "afternoonactivity") return "afternoon_activity";
+  if (s === "dinner" || s === "toi" || s === "an_toi") return "dinner";
+  if (s === "evening" || s === "evening_activity" || s === "toi_choi" || s === "dem" || s === "eveningactivity") return "evening_activity";
+  return s;
+}
+
   let skippedSlots = 0;
 
   const finalDays: FinalDay[] = [];
   const unmetRequirements = new Set<string>();
 
+  const rawDays = Array.isArray(draft?.days)
+    ? draft.days
+    : Array.isArray((draft as any)?.schedule)
+    ? (draft as any).schedule
+    : Array.isArray((draft as any)?.itinerary)
+    ? (draft as any).itinerary
+    : [];
+
   for (const template of templates) {
-    const rawDay = (draft.days || []).find((d) => d.dayIndex === template.dayIndex);
+    const rawDay = rawDays.find(
+      (d: any) =>
+        d.dayIndex === template.dayIndex ||
+        d.day === template.dayIndex ||
+        Number(d.dayIndex || d.day) === template.dayIndex
+    );
     const activities: FinalActivity[] = [];
     let hadGrilledMealToday = false;
 
+    const rawAssignments = Array.isArray(rawDay?.assignments)
+      ? rawDay.assignments
+      : Array.isArray((rawDay as any)?.activities)
+      ? (rawDay as any).activities
+      : Array.isArray((rawDay as any)?.slots)
+      ? (rawDay as any).slots
+      : [];
+
     for (const slotDef of template.slots) {
-      const assignment = rawDay?.assignments?.find((a) => a.slot === slotDef.slot);
+      const assignment = rawAssignments.find(
+        (a: any) =>
+          a.slot === slotDef.slot ||
+          normalizeSlotKey(a.slot) === normalizeSlotKey(slotDef.slot)
+      );
       let place: Place | undefined;
       let filledBy: "llm" | "backend_fallback" = "llm";
       let note = "";
