@@ -26,10 +26,22 @@ import { getSystemSettings } from "../services/settingsService";
 /** Regex chốt chặn số ngày — GIỐNG hệt frontend (page.tsx) để không lệch khi sửa. */
 export const DAY_COUNT_RE = /(\d+)\s*(?:ngày|ngay|đêm|dem|n\b)/i;
 
-/** Chặn đề xuất có tên địa điểm không hề xuất hiện trong lời người dùng. */
-function hasUserGrounding(message: string, ...values: Array<string | undefined>): boolean {
+/** Chặn đề xuất có tên địa điểm không hề xuất hiện trong lời người dùng (trừ các câu hỏi quan hệ/so sánh/phản hồi đề xuất cũ). */
+function hasUserGrounding(message: string, hasPending: boolean, ...values: Array<string | undefined>): boolean {
+  const norm = normalized(message);
+
+  // 1. Phản hồi tiếp nối cho đề xuất đang chờ (VD: "à thôi thay nó bằng cái khác đi", "hơi đắt cái nào rẻ hơn đi")
+  if (hasPending && /(?:thay|doi|thoi|a thoi|re hon|dat|mac|khac|bot|giam|khong lay|mon khac|quan khac)/i.test(norm)) {
+    return true;
+  }
+
+  // 2. Truy vấn tương đối / so sánh / vị trí trên lịch trình (VD: "bớt hoạt động chi phí cao nhất", "xóa hoạt động đầu ngày 1")
+  if (/(?:cao nhat|dat nhat|mac nhat|re nhat|re hon|dat hon|ton nhat|nhieu tien nhat|it tien nhat|dau tien|dau ngay|cuoi ngay|hoat dong dau|hoat dong cuoi|buoi sang|buoi trua|buoi chieu|buoi toi|dem ngay|ngay dau|ngay cuoi|cai nao|cai khac|thay no|doi no|xoa no|bo no)/i.test(norm)) {
+    return true;
+  }
+
   const ignored = new Set(["them", "thay", "doi", "hoat", "dong", "dia", "diem", "khac", "re", "hon", "bat", "ky", "quan", "an", "mon", "lat", "dalat"]);
-  const messageTokens = new Set(normalized(message).split(/\s+/).filter((token) => token.length >= 3));
+  const messageTokens = new Set(norm.split(/\s+/).filter((token) => token.length >= 3));
   const entityTokens = values
     .flatMap((value) => normalized(value || "").split(/\s+/))
     .filter((token) => token.length >= 3 && !ignored.has(token));
@@ -665,18 +677,22 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         ? [...history.slice(-4), { role: "system", content: `ĐỀ XUẤT ĐANG CHỜ: ${pendingAction.action} | hoạt động: ${pendingAction.target || "không rõ"} | ngày: ${pendingAction.dayIndex || "không rõ"}.` }]
         : history;
       const action = await classifyEditIntent(effectiveMessage, intentHistory, itinerarySnapshot);
-      // Chỉ khi chính LLM đánh dấu là lời nói tiếp, máy chủ mới ghép mã nội bộ.
-      if (action.usePendingTarget && pendingAction?.targetItemId) {
+      const hasPending = !!pendingAction?.action;
+      const isPendingFollowUp = hasPending && /(?:thay|doi|thoi|a thoi|re hon|dat|mac|khac|bot|giam|khong lay|mon khac|quan khac)/i.test(normalized(message || ""));
+
+      // Khi người dùng phản hồi tiếp nối hoặc LLM đánh dấu usePendingTarget
+      if ((action.usePendingTarget || isPendingFollowUp) && pendingAction?.targetItemId) {
         action.targetItemId = pendingAction.targetItemId;
         action.target = pendingAction.target;
         action.targetCategory = pendingAction.targetCategory;
         action.dayIndex = pendingAction.dayIndex;
+        action.usePendingTarget = true;
       }
       // LLM có thể trả JSON đúng cú pháp nhưng nêu một địa điểm không liên quan.
       // Không có bằng chứng trong câu người dùng (hoặc tham chiếu pending rõ ràng)
       // thì dừng để hỏi lại, tuyệt đối không chọn đại từ cơ sở dữ liệu.
       const mutatesItinerary = ["ADD", "REMOVE", "REPLACE", "ADJUST_TIME"].includes(action.action);
-      if (mutatesItinerary && !action.usePendingTarget && !hasUserGrounding(message || "", action.target, action.replacement)) {
+      if (mutatesItinerary && !action.usePendingTarget && !hasUserGrounding(message || "", hasPending, action.target, action.replacement)) {
         return res.json({
           data: {
             response: "Mình chưa xác định chắc hoạt động/địa điểm bạn muốn chỉnh. Bạn nêu rõ tên điểm đến hoặc trả lời theo đề xuất ngay trước đó giúp mình nhé.",

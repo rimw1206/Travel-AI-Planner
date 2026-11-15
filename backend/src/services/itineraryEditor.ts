@@ -367,6 +367,13 @@ QUY TẮC AN TOÀN QUAN TRỌNG:
    Dùng khi tin nhắn chỉ là hỏi thăm, tư vấn du lịch, HOẶC KHI CÂU NÓI DỞ DANG CHƯA ĐỦ Ý (ví dụ chỉ nói mốc thời gian mà chưa nói rõ muốn đi đâu hay làm gì).
 
 ═══ NGUYÊN TẮC GIẢI MÃ Ý ĐỊNH VÀ THỜI GIAN ═══
+- TRUY VẤN VỊ TRÍ & CHI PHÍ TƯƠNG ĐỐI:
+  + "bớt/xóa hoạt động chi phí cao nhất" hoặc "cái nào đắt nhất": Tra cứu trong [ẢNH CHỤP LỊCH TRÌNH THỰC TẾ HIỆN TẠI], tìm hoạt động có giá cao nhất, gán targetName là tên hoạt động đó, dayIndex tương ứng, và gọi tool "propose_remove".
+  + "xóa hoạt động đầu ngày 1" hoặc "bỏ điểm đầu tiên": Tra cứu trong [ẢNH CHỤP LỊCH TRÌNH THỰC TẾ HIỆN TẠI], tìm hoạt động đầu tiên của Ngày 1, gán targetName là tên hoạt động đó, dayIndex = 1, và gọi tool "propose_remove".
+  + "thêm X vào đêm/ngày Y": Nếu câu nói có từ "thêm" / "add" / "ghé thêm", BẮT BUỘC gọi tool "propose_add", TUYỆT ĐỐI KHÔNG tự ý gọi "propose_replace" làm mất hoạt động hiện có của khách.
+  + "chợ đêm": category BẮT BUỘC là "ATTRACTION" hoặc "ACTIVITY", TUYỆT ĐỐI KHÔNG gán "RESTAURANT".
+  + Thay quán cà phê: Nếu hoạt động bị thay là quán cà phê, quán thay thế BẮT BUỘC phải là cà phê hoặc điểm ngắm cảnh, KHÔNG được thay bằng lẩu/nướng.
+  + "à thôi thay nó bằng cái khác đi" hoặc "hơi đắt cái nào rẻ hơn đi": Đây là phản hồi tiếp nối cho [ĐỀ XUẤT ĐANG CHỜ], BẮT BUỘC đặt usePendingTarget = true, gọi tool "propose_replace" với query = "rẻ hơn" hoặc "quán khác".
 - Khi du khách chỉ nói mốc thời gian dở dang mà chưa nêu địa điểm/hoạt động cụ thể -> BẮT BUỘC gọi tool "general_chat".
 - "ngày cuối" / "hôm cuối" / "đêm cuối" / "ngày về" -> dayIndex = ${maxDays}.
 - "ngày đầu" / "hôm đầu" -> dayIndex = 1.
@@ -965,6 +972,8 @@ export async function applyItineraryEdit(
       // Ưu tiên category hint từ chính action.replacement hoặc Schema LLM trước
       const ownCategory = cand.category || cand.place?.category || null;
       const isCandRestaurant = ownCategory === "RESTAURANT";
+      const candPlaceName = itemName(cand);
+      const isCandCafe = /cafe|ca phe|tra sua|quan nuoc/.test(normalized(candPlaceName));
       const isHotel =
         (action.targetCategory === "HOTEL" && (!action.replacementCategory || action.replacementCategory === "HOTEL")) ||
         action.replacementCategory === "HOTEL" ||
@@ -972,8 +981,9 @@ export async function applyItineraryEdit(
         /khach san|hotel|homestay|resort|nha nghi/.test(normalized(target));
       const hint = isHotel
         ? "HOTEL"
-        : (action.replacementCategory || (categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined)));
-      const targetCategory = action.replacementCategory || (isHotel ? "HOTEL" : (isCandRestaurant ? "RESTAURANT" : (action.targetCategory || (hint as PlaceCategory | undefined))));
+        : (action.replacementCategory || (categoryHint(action.replacement || "") ?? (categoryHint(originalMessage) ?? (isGenericRequest ? ownCategory : undefined))));
+      const explicitHint = !isGenericRequest && hint ? hint : undefined;
+      const targetCategory = action.replacementCategory || (isHotel ? "HOTEL" : (explicitHint ? (explicitHint as any) : (isCandRestaurant ? "RESTAURANT" : (action.targetCategory || (hint as any)))));
       const targetTags = action.replacementTags || [];
       const hintArray = Array.isArray(hint) ? hint : (hint ? [hint] : undefined);
 
@@ -1012,10 +1022,21 @@ export async function applyItineraryEdit(
       }
 
       // 1. Loại bỏ các địa điểm trùng món ăn / thương hiệu với điểm đang bị thay thế (tránh đổi từ lẩu gà lá é sang lẩu gà lá é khác)
-      const candPlaceName = itemName(cand);
       let eligibleCandidates = candidates.filter((p) => !isSameDishOrBrand(candPlaceName, p.name));
       if (eligibleCandidates.length === 0) {
         eligibleCandidates = candidates;
+      }
+
+      // Nếu quán cũ là Cà phê và người dùng chỉ yêu cầu đổi generic ("cái khác", "rẻ hơn"),
+      // thì ưu tiên cao nhất là tìm quán cà phê / trà khác, tránh nhảy sang lẩu/nướng
+      if (isCandCafe && (isGenericRequest || /re hon|cai khac|quan khac/.test(replNorm))) {
+        const cafeCandidates = eligibleCandidates.filter((p) => {
+          const pn = normalized(p.name);
+          return pn.includes("cafe") || pn.includes("ca phe") || p.tags?.some((t) => /cafe|ca phe|tra/.test(normalized(t)));
+        });
+        if (cafeCandidates.length > 0) {
+          eligibleCandidates = cafeCandidates;
+        }
       }
 
       // 2. Loại bỏ các địa điểm người dùng chê/ngán/không muốn ăn trong câu nói
@@ -1047,7 +1068,7 @@ export async function applyItineraryEdit(
       }
 
       // "rẻ hơn" phải giữ đúng loại hoạt động và chỉ chọn phương án thực sự rẻ hơn.
-      const wantsCheaper = /re hon|it ton|tiet kiem|gia thap/.test(origNorm);
+      const wantsCheaper = /re hon|it ton|tiet kiem|gia thap|hoi dat|dat qua|mac qua/.test(origNorm) || action.replacementTags?.includes("cheaper");
       const originalCost = cand.estimatedCostVnd ?? cand.place?.avgPriceVnd ?? 0;
       if (wantsCheaper && originalCost > 0) {
         const cheaper = eligibleCandidates.filter((p) => (p.avgPriceVnd ?? Infinity) < originalCost);
@@ -1490,6 +1511,8 @@ export async function previewItineraryEdit(
       // Ưu tiên category hint từ chính action.replacement hoặc Schema LLM trước
       const ownCategory = cand.category || cand.place?.category || null;
       const isCandRestaurant = ownCategory === "RESTAURANT";
+      const candPlaceName = itemName(cand);
+      const isCandCafe = /cafe|ca phe|tra sua|quan nuoc/.test(normalized(candPlaceName));
       const isHotel =
         (action.targetCategory === "HOTEL" && (!action.replacementCategory || action.replacementCategory === "HOTEL")) ||
         action.replacementCategory === "HOTEL" ||
@@ -1497,8 +1520,9 @@ export async function previewItineraryEdit(
         /khach san|hotel|homestay|resort|nha nghi/.test(normalized(target));
       const hint = isHotel
         ? "HOTEL"
-        : (action.replacementCategory || (categoryHint(action.replacement || "") ?? (isGenericRequest ? (categoryHint(originalMessage) ?? ownCategory) : undefined)));
-      const targetCategory = action.replacementCategory || (isHotel ? "HOTEL" : (isCandRestaurant ? "RESTAURANT" : (action.targetCategory || (hint as PlaceCategory | undefined))));
+        : (action.replacementCategory || (categoryHint(action.replacement || "") ?? (categoryHint(originalMessage) ?? (isGenericRequest ? ownCategory : undefined))));
+      const explicitHint = !isGenericRequest && hint ? hint : undefined;
+      const targetCategory = action.replacementCategory || (isHotel ? "HOTEL" : (explicitHint ? (explicitHint as any) : (isCandRestaurant ? "RESTAURANT" : (action.targetCategory || (hint as any)))));
       const targetTags = action.replacementTags || [];
       const hintArray = Array.isArray(hint) ? hint : (hint ? [hint] : undefined);
 
@@ -1537,10 +1561,21 @@ export async function previewItineraryEdit(
       }
 
       // 1. Loại bỏ các địa điểm trùng món ăn / thương hiệu với điểm đang bị thay thế (tránh đổi từ lẩu gà lá é sang lẩu gà lá é khác)
-      const candPlaceName = itemName(cand);
       let eligibleCandidates = candidates.filter((p) => !isSameDishOrBrand(candPlaceName, p.name));
       if (eligibleCandidates.length === 0) {
         eligibleCandidates = candidates;
+      }
+
+      // Nếu quán cũ là Cà phê và người dùng chỉ yêu cầu đổi generic ("cái khác", "rẻ hơn"),
+      // thì ưu tiên cao nhất là tìm quán cà phê / trà khác, tránh nhảy sang lẩu/nướng
+      if (isCandCafe && (isGenericRequest || /re hon|cai khac|quan khac/.test(replNorm))) {
+        const cafeCandidates = eligibleCandidates.filter((p) => {
+          const pn = normalized(p.name);
+          return pn.includes("cafe") || pn.includes("ca phe") || p.tags?.some((t) => /cafe|ca phe|tra/.test(normalized(t)));
+        });
+        if (cafeCandidates.length > 0) {
+          eligibleCandidates = cafeCandidates;
+        }
       }
 
       // 2. Loại bỏ các địa điểm người dùng chê/ngán/không muốn ăn trong câu nói
@@ -1571,7 +1606,7 @@ export async function previewItineraryEdit(
         }
       }
 
-      const wantsCheaper = /re hon|it ton|tiet kiem|gia thap/.test(origNorm);
+      const wantsCheaper = /re hon|it ton|tiet kiem|gia thap|hoi dat|dat qua|mac qua/.test(origNorm) || action.replacementTags?.includes("cheaper");
       const originalCost = cand.estimatedCostVnd ?? cand.place?.avgPriceVnd ?? 0;
       if (wantsCheaper && originalCost > 0) {
         const cheaper = eligibleCandidates.filter((p) => (p.avgPriceVnd ?? Infinity) < originalCost);
