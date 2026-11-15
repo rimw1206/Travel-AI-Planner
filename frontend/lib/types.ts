@@ -58,6 +58,10 @@ export interface Activity {
   time: string;
   title: string;
   description?: string;
+  /** Lý do AI đề xuất địa điểm này tương ứng với gu của khách */
+  rationale?: string;
+  /** Mẹo trải nghiệm thực tế từ AI (món nên thử, góc chụp ảnh, thời điểm) */
+  experienceTip?: string;
   type: ActivityType;
   costVnd?: number;
   /** Timeline marker already accounted for in the accommodation summary. */
@@ -127,6 +131,7 @@ export interface DayRouteInfo {
 export interface DayPlan {
   dayIndex: number;
   theme?: string;
+  pacingSummary?: string;
   estimatedCostVnd: number;
   items: Activity[];
   route?: DayRouteInfo;
@@ -184,6 +189,7 @@ export interface AccommodationInfo {
 
 export interface PlannerResult {
   title: string;
+  overviewStory?: string;
   explanation: string;
   intent: ExtractedIntent;
   pool: {

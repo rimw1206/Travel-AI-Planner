@@ -24,6 +24,7 @@ import {
   IconComment,
   IconShield,
   IconCompass,
+  IconCheck,
 } from "../../../components/Icons";
 import { formatVND } from "../../../lib/format";
 import { apiFetch, useAuth } from "../../../lib/auth";
@@ -164,9 +165,13 @@ export default function PlaceDetailPage({
       });
       setFormState({
         type: "success",
-        text: "Đã gửi đánh giá — quản trị viên sẽ duyệt trước khi hiển thị công khai.",
+        text: "Đã gửi đánh giá thành công! Đánh giá của bạn đã được xuất bản công khai.",
       });
       setFormComment("");
+      // Tải lại danh sách đánh giá sau khi đăng
+      apiFetch<{ data: ReviewItem[] }>(`/places/${place.id}/reviews`)
+        .then((res) => setReviews(res.data ?? []))
+        .catch(() => {});
     } catch (err) {
       setFormState({
         type: "error",
@@ -390,7 +395,7 @@ export default function PlaceDetailPage({
 
               {/* Viết đánh giá */}
               <div className="border-t border-slate-100 bg-slate-50/50 px-5 py-4">
-                {user ? (
+                {user && user.isEmailVerified ? (
                   <form onSubmit={handleSubmitReview} className="space-y-3">
                     <p className="text-sm font-semibold text-slate-900">
                       Viết đánh giá của bạn
@@ -438,9 +443,9 @@ export default function PlaceDetailPage({
                     />
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 text-xs text-slate-500">
-                        <IconShield size={13} className="text-slate-400" />
-                        Đánh giá cần quản trị viên duyệt trước khi hiển thị.
+                      <span className="flex items-center gap-1.5 text-xs text-emerald-700 font-medium">
+                        <IconCheck size={13} className="text-emerald-600" />
+                        Tài khoản đã xác thực — đánh giá sẽ hiển thị ngay lập tức.
                       </span>
                       <button
                         type="submit"
@@ -464,6 +469,24 @@ export default function PlaceDetailPage({
                       </p>
                     )}
                   </form>
+                ) : user ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-xs text-amber-900 space-y-2">
+                    <div className="flex items-center gap-2 font-bold text-sm">
+                      <IconShield size={16} className="text-amber-600" />
+                      Xác thực email để gửi đánh giá
+                    </div>
+                    <p className="leading-relaxed">
+                      Để ngăn chặn đánh giá giả mạo và bảo vệ tính xác thực của cộng đồng, chỉ những tài khoản đã xác thực email mới có thể gửi đánh giá địa điểm.
+                    </p>
+                    <div>
+                      <Link
+                        href="/profile"
+                        className="inline-flex items-center gap-1.5 font-bold text-brand-700 bg-white border border-amber-200 px-3 py-1.5 rounded-lg hover:bg-amber-100 transition-colors"
+                      >
+                        Đến trang Hồ sơ để xác thực ngay →
+                      </Link>
+                    </div>
+                  </div>
                 ) : (
                   <p className="flex flex-wrap items-center gap-1.5 text-xs leading-relaxed text-slate-500">
                     <span className="shrink-0 text-slate-400">

@@ -13,9 +13,14 @@ import {
   classifyEditIntent,
   applyItineraryEdit,
   previewItineraryEdit,
+  tripInclude,
+  formatItinerarySnapshot,
+  isIncompleteTemporalMessage,
+  normalized,
 } from "../services/itineraryEditor";
 import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middleware/auth";
 import { cityFromMessage, detectAnyCityCandidate } from "../services/planner/intentAgent";
+import { resolveInputIntent, generateConsultativeAdvice } from "../services/planner/intentResolver";
 import { getSystemSettings } from "../services/settingsService";
 
 /** Regex chốt chặn số ngày — hỗ trợ cả "2 ngày", "3 ngày 2 đêm", "2n1đ", "3n2d", "2n". */
@@ -27,6 +32,16 @@ export function parseDaysFromMessage(message: string): number | null {
   const daysStr = match[1] || match[2];
   const d = parseInt(daysStr, 10);
   return isNaN(d) || d <= 0 ? null : d;
+}
+
+/** Chặn đề xuất có tên địa điểm không hề xuất hiện trong lời người dùng. */
+function hasUserGrounding(message: string, ...values: Array<string | undefined>): boolean {
+  const ignored = new Set(["them", "thay", "doi", "hoat", "dong", "dia", "diem", "khac", "re", "hon", "bat", "ky", "quan", "an", "mon", "lat", "dalat"]);
+  const messageTokens = new Set(normalized(message).split(/\s+/).filter((token) => token.length >= 3));
+  const entityTokens = values
+    .flatMap((value) => normalized(value || "").split(/\s+/))
+    .filter((token) => token.length >= 3 && !ignored.has(token));
+  return entityTokens.some((token) => messageTokens.has(token));
 }
 
 /** Danh sách các thành phố hệ thống đã có dữ liệu mẫu sẵn sàng */
@@ -80,17 +95,37 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       });
     }
 
-    // 1. Kiểm tra số ngày
+    // 1. Kiểm tra số ngày & điểm đến rõ ràng
     const explicitDays =
       typeof days === "number" && Number.isFinite(days) && days > 0
         ? days
         : typeof days === "string" && /^\d+$/.test(days) && parseInt(days, 10) > 0
           ? parseInt(days, 10)
           : 0;
-    const hasDaysInMessage = explicitDays > 0 || DAY_COUNT_RE.test(message);
-
-    // 2. Kiểm tra điểm đến (thành phố)
     const explicitCity = typeof city === "string" && city.trim().length > 0 ? city.trim() : null;
+    const explicitPeople = typeof people === "number" && people > 0 ? people : null;
+
+    // Chốt chặn Phân giải ý định (Pre-Planner Intent Resolution Layer):
+    // Phát hiện người dùng nhập nhiều điểm đến, nhiều khoảng thời gian mâu thuẫn
+    const resolution = resolveInputIntent(message, {
+      city: explicitCity,
+      days: explicitDays > 0 ? explicitDays : null,
+      people: explicitPeople,
+    });
+
+    if (resolution.status === "AMBIGUOUS") {
+      const customAdvice = await generateConsultativeAdvice(message, resolution.detected_entities!);
+      return res.status(422).json({
+        code: resolution.code,
+        error: resolution.error,
+        ask_user: customAdvice || resolution.ask_user,
+        missing_fields: resolution.missing_fields,
+        suggestions: resolution.suggestions,
+        detected_entities: resolution.detected_entities,
+      });
+    }
+
+    const hasDaysInMessage = explicitDays > 0 || DAY_COUNT_RE.test(message);
     const detectedCity = explicitCity || cityFromMessage(message);
     const candidateCity = detectedCity || detectAnyCityCandidate(message);
 
@@ -167,6 +202,19 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       });
     }
 
+    // Trọng số ưu tiên: User Personal Weights (nếu có) -> System Baseline Weights
+    let userWeights: any = null;
+    if (req.user?.id) {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: { preferences: true },
+      });
+      if (dbUser?.preferences && typeof dbUser.preferences === "object") {
+        userWeights = (dbUser.preferences as any).weights;
+      }
+    }
+    const effectiveWeights = userWeights || settings.weights;
+
     const result: PlannerResult = await generateTripPlan({
       message,
       city: targetCity,
@@ -175,6 +223,7 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       budget,
       interests,
       enableCritic,
+      weights: effectiveWeights,
     });
 
     // Lưu vào DB — gắn với user đang đăng nhập (nếu có), không bao giờ "mượn" user khác
@@ -275,18 +324,41 @@ export const generateStream = async (req: Request, res: Response) => {
 
     // Validate cơ bản (giống generate)
     const { cityFromMessage, detectAnyCityCandidate } = await import("../services/planner/intentAgent");
+    const { resolveInputIntent, generateConsultativeAdvice } = await import("../services/planner/intentResolver");
     const { getSystemSettings } = await import("../services/settingsService");
 
     const explicitCity = typeof city === "string" && city.trim().length > 0 ? city.trim() : null;
-    const detectedCity = explicitCity || cityFromMessage(message);
-    const candidateCity = detectedCity || detectAnyCityCandidate(message);
-
     const explicitDays =
       typeof days === "number" && Number.isFinite(days) && days > 0
         ? days
         : typeof days === "string" && /^\d+$/.test(days) && parseInt(days, 10) > 0
           ? parseInt(days, 10)
           : 0;
+    const explicitPeople = typeof people === "number" && people > 0 ? people : null;
+
+    // Chốt chặn Phân giải ý định (Pre-Planner Intent Resolution Layer)
+    const resolution = resolveInputIntent(message, {
+      city: explicitCity,
+      days: explicitDays > 0 ? explicitDays : null,
+      people: explicitPeople,
+    });
+
+    if (resolution.status === "AMBIGUOUS") {
+      const customAdvice = await generateConsultativeAdvice(message, resolution.detected_entities!);
+      send("clarification", {
+        code: resolution.code,
+        error: resolution.error,
+        ask_user: customAdvice || resolution.ask_user,
+        missing_fields: resolution.missing_fields,
+        suggestions: resolution.suggestions,
+        detected_entities: resolution.detected_entities,
+      });
+      return res.end();
+    }
+
+    const detectedCity = explicitCity || cityFromMessage(message);
+    const candidateCity = detectedCity || detectAnyCityCandidate(message);
+
     const hasDaysInMessage = explicitDays > 0 || DAY_COUNT_RE.test(message);
 
     const missing_fields: Array<"city" | "days"> = [];
@@ -336,9 +408,31 @@ export const generateStream = async (req: Request, res: Response) => {
       return res.end();
     }
 
+    // Trọng số ưu tiên: User Personal Weights (nếu có) -> System Baseline Weights
+    let userWeightsStream: any = null;
+    if (req.user?.id) {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: { preferences: true },
+      });
+      if (dbUser?.preferences && typeof dbUser.preferences === "object") {
+        userWeightsStream = (dbUser.preferences as any).weights;
+      }
+    }
+    const effectiveWeightsStream = userWeightsStream || settings.weights;
+
     // Chạy pipeline với progress callback
     const result = await generateTripPlanWithProgress(
-      { message, city: targetCity, days: finalDays, people, budget, interests, enableCritic },
+      {
+        message,
+        city: targetCity,
+        days: finalDays,
+        people,
+        budget,
+        interests,
+        enableCritic,
+        weights: effectiveWeightsStream,
+      },
       (progress) => send("progress", progress)
     );
 
@@ -474,7 +568,10 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
     if (itineraryId && typeof itineraryId === "string") {
       const trip = await prisma.itinerary.findUnique({
         where: { id: itineraryId },
-        select: { id: true, userId: true, isPublic: true, user: { select: { email: true } } },
+        include: {
+          ...tripInclude,
+          user: { select: { email: true } },
+        },
       });
       if (!trip) {
         return res.status(404).json({ error: "Không tìm thấy lịch trình." });
@@ -510,10 +607,10 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         /^(đúng|đồng ý|dong y|xác nhận|xac nhan|ok|oke|chấp nhận|chap nhan|áp dụng|ap dung|yes|y|chuẩn|chuan|được|duoc|thực hiện|thuc hien|tiến hành|tien hanh|ừ|uh|có|co)$/i.test(normMsg) ||
         /^(đồng ý|xác nhận|áp dụng|thực hiện|tiến hành)/i.test(normMsg);
 
-      const isRejection =
+      const isPureRejection =
         confirmed === false ||
         /^(hủy|huy|thôi|thoi|không|khong|hủy bỏ|huy bo|dừng|dung|bỏ qua|bo qua|giữ nguyên|giu nguyen|no|n|cancel)$/i.test(normMsg) ||
-        /^(hủy|không áp dụng|thôi không)/i.test(normMsg);
+        /^(hủy|không áp dụng|thôi không)$/i.test(normMsg);
 
       // A. Nếu có pendingAction đang chờ xác nhận:
       if (pendingAction && typeof pendingAction === "object" && pendingAction.action) {
@@ -548,7 +645,7 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
           });
         }
 
-        if (isRejection) {
+        if (isPureRejection) {
           return res.json({
             data: {
               response: "Đã hủy thao tác. Lịch trình của bạn được giữ nguyên.",
@@ -560,11 +657,43 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
             },
           });
         }
-        // Nếu người dùng không đồng ý cũng không từ chối (hỏi câu khác) → bỏ qua pendingAction cũ và xử lý câu hỏi mới bên dưới
+        // Nếu người dùng phản hồi đính chính / từ chối đề xuất cũ (VD: "không ý là...", "ý là món khác", "ngán lắm")
+        // hoặc hỏi câu khác → hủy bỏ pendingAction cũ và phân tích yêu cầu mới có kế thừa ngữ cảnh.
       }
 
-      // B. Phân loại ý định tin nhắn mới:
-      const action = await classifyEditIntent(message, history);
+      // Giữ nguyên lời người dùng. LLM cần cả câu đính chính/so sánh, không phải
+      // một phiên bản đã bị regex cắt mất ngữ cảnh.
+      const effectiveMessage = message || "";
+
+      // B. LLM phân loại với lịch sử và đề xuất đang chờ (nếu có):
+      const itinerarySnapshot = formatItinerarySnapshot(trip);
+      const intentHistory = pendingAction?.action
+        ? [...history.slice(-4), { role: "system", content: `ĐỀ XUẤT ĐANG CHỜ: ${pendingAction.action} | hoạt động: ${pendingAction.target || "không rõ"} | ngày: ${pendingAction.dayIndex || "không rõ"}.` }]
+        : history;
+      const action = await classifyEditIntent(effectiveMessage, intentHistory, itinerarySnapshot);
+      // Chỉ khi chính LLM đánh dấu là lời nói tiếp, máy chủ mới ghép mã nội bộ.
+      if (action.usePendingTarget && pendingAction?.targetItemId) {
+        action.targetItemId = pendingAction.targetItemId;
+        action.target = pendingAction.target;
+        action.targetCategory = pendingAction.targetCategory;
+        action.dayIndex = pendingAction.dayIndex;
+      }
+      // LLM có thể trả JSON đúng cú pháp nhưng nêu một địa điểm không liên quan.
+      // Không có bằng chứng trong câu người dùng (hoặc tham chiếu pending rõ ràng)
+      // thì dừng để hỏi lại, tuyệt đối không chọn đại từ cơ sở dữ liệu.
+      const mutatesItinerary = ["ADD", "REMOVE", "REPLACE", "ADJUST_TIME"].includes(action.action);
+      if (mutatesItinerary && !action.usePendingTarget && !hasUserGrounding(message || "", action.target, action.replacement)) {
+        return res.json({
+          data: {
+            response: "Mình chưa xác định chắc hoạt động/địa điểm bạn muốn chỉnh. Bạn nêu rõ tên điểm đến hoặc trả lời theo đề xuất ngay trước đó giúp mình nhé.",
+            intent: { action: "NONE", clarificationQuestion: "Cần làm rõ hoạt động cần chỉnh." },
+            applied: false,
+            requiresConfirmation: false,
+            pendingAction: null,
+            timestamp: new Date().toISOString(),
+          },
+        });
+      }
       if (action.action !== "NONE") {
         // Tạo câu hỏi xác nhận kèm bản xem trước (Preview)
         const preview = await previewItineraryEdit(itineraryId, action, message);
@@ -589,6 +718,40 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
             requiresConfirmation: true,
             pendingAction: preview.action,
             summary: preview.summary,
+            timestamp: new Date().toISOString(),
+          },
+        });
+      }
+
+      // AI chủ động hỏi lại khi không đủ chắc chắn; không rơi sang gợi ý/tự sửa.
+      if (action.action === "NONE" && action.clarificationQuestion) {
+        return res.json({
+          data: {
+            response: action.clarificationQuestion,
+            intent: action,
+            applied: false,
+            requiresConfirmation: false,
+            pendingAction: null,
+            timestamp: new Date().toISOString(),
+          },
+        });
+      }
+
+      // action === NONE: nếu câu nói dở dang chỉ có mốc thời gian -> chủ động hỏi làm rõ
+      if (isIncompleteTemporalMessage(effectiveMessage)) {
+        const norm = effectiveMessage.toLowerCase();
+        const timeText = /cuoi/.test(norm)
+          ? "đêm ngày cuối"
+          : /dau/.test(norm)
+          ? "ngày đầu"
+          : (norm.match(/ngay\s*\d/i) ? norm.match(/ngay\s*\d/i)![0] : "thời điểm này");
+        return res.json({
+          data: {
+            response: `Bạn muốn sắp xếp hoạt động gì vào ${timeText}? Bạn có thể cho mình biết cụ thể nhé (ví dụ: muốn đi dạo chợ đêm mua quà, ghé quán cafe view đẹp, hay ăn món gì đặc sản?).`,
+            intent: action,
+            applied: false,
+            requiresConfirmation: false,
+            pendingAction: null,
             timestamp: new Date().toISOString(),
           },
         });

@@ -9,6 +9,7 @@ import { reviewRoutes } from "./routes/reviewRoutes";
 import { postRoutes } from "./routes/postRoutes";
 import { adminRoutes } from "./routes/adminRoutes";
 import { uploadRoutes } from "./routes/uploadRoutes";
+import { userRoutes } from "./routes/userRoutes";
 import path from "path";
 
 export const app = express();
@@ -19,6 +20,7 @@ app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
 app.use("/api/auth", authRoutes);
+app.use("/api/user", userRoutes);
 app.use("/api/destinations", placeRoutes);
 app.use("/api/map", mapRoutes);
 app.use("/api/planner", plannerRoutes);

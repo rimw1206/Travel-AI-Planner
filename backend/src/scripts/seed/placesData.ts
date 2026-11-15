@@ -220,6 +220,44 @@ const BASE_PLACES: SeedPlaceItem[] = [
     avgDuration: 40,
     features: { authenticLocal: true }
   },
+  {
+    name: "Quán Chay Tuỳ Duyên",
+    category: "RESTAURANT",
+    city: "Đà Lạt",
+    address: "Số 3 Phù Đổng Thiên Vương, Phường 8, TP. Đà Lạt",
+    latitude: 11.9567,
+    longitude: 108.4452,
+    priceLevel: 1,
+    avgPriceVnd: 45000,
+    description: "Quán cơm chay thanh tịnh nổi tiếng Đà Lạt với đa dạng các món chay thơm ngon, cơm tự chọn, hủ tiếu chay, lẩu nấm chay bổ dưỡng trong không gian mộc mạc ấm cúng.",
+    images: [
+      { url: "https://images.unsplash.com/photo-1540420773420-3366772f4999?w=1200&auto=format&fit=crop&q=80", caption: "Món ăn chay thanh đạm tươi ngon tại Quán Chay Tuỳ Duyên" }
+    ],
+    openingHours: "07:00 - 20:30",
+    tags: ["ẩm thực chay", "ăn chay", "cơm chay", "thanh tịnh", "bình dân"],
+    rating: 4.7,
+    avgDuration: 50,
+    features: { takeAway: true, wifi: true }
+  },
+  {
+    name: "Nhà Hàng Chay Hoa Sen",
+    category: "RESTAURANT",
+    city: "Đà Lạt",
+    address: "Số 62 Phan Đình Phùng, Phường 1, TP. Đà Lạt",
+    latitude: 11.9448,
+    longitude: 108.4356,
+    priceLevel: 2,
+    avgPriceVnd: 75000,
+    description: "Nhà hàng ẩm thực chay lâu năm tại trung tâm Đà Lạt, thực đơn phong phú từ lẩu nấm, gỏi ngó sen đến các món chay truyền thống tinh tế, không gian trang nhã.",
+    images: [
+      { url: "https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=1200&auto=format&fit=crop&q=80", caption: "Không gian trang nhã và món chay đặc sắc tại Hoa Sen" }
+    ],
+    openingHours: "06:30 - 21:00",
+    tags: ["ẩm thực chay", "nhà hàng chay", "lẩu chay", "hoa sen", "tinh tế"],
+    rating: 4.6,
+    avgDuration: 60,
+    features: { takeAway: true, wifi: true }
+  },
 
   // HOTEL
   {
@@ -1265,6 +1303,44 @@ const BASE_PLACES: SeedPlaceItem[] = [
     rating: 4.6,
     avgDuration: 40,
     features: { authenticLocal: true }
+  },
+  {
+    name: "Quán Chay Tuỳ Duyên",
+    category: "RESTAURANT",
+    city: "Đà Lạt",
+    address: "Số 3 Phù Đổng Thiên Vương, Phường 8, TP. Đà Lạt",
+    latitude: 11.9567,
+    longitude: 108.4452,
+    priceLevel: 1,
+    avgPriceVnd: 45000,
+    description: "Quán cơm chay thanh tịnh nổi tiếng Đà Lạt với đa dạng các món chay thơm ngon, cơm tự chọn, hủ tiếu chay, lẩu nấm chay bổ dưỡng trong không gian mộc mạc ấm cúng.",
+    images: [
+      { url: "https://images.unsplash.com/photo-1540420773420-3366772f4999?w=1200&auto=format&fit=crop&q=80", caption: "Món ăn chay thanh đạm tươi ngon tại Quán Chay Tuỳ Duyên" }
+    ],
+    openingHours: "07:00 - 20:30",
+    tags: ["ẩm thực chay", "ăn chay", "cơm chay", "thanh tịnh", "bình dân"],
+    rating: 4.7,
+    avgDuration: 50,
+    features: { takeAway: true, wifi: true }
+  },
+  {
+    name: "Nhà Hàng Chay Hoa Sen",
+    category: "RESTAURANT",
+    city: "Đà Lạt",
+    address: "Số 62 Phan Đình Phùng, Phường 1, TP. Đà Lạt",
+    latitude: 11.9448,
+    longitude: 108.4356,
+    priceLevel: 2,
+    avgPriceVnd: 75000,
+    description: "Nhà hàng ẩm thực chay lâu năm tại trung tâm Đà Lạt, thực đơn phong phú từ lẩu nấm, gỏi ngó sen đến các món chay truyền thống tinh tế, không gian trang nhã.",
+    images: [
+      { url: "https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=1200&auto=format&fit=crop&q=80", caption: "Không gian trang nhã và món chay đặc sắc tại Hoa Sen" }
+    ],
+    openingHours: "06:30 - 21:00",
+    tags: ["ẩm thực chay", "nhà hàng chay", "lẩu chay", "hoa sen", "tinh tế"],
+    rating: 4.6,
+    avgDuration: 60,
+    features: { takeAway: true, wifi: true }
   },
 
   // HOTEL

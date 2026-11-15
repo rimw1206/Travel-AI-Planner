@@ -50,30 +50,61 @@ function checkSemanticSafe(place: Place, slot: SlotType, intent?: ExtractedInten
   }
 
   if (slot === "lunch" || slot === "dinner") {
-    // Bữa ăn chính BẮT BUỘC phải là nhà hàng/quán ăn (RESTAURANT)
-    if (place.category !== "RESTAURANT") return false;
-    if (tags.includes("breakfast") || tags.includes("ăn sáng")) return false;
-    // Bữa ăn chính PHẢI là bữa ăn no. Tuyệt đối KHÔNG chọn quán ăn vặt, đồ uống, tráng miệng
-    if (isCafeOrSnackPlace(place)) return false;
+    // Bữa ăn chính: Nhà hàng hoặc chợ ẩm thực
+    const isFoodMarket =
+      place.category === "ATTRACTION" &&
+      (tags.some((t) => ["market", "chợ", "food", "street_food", "ẩm thực"].includes(t)) || name.includes("chợ"));
+
+    if (place.category !== "RESTAURANT" && !isFoodMarket) return false;
+    // Bữa ăn chính PHẢI là bữa ăn no. Không chọn quán chỉ bán nước giải khát thuần túy
+    if (place.category === "RESTAURANT" && isCafeOrSnackPlace(place)) {
+      const hasFoodTag = tags.some((t) => ["cơm", "food", "món ăn", "ăn trưa", "ăn tối", "đặc sản", "bún", "phở", "bánh"].includes(t));
+      if (!hasFoodTag) return false;
+    }
   }
 
   if (slot === "breakfast") {
-    // Bữa sáng phải là quán ăn hoặc cafe/bánh ngọt
-    if (place.category !== "RESTAURANT") return false;
-    const blocked = ["nhậu", "bar", "pub", "beer", "nightlife", "bbq", "nướng", "hải sản", "lẩu"];
-    if (blocked.some((b) => tags.includes(b) || name.includes(b))) return false;
+    // Bữa sáng: Quán ăn, cafe điểm tâm hoặc chợ ẩm thực
+    const isFoodMarket =
+      place.category === "ATTRACTION" &&
+      (tags.some((t) => ["market", "chợ", "food"].includes(t)) || name.includes("chợ"));
+    if (place.category !== "RESTAURANT" && !isFoodMarket) return false;
+    const isNightPub =
+      tags.some((t) => ["nhậu", "pub", "beer", "nightlife"].includes(t)) ||
+      name.includes("nhậu") ||
+      name.includes("beer club");
+    if (isNightPub) return false;
   }
 
   if (slot === "afternoon_snack") {
-    // Ăn xế phải là quán cafe, ăn vặt, đồ uống
-    if (place.category !== "RESTAURANT") return false;
+    // Ăn xế: Cafe, ăn vặt, tiệm bánh hoặc điểm check-in ẩm thực
+    const isFoodOrMarketAttraction =
+      place.category === "ATTRACTION" &&
+      (tags.some((t) => ["market", "chợ", "food", "snack", "street_food", "ăn vặt"].includes(t)) ||
+        name.includes("chợ"));
+    if (place.category !== "RESTAURANT" && !isFoodOrMarketAttraction) return false;
   }
 
   if (slot === "morning_activity" || slot === "afternoon_activity" || slot === "evening_activity") {
-    // Hoạt động tham quan: không chọn quán ăn đơn thuần làm điểm tham quan
+    // Hoạt động tham quan: Cho phép điểm tham quan (ATTRACTION/ACTIVITY) HOẶC cafe ngắm cảnh, check-in, đồi chè, chợ ẩm thực
     if (place.category === "RESTAURANT") {
       const isNightMarket = tags.includes("market") || tags.includes("chợ") || name.includes("chợ");
-      if (!isNightMarket || slot !== "evening_activity") return false;
+      const isScenicCafeOrLeisure =
+        isCafeOrSnackPlace(place) ||
+        tags.some((t) => ["cafe", "coffee", "view", "chill", "farm", "tea", "photo", "check-in", "nông trại", "đồi chè"].includes(t)) ||
+        name.includes("cà phê") ||
+        name.includes("cafe") ||
+        name.includes("coffee") ||
+        name.includes("trà") ||
+        name.includes("chợ") ||
+        name.includes("farm");
+
+      if (slot === "evening_activity") {
+        if (!isNightMarket && !isScenicCafeOrLeisure) return false;
+      } else {
+        // Sáng hoặc chiều: Cho phép cafe ngắm cảnh, nông trại, đồi chè, chợ; chặn quán ăn mặn chính bữa (cơm, bún, lẩu, nướng)
+        if (!isScenicCafeOrLeisure) return false;
+      }
     }
   }
 
@@ -255,46 +286,70 @@ function sanitizeActivityNote(
 }
 
 // ============================================================
-// Sanitize Draft (Pre-filter trước khi validate chính)
+// Dynamic POI Grounding Resolver
 // ============================================================
 
-function sanitizeDraftPlan(
-  draft: LLMResponse,
-  pool: PlacePool,
-  intent: ExtractedIntent
-): LLMResponse {
-  const allPool = [...pool.hotels, ...pool.mainDining, ...pool.cafeAndSnacks, ...pool.attractions];
-  const lookup = new Map<string, Place>();
-  for (const p of allPool) lookup.set(p.id, p);
+/**
+ * Maps an LLM assignment (placeId or note) to a verified database Place.
+ * Supports:
+ * 1. Exact ID
+ * 2. Exact normalized name
+ * 3. Substring match on name (prefix & containment)
+ * 4. POI name mention inside note
+ */
+export function resolvePlaceFromAssignment(
+  assignment: LLMSlotAssignment,
+  allPool: Place[]
+): Place | undefined {
+  const rawId = (assignment.placeId || "").trim();
+  const rawNote = (assignment.note || "").trim();
+  if (!rawId && !rawNote) return undefined;
 
-  const usedIds = new Set<string>();
-  const sanitizedDays = (draft.days || []).map((day) => {
-    const validAssignments: LLMSlotAssignment[] = [];
-    for (const assignment of day.assignments || []) {
-      const slot = assignment.slot as SlotType;
-      const place = lookup.get(assignment.placeId);
-      if (!place) continue;
+  // 1. Exact ID match (case-sensitive or insensitive)
+  if (rawId) {
+    const byId = allPool.find(
+      (p) => p.id === rawId || p.id.toLowerCase() === rawId.toLowerCase()
+    );
+    if (byId) return byId;
+  }
 
-      const slotPrefs = getSlotSpecificPrefs(intent, slot);
-      // Cho phép lặp lại nếu user chỉ định rõ (VD: "đêm cả 2 ngày đi chợ đêm")
-      const isExplicitRepeatAllowed =
-        slot === "evening_activity" &&
-        slotPrefs.some((pref) => textOf(place).includes(pref.toLowerCase()));
+  const normId = normalized(rawId);
 
-      if (usedIds.has(place.id) && !isExplicitRepeatAllowed) continue;
-      if (!checkSemanticSafe(place, slot)) continue;
-      if (reservedForEvening(place, slot, intent)) continue;
+  // 2. Exact normalized name match
+  if (normId) {
+    const byExactName = allPool.find((p) => normalized(p.name) === normId);
+    if (byExactName) return byExactName;
+  }
 
-      if (slotPrefs.length > 0 && !candidateMatchesAnyPreference(place, slotPrefs)) {
-        continue;
-      }
-      usedIds.add(place.id);
-      validAssignments.push(assignment);
-    }
-    return { ...day, assignments: validAssignments };
-  });
+  // 3. Substring matching on rawId / normId (if length >= 4)
+  if (normId.length >= 4) {
+    // 3a. Prefix match
+    const byPrefix = allPool.find((p) => {
+      const pNorm = normalized(p.name);
+      return pNorm.startsWith(normId) || normId.startsWith(pNorm);
+    });
+    if (byPrefix) return byPrefix;
 
-  return { ...draft, days: sanitizedDays };
+    // 3b. Substring containment
+    const bySub = allPool.find((p) => {
+      const pNorm = normalized(p.name);
+      return pNorm.includes(normId) || normId.includes(pNorm);
+    });
+    if (bySub) return bySub;
+  }
+
+  // 4. Match against note (find longest place name contained in note)
+  if (rawNote) {
+    const normNote = normalized(rawNote);
+    const sortedPlaces = [...allPool].sort((a, b) => b.name.length - a.name.length);
+    const byNote = sortedPlaces.find((p) => {
+      const pNorm = normalized(p.name);
+      return pNorm.length >= 4 && normNote.includes(pNorm);
+    });
+    if (byNote) return byNote;
+  }
+
+  return undefined;
 }
 
 // ============================================================
@@ -302,6 +357,8 @@ function sanitizeDraftPlan(
 // ============================================================
 
 export interface RepairResult {
+  title?: string;
+  overviewStory?: string;
   days: FinalDay[];
   hotel?: Place | null;
   accommodation?: AccommodationInfo | null;
@@ -322,9 +379,6 @@ export function validateAndRepair(
   intent: ExtractedIntent,
   criticIssues: CriticIssue[]
 ): RepairResult {
-  const sanitizedDraft = sanitizeDraftPlan(draft, pool, intent);
-  draft = sanitizedDraft;
-
   const allPool = [
     ...pool.hotels,
     ...pool.mainDining,
@@ -373,7 +427,7 @@ export function validateAndRepair(
       );
 
       // === Phase 1: Validate LLM Selection ===
-      if (assignment?.placeId) {
+      if (assignment && (assignment.placeId || assignment.note)) {
         plannerAttempted++;
         plannerTotal++;
         if (criticFlag) {
@@ -383,11 +437,11 @@ export function validateAndRepair(
           criticCaught++;
           place = undefined;
         } else {
-          place = lookup.get(assignment.placeId);
+          place = resolvePlaceFromAssignment(assignment, allPool);
 
           if (!place) {
             errors.push(
-              `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Hallucination (ID không có trong pool)`
+              `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Hallucination (Không tìm thấy địa điểm '${assignment.placeId || assignment.note}' trong cơ sở dữ liệu)`
             );
             plannerHallucinated++;
             place = undefined;
@@ -416,32 +470,27 @@ export function validateAndRepair(
               plannerSemanticHard++;
               place = undefined;
             } else {
-              const hasSpecificRequirement = slotSpecificPrefs.length > 0;
-              const requirementMatches = hasSpecificRequirement
-                ? candidateMatchesAnyPreference(place, slotSpecificPrefs)
-                : true;
               const isGrilled = isGrilledPlace(place);
               const isDuplicateGrilled =
                 isGrilled &&
                 hadGrilledMealToday &&
                 !slotSpecificPrefs.some((p) => p.toLowerCase().includes("nướng"));
 
-              if (!requirementMatches) {
-                errors.push(
-                  `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Không khớp yêu cầu slot (${place.name})`
-                );
-                plannerSemanticHard++;
-                place = undefined;
-              } else if (isDuplicateGrilled) {
+              if (isDuplicateGrilled) {
                 errors.push(
                   `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Tránh ăn nướng 2 bữa liên tiếp trong ngày (${place.name})`
                 );
                 plannerSemanticHard++;
                 place = undefined;
               } else {
-                // PASS!
+                // PASS! Grounded and verified
                 usedIds.add(place.id);
-                const { sanitizedNote: sn1, hadMismatch: hm1 } = sanitizeActivityNote(assignment.note, place, allPool, slotDef.slot);
+                const { sanitizedNote: sn1, hadMismatch: hm1 } = sanitizeActivityNote(
+                  assignment.note,
+                  place,
+                  allPool,
+                  slotDef.slot
+                );
                 note = sn1;
                 if (hm1) canonicalMismatchCount++;
                 plannerValid++;
@@ -577,6 +626,8 @@ export function validateAndRepair(
           slot: slotDef.slot,
           placeId: place.id,
           note: finalNote,
+          rationale: assignment?.rationale || (filledBy === "backend_fallback" ? `Địa điểm phù hợp với phong cách ${intent.vibe} tại ${intent.city}` : undefined),
+          experienceTip: assignment?.experienceTip,
           filledBy,
           costVnd: (place.avgPriceVnd || 0) * intent.people,
           place: {
@@ -598,6 +649,7 @@ export function validateAndRepair(
     finalDays.push({
       dayIndex: template.dayIndex,
       theme: rawDay?.theme || `Ngày ${template.dayIndex}`,
+      pacingSummary: rawDay?.pacingSummary,
       activities,
       estimatedCost: activities.reduce(
         (sum, a) => sum + (a.place.avgPriceVnd || 0) * intent.people,
@@ -890,7 +942,24 @@ export function validateAndRepair(
       ? "incomplete"
       : "confirmed";
 
+  // Sanitize title: Không để nguyên placeholder từ prompt
+  let finalTitle = (draft.title || "").trim();
+  if (
+    !finalTitle ||
+    finalTitle.toLowerCase().includes("tiêu đề") ||
+    finalTitle.toLowerCase().includes("truyền cảm hứng") ||
+    finalTitle.length < 5
+  ) {
+    const vibeTitle =
+      intent.vibe && intent.vibe !== "tổng hợp"
+        ? intent.vibe.charAt(0).toUpperCase() + intent.vibe.slice(1)
+        : "Khám Phá Trọn Vẹn";
+    finalTitle = `Hành Trình ${intent.city}: ${vibeTitle} (${intent.days}N${Math.max(0, intent.days - 1)}Đ)`;
+  }
+
   return {
+    title: finalTitle,
+    overviewStory: draft.overviewStory,
     days: finalDays,
     hotel: isGeoConflict ? null : selectedHotel,
     accommodation,

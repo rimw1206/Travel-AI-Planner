@@ -103,14 +103,14 @@ export const createReview = async (req: Request, res: Response, next: NextFuncti
         userId: req.user!.id,
         rating: parsed.data.rating,
         comment: parsed.data.comment || null,
-        status: "PENDING", // chờ admin duyệt
+        status: "APPROVED", // Người dùng đã xác thực email -> tự động duyệt hiển thị công khai ngay
       },
       include: buildReviewInclude(req.user!.id),
     });
 
     res.status(201).json({
       data: toReviewDto(review),
-      message: "Đã gửi đánh giá — cần quản trị viên duyệt trước khi hiển thị công khai.",
+      message: "Đã gửi đánh giá thành công! Đánh giá của bạn đã được xuất bản công khai.",
     });
   } catch (error: any) {
     // Race:2 request cùng lúc chạm unique (placeId, userId)

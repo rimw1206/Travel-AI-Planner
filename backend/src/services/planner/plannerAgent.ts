@@ -35,6 +35,49 @@ function buildCandidateBlock(
   return `  ${label} (${places.length} candidates):\n${lines.join("\n")}`;
 }
 
+function buildPartitionedCandidateBlock(
+  pool: PlacePool,
+  days: number,
+  allPrefs: string[],
+  mustVisitTerms: string[]
+): string {
+  const numDays = Math.max(1, days);
+  if (numDays === 1) {
+    return [
+      buildCandidateBlock("MAIN_DINING (cho lunch, dinner)", pool.mainDining, allPrefs, mustVisitTerms),
+      buildCandidateBlock("CAFE_SNACK (cho breakfast, afternoon_snack)", pool.cafeAndSnacks, allPrefs, mustVisitTerms),
+      buildCandidateBlock("ATTRACTIONS (cho morning/afternoon/evening activity)", pool.attractions, allPrefs, mustVisitTerms),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+
+  // Multi-day trip: Phân bổ Candidate theo từng ngày để LLM không bao giờ bị trùng lặp chéo giữa các ngày
+  const blocks: string[] = [];
+  const mainChunk = Math.ceil(pool.mainDining.length / numDays);
+  const cafeChunk = Math.ceil(pool.cafeAndSnacks.length / numDays);
+  const attrChunk = Math.ceil(pool.attractions.length / numDays);
+
+  for (let d = 1; d <= numDays; d++) {
+    const dayMain = pool.mainDining.slice((d - 1) * mainChunk, d * mainChunk);
+    const dayCafe = pool.cafeAndSnacks.slice((d - 1) * cafeChunk, d * cafeChunk);
+    const dayAttr = pool.attractions.slice((d - 1) * attrChunk, d * attrChunk);
+
+    const lines: string[] = [
+      `  [DANH MỤC ĐỊA ĐIỂM DÀNH RIÊNG CHO NGÀY ${d} (BẮT BUỘC CHỌN TỪ ĐÂY)]:`,
+      `    * MAIN_DINING (Bữa trưa & Bữa tối):`,
+      ...dayMain.map((p) => "      " + formatCandidateWithFeatures(p, mustVisitTerms.some((t) => textOf(p).includes(t)), allPrefs.some((m) => textOf(p).includes(m)))),
+      `    * CAFE_SNACK (Bữa sáng & Ăn xế):`,
+      ...dayCafe.map((p) => "      " + formatCandidateWithFeatures(p, false, allPrefs.some((m) => textOf(p).includes(m)))),
+      `    * ATTRACTIONS (Hoạt động tham quan & trải nghiệm):`,
+      ...dayAttr.map((p) => "      " + formatCandidateWithFeatures(p, mustVisitTerms.some((t) => textOf(p).includes(t)), false)),
+    ];
+    blocks.push(lines.join("\n"));
+  }
+
+  return blocks.join("\n\n");
+}
+
 export async function runPlanner(
   intent: ExtractedIntent,
   pool: PlacePool,
@@ -54,13 +97,7 @@ export async function runPlanner(
     ...(intent.activityPreferences?.afternoon || []),
   ].map((t) => t.toLowerCase());
 
-  const poolBlock = [
-    buildCandidateBlock("MAIN_DINING (cho lunch, dinner)", pool.mainDining, allPrefs, mustVisitTerms),
-    buildCandidateBlock("CAFE_SNACK (cho breakfast, afternoon_snack)", pool.cafeAndSnacks, allPrefs, mustVisitTerms),
-    buildCandidateBlock("ATTRACTIONS (cho morning/afternoon/evening activity)", pool.attractions, allPrefs, mustVisitTerms),
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const poolBlock = buildPartitionedCandidateBlock(pool, intent.days, allPrefs, mustVisitTerms);
 
   const slotDesc = templates
     .map(
@@ -91,52 +128,65 @@ export async function runPlanner(
       const slotList = t.slots
         .map(
           (s) =>
-            `        {"slot": "${s.slot}", "placeId": "COPY_EXACT_ID_FROM_POOL", "note": "ghi chú"}`
+            `        { "slot": "${s.slot}", "placeId": "ID hoặc tên địa điểm từ pool", "note": "Tên món/hoạt động", "rationale": "Lý do chọn súc tích (~10-15 từ)", "experienceTip": "Mẹo trải nghiệm (~10-15 từ)" }`
         )
         .join(",\n");
-      return `    {\n      "dayIndex": ${t.dayIndex},\n      "theme": "Chủ đề Ngày ${t.dayIndex}",\n      "assignments": [\n${slotList}\n      ]\n    }`;
+      return `    {
+      "dayIndex": ${t.dayIndex},
+      "theme": "Chủ đề độc bản của Ngày ${t.dayIndex} (KHÔNG sao chép ngày khác)",
+      "pacingSummary": "Nhịp điệu trải nghiệm riêng của Ngày ${t.dayIndex}",
+      "assignments": [\n${slotList}\n      ]
+    }`;
     })
     .join(",\n");
 
-  const prompt = `BẠN LÀ HỆ THỐNG ĐIỀN LỊCH TRÌNH DU LỊCH. BẠN KHÔNG CÓ KIẾN THỨC NÀO NGOÀI CANDIDATE POOL.
+  const prompt = `BẠN LÀ CHUYÊN GIA THIẾT KẾ TRẢI NGHIỆM DU LỊCH (TRAVEL EXPERIENCE DESIGNER & STORYTELLER).
+Nhiệm vụ của bạn là kết nối các địa điểm đã được kiểm chứng thành một hành trình du lịch có "hồn", có chiều sâu cảm xúc, nhịp điệu hài hòa và mang đậm dấu ấn cá nhân của du khách.
 
-═══ THÔNG TIN CHUYẾN ĐI ═══
+═══ HỒ SƠ & MONG MUỐN CỦA DU KHÁCH ═══
 Thành phố: ${intent.city}
-Số ngày: ${intent.days} ngày (BẮT BUỘC PHẢI LẬP ĐỦ CẢ ${intent.days} NGÀY)
-Vibe: ${intent.vibe}
-Focus: ${intent.interests.join(", ") || "không cụ thể"}
-${notes.length > 0 ? "Yêu cầu bắt buộc từ du khách:\n" + notes.map((n) => `  * ${n}`).join("\n") : ""}
+Thời lượng: ${intent.days} ngày (BẮT BUỘC thiết kế trọn vẹn cả ${intent.days} ngày)
+Số lượng du khách: ${intent.people} người
+Phong cách & Vibe: ${intent.vibe}
+Sở thích trọng tâm: ${intent.interests.join(", ") || "Khám phá tổng hợp"}
+${notes.length > 0 ? "Yêu cầu đặc biệt từ du khách:\n" + notes.map((n) => `  * ${n}`).join("\n") : ""}
 
 ${formatCityRhythmForPrompt(intent.city)}
 
-═══ CANDIDATE POOL (NGUỒN DỮ LIỆU DUY NHẤT ĐƯỢC PHÉP DÙNG) ═══
+═══ KHO ĐỊA ĐIỂM ĐÃ KIỂM CHỨNG (CANDIDATE POOL) ═══
+(Hệ thống backend đã xác thực tọa độ, tính có thật và mức giá của các địa điểm này. Bạn hãy lựa chọn từ danh sách này để đảm bảo tính khả thi thực tế):
 ${poolBlock}
 
-═══ KHUNG LỊCH TRÌNH YÊU CẦU ═══
+═══ KHUNG THỜI GIAN THEO TỪNG NGÀY ═══
 ${slotDesc}
 
-═══ CÁC QUY TẮC BẮT BUỘC (RẤT QUAN TRỌNG) ═══
-1. ĐẦY ĐỦ ${intent.days} NGÀY: Chuyến đi kéo dài ${intent.days} ngày.
-   Mảng "days" trong JSON BẮT BUỘC PHẢI CÓ ĐỦ ${intent.days} PHẦN TỬ (dayIndex: 1, 2, ..., ${intent.days}).
-   TUYỆT ĐỐI KHÔNG ĐƯỢC CHỈ SINH 1 NGÀY RỒI DỪNG LẠI!
-2. ĐIỀN TẤT CẢ CÁC SLOT: Mỗi ngày phải điền đầy đủ các slot đã chỉ định trong KHUNG LỊCH TRÌNH.
-3. CLOSED WORLD: Chỉ được sao chép chính xác placeId CÓ TRONG CANDIDATE POOL. Tuyệt đối không tự bịa ID.
-4. ĐÚNG NGUỒN CỦA SLOT:
-   - breakfast, afternoon_snack ← lấy từ CAFE_SNACK.
-   - lunch, dinner ← lấy từ MAIN_DINING (Bữa chính no bụng).
-   - morning_activity, afternoon_activity, evening_activity ← lấy từ ATTRACTIONS.
-5. BẢO TOÀN YÊU CẦU CỦA USER:
-   - Không tự thêm một địa điểm cố định vào lịch trình. Chỉ chọn địa điểm có
-     trong yêu cầu của khách hoặc từ candidate pool theo sở thích tổng quát.
-   - Không lặp lại các địa điểm khác trong chuyến đi (mỗi quán ăn/điểm tham quan chỉ đi 1 lần, trừ điểm user yêu cầu lặp lại).
-6. PHÙ HỢP KHUNG GIỜ VÀNG (BEST TIME & CITY RHYTHM):
-   - Chú ý nhãn [Khung giờ vàng: Sáng/Chiều/Tối] trong Candidate Pool để xếp địa điểm vào đúng slot.
-   - Địa điểm có Khung giờ vàng [Tối] (Chợ đêm, Cầu Rồng, Bar, Dạo cầu...) PHẢI xếp vào evening_activity hoặc dinner. TUYỆT ĐỐI KHÔNG xếp vào buổi sáng!
-   - Địa điểm có Khung giờ vàng [Sáng] (Săn mây, Tắm biển...) ưu tiên xếp vào morning_activity.
+═══ NGUYÊN TẮC THIẾT KẾ HÀNH TRÌNH ═══
+1. TƯ DUY KỂ CHUYỆN (STORYTELLING & PACING):
+   - Đặt tiêu đề chuyến đi ("title") gợi cảm hứng và phong cách sống riêng.
+   - Viết lời tựa ("overviewStory") gồm 2-3 câu truyền cảm hứng, giải thích tinh thần của hành trình này.
+   - Mỗi ngày ("dayIndex") PHẢI CÓ chủ đề ("theme") và nhịp điệu ("pacingSummary") RIÊNG BIỆT. Tuyệt đối không sao chép cùng một câu từ Ngày 1 sang Ngày 2!
 
-═══ OUTPUT FORMAT (CHỈ TRẢ VỀ JSON THUẦN, KHÔNG MARKDOWN, ĐỦ ${intent.days} NGÀY) ═══
+2. THUYẾT MINH LÝ DO & MẸO TRẢI NGHIỆM (REASONING & TIPS):
+   - Với mỗi điểm đến trong "assignments", viết rõ:
+     + "rationale": 1 câu súc tích (~10-15 từ) giải thích lý do vì sao bạn chọn điểm này cho du khách (liên kết với sở thích, phong cách hay thời điểm trong ngày).
+     + "experienceTip": 1 bí kíp thực tế ngắn (~10-15 từ) (món ăn đặc sắc nên thử, thời điểm ánh sáng đẹp nhất, góc ngồi ngắm cảnh).
+
+3. ĐẢM BẢO TÍNH KHẢ THI & CHỐNG TRÙNG LẶP TUYỆT ĐỐI (GROUNDING & DIVERSITY):
+   - NGUYÊN TẮC CHỐNG TRÙNG LẶP:
+     + TRONG CÙNG 1 NGÀY: Bữa trưa ("lunch") và Bữa tối ("dinner") BẮT BUỘC là 2 quán khác nhau! Bữa sáng và Ăn xế là 2 quán khác nhau! Hoạt động sáng, chiều và tối là 3 điểm khác nhau! Tuyệt đối không chọn cùng 1 quán cho 2 slot trong một ngày!
+     + GIỮA CÁC NGÀY KHÁC NHAU: Khi chọn địa điểm cho Ngày 1, BẮT BUỘC chọn trong [DANH MỤC ĐỊA ĐIỂM DÀNH RIÊNG CHO NGÀY 1]. Ngày 2 chọn trong [DANH MỤC DÀNH RIÊNG CHO NGÀY 2]. Ngày 3 chọn trong [DANH MỤC DÀNH RIÊNG CHO NGÀY 3]. Tuyệt đối không chọn lại quán của ngày khác!
+   - QUY TẮC KHUNG GIỜ HOẠT ĐỘNG:
+     + Slot "evening_activity" (20:00 buổi tối): BẮT BUỘC CHỈ CHỌN các điểm mở cửa buổi tối [Tối] (như Chợ Đêm, Quảng Trường, Cafe ngắm cảnh đêm...). TUYỆT ĐỐI KHÔNG xếp các điểm chỉ mở ban ngày (bảo tàng, thác nước, đồi hoa đóng cửa lúc 17:00) vào buổi tối 20:00!
+   - "placeId": Điền ID (ví dụ cl...) HOẶC tên chính xác của địa điểm từ Candidate Pool tương ứng:
+     + breakfast, afternoon_snack: Chọn từ CAFE_SNACK
+     + lunch, dinner: Chọn từ MAIN_DINING
+     + morning_activity, afternoon_activity, evening_activity: Chọn từ ATTRACTIONS (hoặc cafe ngắm cảnh/chợ đêm)
+   - BẮT BUỘC sinh đầy đủ toàn bộ ${intent.days} ngày (từ Ngày 1 đến Ngày ${intent.days}) trong mảng "days", tuyệt đối không được dừng hay bỏ sót ngày nào.
+
+═══ ĐỊNH DẠNG ĐẦU RA (CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ, ĐỦ ${intent.days} NGÀY) ═══
 {
-  "title": "Tên chuyến đi hấp dẫn ngắn gọn",
+  "title": "Tên chuyến đi gợi cảm (Ví dụ: 'Đà Lạt - Sương Mù & Hương Cà Phê Mây')",
+  "overviewStory": "Lời tựa 2-3 câu thuyết minh bức tranh tổng thể của chuyến đi dành riêng cho khách",
   "days": [
 ${expectedDaysSkeleton}
   ]

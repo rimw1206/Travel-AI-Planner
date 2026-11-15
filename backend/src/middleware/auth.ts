@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env";
+import { prisma } from "../db/prismaClient";
 
 /** Thông tin người dùng gắn vào req.user sau khi verify token */
 export interface AuthUser {
@@ -8,6 +9,7 @@ export interface AuthUser {
   email: string;
   name: string | null;
   role: "USER" | "ADMIN";
+  isEmailVerified?: boolean;
 }
 
 declare global {
@@ -24,12 +26,18 @@ export interface TokenPayload extends jwt.JwtPayload {
   email: string;
   name?: string | null;
   role: "USER" | "ADMIN";
+  isEmailVerified?: boolean;
 }
 
 /** Cấp token cho người dùng — hạn 7 ngày */
 export function signToken(user: AuthUser): string {
   return jwt.sign(
-    { email: user.email, name: user.name, role: user.role },
+    {
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      isEmailVerified: Boolean(user.isEmailVerified),
+    },
     env.jwtSecret,
     { subject: user.id, expiresIn: "7d" }
   );
@@ -47,6 +55,7 @@ export function userFromRequest(req: Request): AuthUser | null {
       email: payload.email,
       name: payload.name ?? null,
       role: payload.role ?? "USER",
+      isEmailVerified: Boolean(payload.isEmailVerified),
     };
   } catch {
     return null;
@@ -60,6 +69,31 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
     return res.status(401).json({ error: "Chưa đăng nhập hoặc phiên đã hết hạn" });
   }
   req.user = user;
+  next();
+}
+
+/** Bắt buộc email đã xác thực — 401 nếu chưa login, 403 nếu email chưa xác thực */
+export async function requireVerifiedEmail(req: Request, res: Response, next: NextFunction) {
+  const user = userFromRequest(req);
+  if (!user) {
+    return res.status(401).json({ error: "Chưa đăng nhập hoặc phiên đã hết hạn" });
+  }
+  req.user = user;
+
+  // Kiểm tra trực tiếp từ DB để đảm bảo trạng thái mới nhất
+  const dbUser = await prisma.user.findUnique({
+    where: { id: user.id },
+    select: { isEmailVerified: true },
+  });
+
+  if (!dbUser?.isEmailVerified) {
+    return res.status(403).json({
+      code: "EMAIL_NOT_VERIFIED",
+      error: "Bạn cần xác thực email trước khi thực hiện hành động này.",
+    });
+  }
+
+  req.user.isEmailVerified = true;
   next();
 }
 

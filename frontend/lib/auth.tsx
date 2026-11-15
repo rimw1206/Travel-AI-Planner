@@ -23,11 +23,25 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api";
 const TOKEN_KEY = "tap_token";
 
+export interface UserPreferences {
+  weights?: {
+    cost: number;
+    food: number;
+    shopping: number;
+    entertainment: number;
+  };
+  pace?: "slow" | "moderate" | "fast";
+  defaultInterests?: string[];
+}
+
 export interface AuthUser {
   id: string;
   email: string;
   name: string | null;
   role: "USER" | "ADMIN";
+  isEmailVerified?: boolean;
+  preferences?: UserPreferences | null;
+  createdAt?: string;
 }
 
 interface AuthContextValue {
@@ -42,6 +56,7 @@ interface AuthContextValue {
     name?: string;
   }) => Promise<void>;
   logout: () => void;
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -175,9 +190,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ data: AuthUser }>("/auth/me");
+      if (res?.data) {
+        setUser(res.data);
+      }
+    } catch (err) {
+      console.warn("Không làm mới được thông tin người dùng:", err);
+    }
+  }, []);
+
   const value = useMemo(
-    () => ({ user, token, loading, login, register, logout }),
-    [user, token, loading, login, register, logout]
+    () => ({ user, token, loading, login, register, logout, refreshUser }),
+    [user, token, loading, login, register, logout, refreshUser]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

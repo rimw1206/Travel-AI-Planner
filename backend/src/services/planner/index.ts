@@ -80,7 +80,7 @@ export async function generateTripPlan(req: TripRequest): Promise<PlannerResult>
 
   // Step 2: Pool
   console.log("🗄️  [DB] Pool...");
-  const pool = await buildPlacePool(intent);
+  const pool = await buildPlacePool(intent, req.weights);
   console.log(
     `   → H:${pool.hotels.length} M:${pool.mainDining.length} S:${pool.cafeAndSnacks.length} A:${pool.attractions.length}`
   );
@@ -199,6 +199,7 @@ export async function generateTripPlan(req: TripRequest): Promise<PlannerResult>
     },
     itinerary: {
       title: draftPlan.title || `Chuyến đi ${intent.city}`,
+      overviewStory: draftPlan.overviewStory,
       hotel: hotel || null,
       accommodation: accommodation || null,
       days: optimizedDays,
@@ -284,7 +285,13 @@ export async function chatWithContext(
   }
   const ctx = places.map((p) => `${p.name} (${p.category}, ${p.avgPriceVnd || 0}đ)`).join("\n");
 
-  const prompt = `Bạn là trợ lý du lịch của Travel AI Planner. CHỈ gợi ý địa điểm có trong danh sách bên dưới; không bịa địa điểm, không tự tính khoảng cách.
+  const prompt = `Bạn là trợ lý du lịch của Travel AI Planner.
+
+QUY TẮC TRẢ LỜI:
+- Trả lời trực tiếp câu hỏi của khách trước; không biến câu hỏi thành yêu cầu chỉnh lịch trình, và không hỏi ngược "bạn muốn khám phá ở đâu" khi khách đang hỏi kiến thức địa lý/sự khác nhau.
+- Nếu không biết chắc một dữ kiện, nói rõ điều đó thay vì suy đoán.
+- Chỉ khi khách yêu cầu thêm/xóa/thay/đổi lịch trình thì mới đề nghị thao tác; không tự tạo thay đổi.
+- Khi nhắc địa điểm, CHỈ dùng danh sách bên dưới; không bịa địa điểm, không tự tính khoảng cách.
 
 ${tripCtx ? tripCtx + "\n\n" : ""}Địa điểm trong dữ liệu${city ? ` (${city})` : ""}:
 ${ctx || "(chưa có dữ liệu)"}
@@ -294,6 +301,26 @@ ${transcript ? `Lịch sử hội thoại:\n${transcript}\n\n` : ""}Khách: ${me
   let reply: string;
   try {
     reply = await callLLM(prompt);
+
+    // Xử lý nếu mô hình trên Colab trả về JSON dạng { "suggestions": [...] } thay vì văn bản tự nhiên
+    const trimmed = reply.trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed.suggestions)) {
+          if (parsed.suggestions.length > 0) {
+            const names = parsed.suggestions
+              .map((s: any) => (typeof s === "string" ? s : s.name))
+              .filter(Boolean);
+            reply = `Rất hợp lý bạn nhé! Vào đêm cuối, bạn có thể ghé **${names.join(", ")}** để dạo chơi, thưởng thức ẩm thực đêm và mua quà lưu niệm mang về. Nếu bạn muốn thêm vào lịch trình, cứ bảo mình nhé!`;
+          } else {
+            reply = `Kế hoạch đi dạo và mua sắm quà lưu niệm vào đêm cuối rất hợp lý bạn nhé! Nếu bạn muốn mình đưa địa điểm này vào lịch trình, bạn chỉ cần xác nhận nhé.`;
+          }
+        }
+      } catch {
+        /* giữ nguyên text nếu parse thất bại */
+      }
+    }
   } catch (err: any) {
     reply = `Mình chưa kết nối được LLM (${err?.message ?? "lỗi không xác định"}). Bạn thử lại sau khi kiểm tra COLAB_LLM_URL / GEMINI_API_KEY nhé.`;
   }

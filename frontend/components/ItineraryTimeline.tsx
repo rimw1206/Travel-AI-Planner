@@ -242,7 +242,14 @@ export default function ItineraryTimeline({
                     Ngày {day.dayIndex}
                   </h3>
                   {day.theme && (
-                    <p className="text-xs text-slate-500">{day.theme}</p>
+                    <p className="text-xs text-slate-500">
+                      {day.theme}
+                      {day.pacingSummary && (
+                        <span className="italic text-slate-400 ml-1.5 font-normal">
+                          · {day.pacingSummary}
+                        </span>
+                      )}
+                    </p>
                   )}
                 </div>
               </div>
@@ -1185,6 +1192,22 @@ function ActivityRow({
           <p className="mt-2 text-[13px] leading-relaxed text-slate-600">
             {item.description}
           </p>
+        )}
+
+        {/* Lý do AI đề xuất (Rationale) */}
+        {item.rationale && (
+          <div className="mt-2.5 flex items-start gap-2 rounded-lg bg-brand-50/80 border border-brand-100/90 px-3 py-2 text-xs text-brand-950">
+            <span className="font-semibold text-brand-700 shrink-0">💡 Vì sao AI chọn:</span>
+            <span className="leading-relaxed">{item.rationale}</span>
+          </div>
+        )}
+
+        {/* Bí kíp trải nghiệm thực tế (Experience Tip) */}
+        {item.experienceTip && (
+          <div className="mt-1.5 flex items-start gap-2 rounded-lg bg-amber-50/80 border border-amber-200/80 px-3 py-2 text-xs text-amber-950">
+            <span className="font-semibold text-amber-700 shrink-0">✨ Mẹo từ AI:</span>
+            <span className="leading-relaxed">{item.experienceTip}</span>
+          </div>
         )}
 
         {/* Ghi chú chi phí */}
