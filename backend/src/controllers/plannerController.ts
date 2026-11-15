@@ -16,7 +16,7 @@ import {
   tripInclude,
   formatItinerarySnapshot,
   isIncompleteTemporalMessage,
-  isQuestionOrConsultation,
+  normalized,
 } from "../services/itineraryEditor";
 import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middleware/auth";
 import { cityFromMessage, detectAnyCityCandidate } from "../services/planner/intentAgent";
@@ -25,6 +25,16 @@ import { getSystemSettings } from "../services/settingsService";
 
 /** Regex chốt chặn số ngày — GIỐNG hệt frontend (page.tsx) để không lệch khi sửa. */
 export const DAY_COUNT_RE = /(\d+)\s*(?:ngày|ngay|đêm|dem|n\b)/i;
+
+/** Chặn đề xuất có tên địa điểm không hề xuất hiện trong lời người dùng. */
+function hasUserGrounding(message: string, ...values: Array<string | undefined>): boolean {
+  const ignored = new Set(["them", "thay", "doi", "hoat", "dong", "dia", "diem", "khac", "re", "hon", "bat", "ky", "quan", "an", "mon", "lat", "dalat"]);
+  const messageTokens = new Set(normalized(message).split(/\s+/).filter((token) => token.length >= 3));
+  const entityTokens = values
+    .flatMap((value) => normalized(value || "").split(/\s+/))
+    .filter((token) => token.length >= 3 && !ignored.has(token));
+  return entityTokens.some((token) => messageTokens.has(token));
+}
 
 /** Danh sách các thành phố hệ thống đã có dữ liệu mẫu sẵn sàng */
 export const SUPPORTED_CITIES = [
@@ -596,14 +606,6 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         /^(hủy|huy|thôi|thoi|không|khong|hủy bỏ|huy bo|dừng|dung|bỏ qua|bo qua|giữ nguyên|giu nguyen|no|n|cancel)$/i.test(normMsg) ||
         /^(hủy|không áp dụng|thôi không)$/i.test(normMsg);
 
-      const isCorrectionOrRejection =
-        isPureRejection ||
-        /^(không|khong|chứ không|chu khong|đâu phải|dau phai|sai rồi|nhầm rồi|không phải|khong phai|không ý là|khong y la|ý là|y la|ý tôi là|y toi la|nghĩa là|nghia la)/i.test(normMsg) ||
-        /^(sao|tại sao|tai sao|sao lại|sao lai|sao đổi|sao thay đổi|sao thay doi|ai bảo|ai bao|đâu có|dau co|nhầm|sai)/i.test(normMsg) ||
-        /(tôi tính|toi tinh|tôi muốn|toi muon|tính đi|tinh di|muốn đi|muon di|đi chợ đêm|di cho dem|cơ mà|co ma|mà lại|ma lai)/i.test(normMsg) ||
-        /(ngán|ngan|chán|chan|không ăn|khong an|không muốn|khong muon).*(nữa|nua|lắm|lam|rồi|roi)/i.test(normMsg) ||
-        /chứ không phải|không phải|khong phai|món khác|mon khac|quán khác|quan khac|ngày \d+ cơ|ngay \d+ co|ngày \d+ mà|ngay \d+ ma/i.test(normMsg);
-
       // A. Nếu có pendingAction đang chờ xác nhận:
       if (pendingAction && typeof pendingAction === "object" && pendingAction.action) {
         if (isAgreement) {
@@ -653,49 +655,38 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         // hoặc hỏi câu khác → hủy bỏ pendingAction cũ và phân tích yêu cầu mới có kế thừa ngữ cảnh.
       }
 
-      // Xử lý làm sạch câu đính chính: loại bỏ các mệnh đề phủ định ("chứ không phải khách sạn...")
-      // để tránh LLM trích xuất ngược đối tượng bị phủ định làm mục tiêu.
-      let effectiveMessage = message || "";
-      if (isCorrectionOrRejection && !isPureRejection) {
-        // Trích xuất mệnh đề ý định thực sự nếu người dùng chất vấn / nhắc lại
-        // VD: "sao thay đổi ngân sách tôi tính đi chợ đêm mà" -> "đi chợ đêm"
-        const mActualIntent = effectiveMessage.match(/(?:tôi tính|toi tinh|tôi muốn|toi muon|ý là|y la|bảo là|nói là|đang nói|muốn đi|tính đi)\s+([^,;.!?]+?)(?:\s+mà|\s+cơ|\s+đấy|[.,!?]|$)/i);
-        if (mActualIntent && mActualIntent[1].trim().length >= 3) {
-          effectiveMessage = mActualIntent[1].trim();
-        } else {
-          effectiveMessage = effectiveMessage
-            .replace(/^(?:sao\s+(?:lại\s+)?(?:thay\s+đổi|đổi|sửa)\s+(?:ngân\s+sách|khách\s+sạn|quán|lịch\s+trình)[^,;.!?]*[,;]?\s*)/gi, " ")
-            .replace(/(?:chứ\s+)?không\s+phải\s+(?:là\s+)?(?:khách\s+sạn|hotel|nhà\s+nghỉ|ngân\s+sách)[^,;.!?]*/gi, " ")
-            .replace(/^(?:không\s+ý\s+là|ý\s+là|không\s+phải|không|chứ\s+không)\s+/i, " ")
-            .replace(/\s+/g, " ")
-            .trim();
-        }
-        if (!effectiveMessage || effectiveMessage.length < 3) {
-          effectiveMessage = message;
-        }
-      }
+      // Giữ nguyên lời người dùng. LLM cần cả câu đính chính/so sánh, không phải
+      // một phiên bản đã bị regex cắt mất ngữ cảnh.
+      const effectiveMessage = message || "";
 
-      // B. Phân loại ý định tin nhắn mới qua Tool-Calling Agent với Itinerary Snapshot:
+      // B. LLM phân loại với lịch sử và đề xuất đang chờ (nếu có):
       const itinerarySnapshot = formatItinerarySnapshot(trip);
-      const action = await classifyEditIntent(effectiveMessage, history, itinerarySnapshot);
-      if (action.action !== "NONE" && pendingAction && isCorrectionOrRejection && !isPureRejection) {
-        // Kế thừa ngữ cảnh (Context Memory): nếu câu mới là câu đính chính thì giữ lại slot đang sửa (TRỪ KHI pendingAction cũ là ADJUST_BUDGET nhầm lẫn)
-        const explicitDayInMsg = (message || "").match(/ngay\s*(\d{1,2})/i);
-        if (explicitDayInMsg) {
-          action.dayIndex = parseInt(explicitDayInMsg[1], 10);
-        } else if (!action.dayIndex && pendingAction.dayIndex && pendingAction.action !== "ADJUST_BUDGET") {
-          action.dayIndex = pendingAction.dayIndex;
-        }
-        // Chỉ kế thừa target nếu người dùng không nhắc tới một địa điểm hoặc phân loại khác (như chợ đêm, cafe, tham quan)
-        const isSwitchingCategoryOrPlace = /cho dem|cho\b|ho xuan huong|quang truong|thac|chua|bao tang|vuon hoa|lang biang|cafe|ca phe|an|quan|lau|nuong/.test(normMsg);
-        if (!isSwitchingCategoryOrPlace && pendingAction.action !== "ADJUST_BUDGET") {
-          if ((!action.target || action.target === "bất kỳ" || action.targetSelectionMode === "any_compatible") && pendingAction.target) {
-            action.target = pendingAction.target;
-          }
-          if (!action.targetCategory && pendingAction.targetCategory) {
-            action.targetCategory = pendingAction.targetCategory;
-          }
-        }
+      const intentHistory = pendingAction?.action
+        ? [...history.slice(-4), { role: "system", content: `ĐỀ XUẤT ĐANG CHỜ: ${pendingAction.action} | hoạt động: ${pendingAction.target || "không rõ"} | ngày: ${pendingAction.dayIndex || "không rõ"}.` }]
+        : history;
+      const action = await classifyEditIntent(effectiveMessage, intentHistory, itinerarySnapshot);
+      // Chỉ khi chính LLM đánh dấu là lời nói tiếp, máy chủ mới ghép mã nội bộ.
+      if (action.usePendingTarget && pendingAction?.targetItemId) {
+        action.targetItemId = pendingAction.targetItemId;
+        action.target = pendingAction.target;
+        action.targetCategory = pendingAction.targetCategory;
+        action.dayIndex = pendingAction.dayIndex;
+      }
+      // LLM có thể trả JSON đúng cú pháp nhưng nêu một địa điểm không liên quan.
+      // Không có bằng chứng trong câu người dùng (hoặc tham chiếu pending rõ ràng)
+      // thì dừng để hỏi lại, tuyệt đối không chọn đại từ cơ sở dữ liệu.
+      const mutatesItinerary = ["ADD", "REMOVE", "REPLACE", "ADJUST_TIME"].includes(action.action);
+      if (mutatesItinerary && !action.usePendingTarget && !hasUserGrounding(message || "", action.target, action.replacement)) {
+        return res.json({
+          data: {
+            response: "Mình chưa xác định chắc hoạt động/địa điểm bạn muốn chỉnh. Bạn nêu rõ tên điểm đến hoặc trả lời theo đề xuất ngay trước đó giúp mình nhé.",
+            intent: { action: "NONE", clarificationQuestion: "Cần làm rõ hoạt động cần chỉnh." },
+            applied: false,
+            requiresConfirmation: false,
+            pendingAction: null,
+            timestamp: new Date().toISOString(),
+          },
+        });
       }
       if (action.action !== "NONE") {
         // Tạo câu hỏi xác nhận kèm bản xem trước (Preview)
@@ -721,6 +712,20 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
             requiresConfirmation: true,
             pendingAction: preview.action,
             summary: preview.summary,
+            timestamp: new Date().toISOString(),
+          },
+        });
+      }
+
+      // AI chủ động hỏi lại khi không đủ chắc chắn; không rơi sang gợi ý/tự sửa.
+      if (action.action === "NONE" && action.clarificationQuestion) {
+        return res.json({
+          data: {
+            response: action.clarificationQuestion,
+            intent: action,
+            applied: false,
+            requiresConfirmation: false,
+            pendingAction: null,
             timestamp: new Date().toISOString(),
           },
         });

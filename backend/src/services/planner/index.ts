@@ -284,7 +284,13 @@ export async function chatWithContext(
   }
   const ctx = places.map((p) => `${p.name} (${p.category}, ${p.avgPriceVnd || 0}đ)`).join("\n");
 
-  const prompt = `Bạn là trợ lý du lịch của Travel AI Planner. CHỈ gợi ý địa điểm có trong danh sách bên dưới; không bịa địa điểm, không tự tính khoảng cách.
+  const prompt = `Bạn là trợ lý du lịch của Travel AI Planner.
+
+QUY TẮC TRẢ LỜI:
+- Trả lời trực tiếp câu hỏi của khách trước; không biến câu hỏi thành yêu cầu chỉnh lịch trình, và không hỏi ngược "bạn muốn khám phá ở đâu" khi khách đang hỏi kiến thức địa lý/sự khác nhau.
+- Nếu không biết chắc một dữ kiện, nói rõ điều đó thay vì suy đoán.
+- Chỉ khi khách yêu cầu thêm/xóa/thay/đổi lịch trình thì mới đề nghị thao tác; không tự tạo thay đổi.
+- Khi nhắc địa điểm, CHỈ dùng danh sách bên dưới; không bịa địa điểm, không tự tính khoảng cách.
 
 ${tripCtx ? tripCtx + "\n\n" : ""}Địa điểm trong dữ liệu${city ? ` (${city})` : ""}:
 ${ctx || "(chưa có dữ liệu)"}

@@ -11,6 +11,20 @@ import { jsonrepair } from "jsonrepair";
 
 const COLAB_URL = process.env.COLAB_LLM_URL || "";
 const GEMINI_KEY = process.env.GEMINI_API_KEY || "";
+// LLM là dịch vụ bên ngoài: chỉ gửi prompt đã loại thông tin nhận dạng/secret.
+// Có thể đặt LLM_PRIVACY_MODE=off khi chạy một model nội bộ đã được phê duyệt.
+const LLM_PRIVACY_MODE = process.env.LLM_PRIVACY_MODE || "strict";
+const LLM_MAX_PROMPT_CHARS = parseInt(process.env.LLM_MAX_PROMPT_CHARS || "24000", 10);
+
+function sanitizePromptForLLM(prompt: string): string {
+  if (LLM_PRIVACY_MODE === "off") return prompt;
+  return prompt
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[email đã ẩn]")
+    .replace(/(?<!\d)(?:\+?84|0)\d{9,10}(?!\d)/g, "[số điện thoại đã ẩn]")
+    .replace(/\b(?:eyJ[a-zA-Z0-9_-]+\.){2}[a-zA-Z0-9_-]+\b/g, "[token đã ẩn]")
+    .replace(/\[ID:\s*[^\]]+\]/g, "[ID cục bộ]")
+    .slice(0, Math.max(1_000, LLM_MAX_PROMPT_CHARS));
+}
 
 /**
  * Timeout cho từng lời gọi Gradio predict — link Gradio "connect" được nhưng
@@ -71,12 +85,13 @@ function getGeminiModel() {
  * Trả về chuỗi text thuần.
  */
 export async function callLLM(prompt: string): Promise<string> {
+  const safePrompt = sanitizePromptForLLM(prompt);
   // 1. Thử Colab trước
   const app = await getGradioClient();
   if (app) {
     try {
       const result = await Promise.race([
-        app.predict("/chat", [prompt, []]),
+        app.predict("/chat", [safePrompt, []]),
         new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error(`Colab predict quá ${LLM_TIMEOUT_MS}ms (model treo?)`)), LLM_TIMEOUT_MS)
         ),
@@ -94,7 +109,7 @@ export async function callLLM(prompt: string): Promise<string> {
   // 2. Fallback Gemini
   const model = getGeminiModel();
   if (model) {
-    const result = await model.generateContent(prompt);
+    const result = await model.generateContent(safePrompt);
     return result.response.text();
   }
 
