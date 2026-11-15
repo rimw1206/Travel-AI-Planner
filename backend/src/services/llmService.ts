@@ -36,9 +36,47 @@ const LLM_TIMEOUT_MS = parseInt(process.env.LLM_TIMEOUT_MS || "120000", 10);
 // Dynamic import vì @gradio/client có thể chưa cài
 let gradioClient: any = null;
 
+function isVllmUrl(url: string): boolean {
+  if (!url) return false;
+  // Cloudflare Tunnel thường dùng cho vLLM, hoặc URL không chứa 'gradio.live'
+  return url.includes("trycloudflare.com") || (!url.includes("gradio.live") && !url.includes("hf.space"));
+}
+
+async function callVLLM(prompt: string): Promise<string> {
+  const baseUrl = COLAB_URL.replace(/\/+$/, "");
+  const endpoint = `${baseUrl}/v1/chat/completions`;
+  const modelName = process.env.COLAB_MODEL_NAME || "Qwen/Qwen2.5-3B-Instruct";
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: modelName,
+      messages: [{ role: "user", content: prompt }],
+      temperature: 0.3,
+      max_tokens: 4096,
+    }),
+    signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`vLLM HTTP ${response.status}: ${errorText.slice(0, 300)}`);
+  }
+
+  const data: any = await response.json();
+  const text = data?.choices?.[0]?.message?.content;
+  if (typeof text !== "string") {
+    throw new Error("vLLM không trả về content hợp lệ trong choices[0].message");
+  }
+  return text;
+}
+
 /**
  * Circuit breaker: sau 1 lần predict fail/timeout, bỏ qua Colab trong
- * COLAB_COOLDOWN_MS (mặc định 5 phút) — tránh mỗi request pipeline đều
+ * COLAB_COOLDOWN_MS (mặc định 15s) — tránh mỗi request pipeline đều
  * "chờ 60s rồi mới fallback" khi model trên Colab đã chết.
  */
 const COLAB_COOLDOWN_MS = parseInt(process.env.COLAB_COOLDOWN_MS || "15000", 10);
@@ -81,28 +119,43 @@ function getGeminiModel() {
 }
 
 /**
- * Gửi prompt tới LLM (Colab Qwen hoặc Gemini fallback).
+ * Gửi prompt tới LLM (Colab Qwen qua vLLM / Gradio, hoặc Gemini fallback).
  * Trả về chuỗi text thuần.
  */
 export async function callLLM(prompt: string): Promise<string> {
   const safePrompt = sanitizePromptForLLM(prompt);
-  // 1. Thử Colab trước
-  const app = await getGradioClient();
-  if (app) {
-    try {
-      const result = await Promise.race([
-        app.predict("/chat", [safePrompt, []]),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`Colab predict quá ${LLM_TIMEOUT_MS}ms (model treo?)`)), LLM_TIMEOUT_MS)
-        ),
-      ]);
-      const data = result.data;
-      return Array.isArray(data) ? data[0] : String(data);
-    } catch (err: any) {
-      colabFailUntil = Date.now() + COLAB_COOLDOWN_MS;
-      console.warn(
-        `⚠️  Colab call failed: ${err.message}. Dừng thử Colab ${Math.round(COLAB_COOLDOWN_MS / 1000)}s. Trying Gemini...`
-      );
+
+  // 1. Thử Colab (vLLM qua Cloudflare Tunnel hoặc Gradio)
+  if (COLAB_URL && Date.now() >= colabFailUntil) {
+    if (isVllmUrl(COLAB_URL)) {
+      try {
+        const text = await callVLLM(safePrompt);
+        return text;
+      } catch (err: any) {
+        colabFailUntil = Date.now() + COLAB_COOLDOWN_MS;
+        console.warn(
+          `⚠️  vLLM call failed (${COLAB_URL}): ${err.message}. Dừng thử Colab ${Math.round(COLAB_COOLDOWN_MS / 1000)}s. Trying Gemini...`
+        );
+      }
+    } else {
+      const app = await getGradioClient();
+      if (app) {
+        try {
+          const result = await Promise.race([
+            app.predict("/chat", [safePrompt, []]),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error(`Colab predict quá ${LLM_TIMEOUT_MS}ms (model treo?)`)), LLM_TIMEOUT_MS)
+            ),
+          ]);
+          const data = result.data;
+          return Array.isArray(data) ? data[0] : String(data);
+        } catch (err: any) {
+          colabFailUntil = Date.now() + COLAB_COOLDOWN_MS;
+          console.warn(
+            `⚠️  Colab call failed: ${err.message}. Dừng thử Colab ${Math.round(COLAB_COOLDOWN_MS / 1000)}s. Trying Gemini...`
+          );
+        }
+      }
     }
   }
 
@@ -176,19 +229,37 @@ export async function checkLLMStatus(): Promise<{
   const geminiKey = process.env.GEMINI_API_KEY || "";
 
   if (colabUrl) {
-    try {
-      const app = await getGradioClient();
-      if (app) {
-        return {
-          available: true,
-          provider: "colab",
-          colabUrl,
-          geminiConfigured: !!geminiKey,
-          message: `Kết nối Colab LLM thành công (${colabUrl})`,
-        };
+    if (isVllmUrl(colabUrl)) {
+      try {
+        const probeUrl = `${colabUrl.replace(/\/+$/, "")}/health`;
+        const res = await fetch(probeUrl, { signal: AbortSignal.timeout(4000) });
+        if (res.ok) {
+          return {
+            available: true,
+            provider: "colab",
+            colabUrl,
+            geminiConfigured: !!geminiKey,
+            message: `Kết nối vLLM (Cloudflare Tunnel) thành công (${colabUrl})`,
+          };
+        }
+      } catch (err: any) {
+        // Probe thất bại -> thử fallback Gemini bên dưới
       }
-    } catch (err: any) {
-      // Colab connection failed, check Gemini below
+    } else {
+      try {
+        const app = await getGradioClient();
+        if (app) {
+          return {
+            available: true,
+            provider: "colab",
+            colabUrl,
+            geminiConfigured: !!geminiKey,
+            message: `Kết nối Colab LLM thành công (${colabUrl})`,
+          };
+        }
+      } catch (err: any) {
+        // Colab connection failed, check Gemini below
+      }
     }
   }
 
