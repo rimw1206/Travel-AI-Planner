@@ -613,6 +613,51 @@ export function normalizePlaceName(name: string): string {
 }
 
 /**
+ * Lấy URL chuyển hướng tới trang khám phá của địa điểm (/discover/[slug] hoặc /discover?search=...).
+ * 1. Nếu có placeId và tìm thấy trong danh sách địa điểm CSDL -> /discover/[slug hoặc id]
+ * 2. Nếu không có placeId nhưng khớp tên với địa điểm có sẵn trong CSDL -> /discover/[slug hoặc id]
+ * 3. Fallback: chuyển tới trang /discover kèm bộ lọc tìm kiếm theo tên và thành phố
+ */
+export function getPlaceDiscoverUrl(
+  act: { placeId?: string | null; title: string },
+  places?: Array<{ id?: string; name: string; slug?: string | null }>,
+  city?: string
+): string {
+  // 1. Kiểm tra theo placeId từ DB
+  if (act.placeId) {
+    const foundById = places?.find((p) => p.id === act.placeId);
+    const identifier = foundById?.slug || foundById?.id || act.placeId;
+    return `/discover/${encodeURIComponent(identifier)}`;
+  }
+
+  // 2. Khớp theo tên với danh sách địa điểm trong DB
+  if (places && act.title) {
+    const normTitle = normalizePlaceName(act.title);
+    if (normTitle) {
+      const foundByName = places.find((p) => {
+        const normP = normalizePlaceName(p.name);
+        return (
+          normP === normTitle ||
+          (normTitle.length >= 6 &&
+            normP.length >= 6 &&
+            (normP.includes(normTitle) || normTitle.includes(normP)))
+        );
+      });
+      const identifier = foundByName?.slug || foundByName?.id;
+      if (identifier) {
+        return `/discover/${encodeURIComponent(identifier)}`;
+      }
+    }
+  }
+
+  // 3. Fallback: tìm kiếm trên trang /discover theo tên và thành phố
+  const params = new URLSearchParams();
+  if (act.title) params.set("search", act.title.trim());
+  if (city) params.set("city", city.trim());
+  return `/discover?${params.toString()}`;
+}
+
+/**
  * Đánh giá tính hợp lý của lịch trình khi người dùng kéo thả (drag & drop)
  * hoặc đổi thứ tự các hoạt động trong cùng 1 ngày (intra-day).
  *

@@ -5,6 +5,7 @@ import type { DayPlan, Activity } from "../lib/types";
 import { formatVND } from "../lib/format";
 import { apiFetch } from "../lib/auth";
 import { TYPE_STYLE, DEFAULT_TYPE_STYLE } from "./ItineraryTimeline";
+import { getPlaceDiscoverUrl } from "../lib/routeUtils";
 import { IconMap, IconPin, IconRoute, IconSparkles } from "./Icons";
 
 /**
@@ -47,6 +48,7 @@ interface MappedPoint {
   order: number;
   dayIndex: number;
   title: string;
+  placeId?: string | null;
   description?: string;
   time: string;
   type: string;
@@ -135,7 +137,9 @@ export default function MapView({ days, city, isVisible = true }: MapViewProps) 
   const [mapStyle, setMapStyle] = useState<"streets" | "hybrid" | "esri">("streets");
   const tileLayerRef = useRef<any>(null);
   const [mapReady, setMapReady] = useState<boolean>(false);
-  const [cityPlaces, setCityPlaces] = useState<Array<{ name: string; latitude: number; longitude: number }>>([]);
+  const [cityPlaces, setCityPlaces] = useState<
+    Array<{ id?: string; name: string; slug?: string | null; latitude: number; longitude: number }>
+  >([]);
   const [selectedDay, setSelectedDay] = useState<number | "all">("all");
   const [vehicle, setVehicle] = useState<"car" | "bike">("car");
   const [routeData, setRouteData] = useState<VietMapRouteData | null>(null);
@@ -156,9 +160,9 @@ export default function MapView({ days, city, isVisible = true }: MapViewProps) 
   useEffect(() => {
     if (!city) return;
     let cancelled = false;
-    apiFetch<{ data: Array<{ name: string; latitude: number; longitude: number }> }>(
-      `/destinations?city=${encodeURIComponent(city)}&limit=100`
-    )
+    apiFetch<{
+      data: Array<{ id?: string; name: string; slug?: string | null; latitude: number; longitude: number }>;
+    }>(`/destinations?city=${encodeURIComponent(city)}&limit=100`)
       .then((res) => {
         if (!cancelled && Array.isArray(res.data)) {
           setCityPlaces(res.data);
@@ -240,6 +244,7 @@ export default function MapView({ days, city, isVisible = true }: MapViewProps) 
             order: orderCounter++,
             dayIndex: day.dayIndex,
             title: item.title,
+            placeId: item.placeId,
             description: item.description,
             time: item.time,
             type: item.type,
@@ -428,6 +433,12 @@ export default function MapView({ days, city, isVisible = true }: MapViewProps) 
 
         const marker = L.marker([p.lat, p.lng], { icon: customIcon });
 
+        const discoverUrl = getPlaceDiscoverUrl(
+          { placeId: p.placeId, title: p.title },
+          cityPlaces,
+          city
+        );
+
         // Popup phong phú
         const popupContent = `
           <div style="font-family: inherit; min-width: 210px; max-width: 280px; padding: 2px;">
@@ -439,9 +450,16 @@ export default function MapView({ days, city, isVisible = true }: MapViewProps) 
                 ${typeInfo.label}
               </span>
             </div>
-            <h4 style="font-size: 14px; font-weight: 700; color: #0f172a; margin: 0 0 4px 0; line-height: 1.3;">
-              ${p.title}
-            </h4>
+            <a
+              href="${discoverUrl}"
+              target="_blank"
+              rel="noopener noreferrer"
+              style="font-size: 14px; font-weight: 700; color: #0f172a; text-decoration: none; margin: 0 0 4px 0; line-height: 1.3; display: flex; align-items: center; justify-content: space-between; gap: 4px;"
+              title="Xem trang khám phá của ${p.title}"
+            >
+              <span>${p.title}</span>
+              <span style="font-size: 12px; color: #0284c7;">↗</span>
+            </a>
             ${
               p.description
                 ? `<p style="font-size: 12px; color: #475569; margin: 0 0 6px 0; line-height: 1.45;">${p.description}</p>`
@@ -454,9 +472,16 @@ export default function MapView({ days, city, isVisible = true }: MapViewProps) 
                   </div>`
                 : ""
             }
-            <div style="margin-top: 6px; padding-top: 4px; border-top: 1px solid #f1f5f9; font-size: 10px; color: #94a3b8; display: flex; justify-content: space-between;">
+            <div style="margin-top: 6px; padding-top: 4px; border-top: 1px solid #f1f5f9; font-size: 10px; color: #94a3b8; display: flex; justify-content: space-between; align-items: center;">
               <span>Toạ độ: ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}</span>
-              <span>Ngày ${p.dayIndex}</span>
+              <a
+                href="${discoverUrl}"
+                target="_blank"
+                rel="noopener noreferrer"
+                style="display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; color: #0284c7; text-decoration: none; padding: 2px 7px; border-radius: 6px; background: #f0f9ff; border: 1px solid #bae6fd;"
+              >
+                🧭 Khám phá ↗
+              </a>
             </div>
           </div>
         `;

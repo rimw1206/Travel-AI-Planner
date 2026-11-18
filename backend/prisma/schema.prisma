@@ -65,6 +65,7 @@ model User {
   postLikes           PostLike[]
   helpfulVotes        ReviewHelpful[]
   comments            Comment[]
+  commentLikes        CommentLike[]
 }
 
 model Place {
@@ -167,7 +168,7 @@ model Review {
   helpfulVotes ReviewHelpful[]
 
   @@index([placeId, status])
-  @@unique([placeId, userId]) // mỗi user chỉ1 review cho1 địa điểm
+  @@index([placeId, userId]) // cho phép user viết nhiều review cho 1 địa điểm (mỗi lần đi/trải nghiệm)
 }
 
 model Post {
@@ -223,9 +224,23 @@ model Comment {
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   content   String
+  likes     Int      @default(0)
   createdAt DateTime @default(now())
 
+  commentLikes CommentLike[]
+
   @@index([postId])
+}
+
+model CommentLike {
+  id        String   @id @default(cuid())
+  commentId String
+  comment   Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([commentId, userId])
 }
 
 // Cấu hình hệ thống (ngân sách, trọng số xếp hạng, tham số mặc định)

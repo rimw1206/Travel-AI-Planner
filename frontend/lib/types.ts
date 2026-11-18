@@ -332,6 +332,8 @@ export interface PostComment {
   id: string;
   content: string;
   authorName: string;
+  likes: number;
+  likedByMe?: boolean;
   createdAt: string;
 }
 

@@ -11,7 +11,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { apiFetch, useAuth } from "../lib/auth";
 import type { PostComment } from "../lib/types";
-import { IconComment, IconShield } from "./Icons";
+import { IconComment, IconShield, IconHeart } from "./Icons";
 
 export default function CommentThread({
   postId,
@@ -47,6 +47,62 @@ export default function CommentThread({
     }
   }
 
+  async function toggleCommentLike(commentId: string) {
+    if (!user) {
+      alert("Vui lòng đăng nhập để thích bình luận!");
+      return;
+    }
+    const target = items?.find((c) => c.id === commentId);
+    if (!target) return;
+
+    const willLike = !target.likedByMe;
+    const newLikes = willLike ? target.likes + 1 : Math.max(0, target.likes - 1);
+
+    // Optimistic update
+    setItems((cur) =>
+      cur
+        ? cur.map((c) =>
+            c.id === commentId
+              ? { ...c, likes: newLikes, likedByMe: willLike }
+              : c,
+          )
+        : null,
+    );
+
+    try {
+      const res = await apiFetch<{
+        data: { id: string; likes: number; likedByMe: boolean };
+      }>(`/comments/${commentId}/like`, { method: "POST" });
+
+      if (res?.data) {
+        setItems((cur) =>
+          cur
+            ? cur.map((c) =>
+                c.id === commentId
+                  ? {
+                      ...c,
+                      likes: res.data.likes,
+                      likedByMe: res.data.likedByMe,
+                    }
+                  : c,
+              )
+            : null,
+        );
+      }
+    } catch {
+      // Rollback nếu có lỗi
+      setItems((cur) =>
+        cur
+          ? cur.map((c) =>
+              c.id === commentId
+                ? { ...c, likes: target.likes, likedByMe: target.likedByMe }
+                : c,
+            )
+          : null,
+      );
+    }
+  }
+
   function toggle() {
     const next = !open;
     setOpen(next);
@@ -64,7 +120,7 @@ export default function CommentThread({
         `/posts/${postId}/comments`,
         { method: "POST", json: { content } },
       );
-      setItems((prev) => [...(prev ?? []), res.data]);
+      setItems((prev) => [...(prev ?? []), { ...res.data, likes: res.data.likes ?? 0, likedByMe: false }]);
       setTotal((t) => t + 1);
       setText("");
     } catch (err) {
@@ -114,10 +170,25 @@ export default function CommentThread({
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold text-brand-700">
                     {c.authorName.slice(0, 1).toUpperCase()}
                   </span>
-                  <div className="min-w-0">
-                    <p className="text-[12px] font-semibold text-slate-800">
-                      {c.authorName}
-                    </p>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="text-[12px] font-semibold text-slate-800">
+                        {c.authorName}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => toggleCommentLike(c.id)}
+                        className={`flex items-center gap-1 text-[11px] font-medium transition-colors ${
+                          c.likedByMe
+                            ? "text-rose-600"
+                            : "text-slate-400 hover:text-slate-600"
+                        }`}
+                        title={c.likedByMe ? "Bỏ thích bình luận" : "Thích bình luận"}
+                      >
+                        <IconHeart size={11} className={c.likedByMe ? "fill-current" : ""} />
+                        <span>{c.likes > 0 ? c.likes : ""}</span>
+                      </button>
+                    </div>
                     <p className="break-words text-[12.5px] leading-snug text-slate-600">
                       {c.content}
                     </p>

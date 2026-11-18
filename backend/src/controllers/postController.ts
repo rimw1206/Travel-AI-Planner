@@ -132,7 +132,7 @@ export const createPost = async (req: Request, res: Response, next: NextFunction
   }
 };
 
-/** POST /api/posts/:id/like — thích bài viết, mỗi user 1 lần (PostLike unique) */
+/** POST /api/posts/:id/like — thích / bỏ thích (toggle) bài viết */
 export const likePost = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const post = await prisma.post.findUnique({ where: { id: req.params.id } });
@@ -141,11 +141,31 @@ export const likePost = async (req: Request, res: Response, next: NextFunction) 
     const existing = await prisma.postLike.findUnique({
       where: { postId_userId: { postId: post.id, userId: req.user!.id } },
     });
+
     if (existing) {
-      return res.status(409).json({ error: "Bạn đã thích bài viết này rồi" });
+      // Đã thích -> Bỏ thích (Unlike)
+      await prisma.$transaction([
+        prisma.postLike.delete({ where: { id: existing.id } }),
+        prisma.post.update({
+          where: { id: post.id },
+          data: { likes: { decrement: 1 } },
+        }),
+      ]);
+
+      const updated = await prisma.post.findUniqueOrThrow({
+        where: { id: post.id },
+        select: { likes: true },
+      });
+      return res.json({
+        data: {
+          id: post.id,
+          likes: Math.max(0, updated.likes),
+          likedByMe: false,
+        },
+      });
     }
 
-    // Tạo bản ghi duy nhất + tăng bộ đếm (transaction để không lệch)
+    // Chưa thích -> Thích (Like)
     await prisma.$transaction([
       prisma.postLike.create({ data: { postId: post.id, userId: req.user!.id } }),
       prisma.post.update({ where: { id: post.id }, data: { likes: { increment: 1 } } }),
@@ -155,12 +175,14 @@ export const likePost = async (req: Request, res: Response, next: NextFunction) 
       where: { id: post.id },
       select: { likes: true },
     });
-    res.json({ data: { id: post.id, likes: updated.likes, likedByMe: true } });
+    return res.json({
+      data: {
+        id: post.id,
+        likes: updated.likes,
+        likedByMe: true,
+      },
+    });
   } catch (error: any) {
-    // Race: 2 request cùng lúc chạm unique constraint
-    if (error?.code === "P2002") {
-      return res.status(409).json({ error: "Bạn đã thích bài viết này rồi" });
-    }
     next(error);
   }
 };
@@ -173,20 +195,32 @@ export const likePost = async (req: Request, res: Response, next: NextFunction) 
 function toCommentDto(c: {
   id: string;
   content: string;
+  likes: number;
   createdAt: Date;
   user: { name: string | null; email: string };
+  commentLikes?: Array<{ id: string }>;
 }) {
   return {
     id: c.id,
     content: c.content,
+    likes: c.likes ?? 0,
+    likedByMe: (c.commentLikes?.length ?? 0) > 0,
     authorName: c.user.name ?? c.user.email.split("@")[0],
     createdAt: c.createdAt.toISOString(),
   };
 }
 
-const commentInclude = { user: { select: { name: true, email: true } } } as const;
+function buildCommentInclude(userId?: string): Prisma.CommentInclude {
+  const include: Prisma.CommentInclude = {
+    user: { select: { name: true, email: true } },
+  };
+  if (userId) {
+    include.commentLikes = { where: { userId }, select: { id: true } };
+  }
+  return include;
+}
 
-/** GET /api/posts/:id/comments — danh sách bình luận của bài (công khai) */
+/** GET /api/posts/:id/comments — danh sách bình luận của bài (công khai, optionalAuth để biết likedByMe) */
 export const listComments = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const post = await prisma.post.findUnique({ where: { id: req.params.id } });
@@ -194,7 +228,7 @@ export const listComments = async (req: Request, res: Response, next: NextFuncti
 
     const comments = await prisma.comment.findMany({
       where: { postId: post.id },
-      include: commentInclude,
+      include: buildCommentInclude(req.user?.id),
       orderBy: { createdAt: "asc" },
       take: 100,
     });
@@ -218,10 +252,70 @@ export const createComment = async (req: Request, res: Response, next: NextFunct
 
     const comment = await prisma.comment.create({
       data: { postId: post.id, userId: req.user!.id, content: parsed.data.content },
-      include: commentInclude,
+      include: buildCommentInclude(req.user!.id),
     });
 
     res.status(201).json({ data: toCommentDto(comment) });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** POST /api/comments/:id/like — thích / bỏ thích (toggle) bình luận */
+export const likeComment = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const comment = await prisma.comment.findUnique({ where: { id: req.params.id } });
+    if (!comment) return res.status(404).json({ error: "Không tìm thấy bình luận" });
+
+    const existing = await prisma.commentLike.findUnique({
+      where: { commentId_userId: { commentId: comment.id, userId: req.user!.id } },
+    });
+
+    if (existing) {
+      // Đã thích -> Bỏ thích
+      await prisma.$transaction([
+        prisma.commentLike.delete({ where: { id: existing.id } }),
+        prisma.comment.update({
+          where: { id: comment.id },
+          data: { likes: { decrement: 1 } },
+        }),
+      ]);
+
+      const updated = await prisma.comment.findUniqueOrThrow({
+        where: { id: comment.id },
+        select: { likes: true },
+      });
+      return res.json({
+        data: {
+          id: comment.id,
+          likes: Math.max(0, updated.likes),
+          likedByMe: false,
+        },
+      });
+    }
+
+    // Chưa thích -> Thích
+    await prisma.$transaction([
+      prisma.commentLike.create({
+        data: { commentId: comment.id, userId: req.user!.id },
+      }),
+      prisma.comment.update({
+        where: { id: comment.id },
+        data: { likes: { increment: 1 } },
+      }),
+    ]);
+
+    const updated = await prisma.comment.findUniqueOrThrow({
+      where: { id: comment.id },
+      select: { likes: true },
+    });
+    return res.json({
+      data: {
+        id: comment.id,
+        likes: updated.likes,
+        likedByMe: true,
+      },
+    });
   } catch (error) {
     next(error);
   }
