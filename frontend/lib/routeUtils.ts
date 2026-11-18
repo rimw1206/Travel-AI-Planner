@@ -14,6 +14,8 @@ import type {
   RouteSegment,
   VehicleMode,
   LegStatus,
+  Place,
+  ScheduleFeasibilityIssue,
 } from "./types";
 
 const EARTH_RADIUS_KM = 6371;
@@ -595,4 +597,440 @@ export function recalcRoutes(
     const validatedItems = validateDaySchedule(items, newRoute.segments);
     return { ...day, items: validatedItems, route: newRoute };
   });
+}
+
+/** Chuẩn hóa tên địa điểm để so khớp không phân biệt hoa thường, dấu và khoảng trắng. */
+export function normalizePlaceName(name: string): string {
+  return (name ?? "")
+    .trim()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/đ/g, "d")
+    .replace(/\s+/g, "")
+    .replace(/[^a-z0-9]/g, "")
+    .trim();
+}
+
+/**
+ * Đánh giá tính hợp lý của lịch trình khi người dùng kéo thả (drag & drop)
+ * hoặc đổi thứ tự các hoạt động trong cùng 1 ngày (intra-day).
+ *
+ * Kiểm tra các tiêu chí:
+ * 1. Quãng đường di chuyển tăng vọt / lộ trình đi vòng vèo hoặc ngược hướng.
+ * 2. Xuất hiện chặng di chuyển cá biệt quá xa (> 18 - 20 km).
+ * 3. Thời gian di chuyển trên đường tăng đột biến.
+ * 4. Xung đột giờ mở cửa (địa điểm đóng cửa vào giờ mới).
+ * 5. Lịch trình quá dày / Không đủ thời gian tham quan (SCHEDULE_TOO_PACKED, INSUFFICIENT_DURATION).
+ * 6. Khung giờ không phù hợp ngữ cảnh (ăn sáng/cà phê vào tối muộn, hoạt động đêm vào ban ngày).
+ * 7. Vị trí nơi lưu trú (khách sạn) bị xếp lộn xộn giữa các điểm tham quan.
+ * 8. Lịch trình kết thúc quá muộn (sau 22:30).
+ */
+export function evaluateIntraDayMove({
+  day,
+  fromIndex,
+  toIndex,
+  timedItems,
+  oldRoute,
+  newRoute,
+}: {
+  day: DayPlan;
+  fromIndex: number;
+  toIndex: number;
+  timedItems: Activity[];
+  oldRoute?: DayRouteInfo;
+  newRoute: DayRouteInfo;
+}): ScheduleFeasibilityIssue[] {
+  const issues: ScheduleFeasibilityIssue[] = [];
+  const movedItem = day.items?.[fromIndex];
+  if (!movedItem) return issues;
+
+  // 1. Quãng đường & Thời gian di chuyển
+  const oldKm = oldRoute?.totalDistanceKm ?? 0;
+  const newKm = newRoute.totalDistanceKm;
+  const diffKm = Math.round((newKm - oldKm) * 10) / 10;
+  const pctIncrease = oldKm > 0 ? (diffKm / oldKm) * 100 : 0;
+
+  const oldTravelMins = oldRoute?.estimatedTravelMinutes ?? 0;
+  const newTravelMins = newRoute.estimatedTravelMinutes;
+  const diffMins = newTravelMins - oldTravelMins;
+
+  if (oldKm > 0 && newKm > 0) {
+    if (diffKm >= 4.0 && pctIncrease >= 40) {
+      issues.push({
+        type: "distance",
+        severity: "warning",
+        title: "Quãng đường di chuyển tăng đáng kể",
+        message: `Tổng quãng đường trong ngày tăng từ ${oldKm} km lên ${newKm} km (+${diffKm} km, tăng ${Math.round(pctIncrease)}%). Lộ trình mới có dấu hiệu bị đi vòng vèo hoặc ngược hướng di chuyển.`,
+      });
+    } else if (diffKm >= 8.0) {
+      issues.push({
+        type: "distance",
+        severity: "warning",
+        title: `Quãng đường di chuyển tăng thêm +${diffKm} km`,
+        message: `Tổng quãng đường tăng từ ${oldKm} km lên ${newKm} km. Thứ tự mới khiến du khách phải di chuyển xa hơn đáng kể.`,
+      });
+    }
+  }
+
+  // 2. Chặng di chuyển cá biệt quá xa
+  // CHÚ Ý: Nếu tổng quãng đường hoặc thời gian di chuyển trong ngày GIẢM XUỐNG hoặc không tăng,
+  // thì việc sắp xếp lại là thao tác tối ưu hóa, KHÔNG được coi là bất thường (tránh cảnh báo sai).
+  const maxOldLegKm = (oldRoute?.segments || []).reduce(
+    (max, s) => (!s.missingCoords && s.distanceKm > max ? s.distanceKm : max),
+    0
+  );
+
+  // Chỉ xem xét cảnh báo chặng xa nếu quãng đường TĂNG (diffKm >= 3.0) hoặc thời gian TĂNG (diffMins >= 15)
+  if (diffKm >= 3.0 || diffMins >= 15) {
+    if (newRoute.segments && newRoute.segments.length > 0) {
+      for (const seg of newRoute.segments) {
+        // Chặng mới phải từ 20km trở lên VÀ phải dài hơn rõ rệt chặng dài nhất vốn có của lộ trình cũ (+5km)
+        if (!seg.missingCoords && seg.distanceKm >= 20 && seg.distanceKm > maxOldLegKm + 5) {
+          // Bỏ qua nếu 2 điểm này đã từng nối với nhau ở lộ trình cũ (kể cả đi theo chiều ngược lại)
+          const existedBefore = oldRoute?.segments?.some(
+            (s) =>
+              !s.missingCoords &&
+              ((s.from === seg.from && s.to === seg.to) ||
+                (s.from === seg.to && s.to === seg.from))
+          );
+          if (!existedBefore) {
+            issues.push({
+              type: "long_leg",
+              severity: "warning",
+              title: "Chặng di chuyển xa bất thường",
+              message: `Chặng giữa "${seg.from}" và "${seg.to}" dài ~${seg.distanceKm} km (~${seg.estimatedMinutes} phút di chuyển), làm phát sinh đoạn đường xa bất thường so với trước.`,
+            });
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Thời gian di chuyển trên đường tăng đột biến
+  if (oldTravelMins > 0 && diffMins >= 25) {
+    issues.push({
+      type: "travel_time",
+      severity: "warning",
+      title: `Thời gian trên đường tăng thêm ~${diffMins} phút`,
+      message: `Thời gian di chuyển ước tính tăng từ ~${oldTravelMins} phút lên ~${newTravelMins} phút, làm giảm bớt thời gian nghỉ ngơi và tham quan thực tế.`,
+    });
+  }
+
+  // 4. Giờ mở cửa, lịch trình quá dày, thời lượng tham quan qua validateDaySchedule
+  const validated = validateDaySchedule(timedItems, newRoute.segments);
+  for (const act of validated) {
+    if (act.scheduleIssue) {
+      if (act.scheduleIssue.code === "CLOSED_HOURS") {
+        issues.push({
+          type: "opening_hours",
+          severity: "error",
+          title: `"${act.title}" đóng cửa vào khung giờ này`,
+          message: act.scheduleIssue.message,
+        });
+      } else if (act.scheduleIssue.code === "SCHEDULE_TOO_PACKED") {
+        issues.push({
+          type: "schedule_packed",
+          severity: "warning",
+          title: `Lịch trình quá dày tại "${act.title}"`,
+          message: act.scheduleIssue.message,
+        });
+      } else if (act.scheduleIssue.code === "INSUFFICIENT_DURATION") {
+        issues.push({
+          type: "insufficient_duration",
+          severity: "warning",
+          title: `Thời gian tham quan tại "${act.title}" không đủ`,
+          message: act.scheduleIssue.message,
+        });
+      }
+    }
+  }
+
+  // 5. Khung giờ không phù hợp ngữ cảnh (context mismatch)
+  timedItems.forEach((act, idx) => {
+    const startMin = parseTimeToMinutes(act.time);
+    if (startMin == null) return;
+
+    // A. Món điểm tâm / cà phê sáng bị xếp vào buổi chiều/tối (> 14:00)
+    if (isBreakfastFood(act.title) && startMin >= 840) {
+      issues.push({
+        type: "context_mismatch",
+        severity: "warning",
+        title: `Món điểm tâm "${act.title}" xếp vào buổi chiều/tối`,
+        message: `Món ăn sáng / điểm tâm "${act.title}" đang được xếp vào lúc ${act.time}. Khung giờ này các quán sáng thường đã đóng cửa hoặc không phù hợp thói quen ẩm thực.`,
+      });
+    }
+
+    // B. Hoạt động tối (chợ đêm, phố đi bộ tối, ngắm cầu rồng, bar, pub) xếp trước 16:30
+    if (isEveningVenue(act.title) && startMin < 990) {
+      issues.push({
+        type: "context_mismatch",
+        severity: "warning",
+        title: `Hoạt động buổi tối "${act.title}" xếp vào ban ngày`,
+        message: `Địa điểm hoạt động về đêm "${act.title}" đang được xếp vào lúc ${act.time}. Địa điểm này thường chỉ nhộn nhịp hoặc mở cửa từ chiều tối.`,
+      });
+    }
+
+    // C. Khách sạn (HOTEL) bị xếp ở giữa các hoạt động tham quan
+    if (act.type === "HOTEL" && timedItems.length > 2 && idx > 0 && idx < timedItems.length - 1) {
+      issues.push({
+        type: "hotel_placement",
+        severity: "warning",
+        title: "Vị trí nơi lưu trú chưa hợp lý",
+        message: `Khách sạn / nơi lưu trú "${act.title}" đang được xếp ở giữa các điểm tham quan thay vì ở đầu hoặc cuối ngày.`,
+      });
+    }
+  });
+
+  // 6. Lịch trình kết thúc quá muộn (> 22:30)
+  const lastNonHotel = [...timedItems].reverse().find((a) => a.type !== "HOTEL");
+  if (lastNonHotel) {
+    const startMin = parseTimeToMinutes(lastNonHotel.time);
+    const dur = getRecommendedDuration(lastNonHotel);
+    if (startMin != null && startMin + dur > 1350) {
+      const finishTime = formatMinutesToTime(startMin + dur);
+      issues.push({
+        type: "context_mismatch",
+        severity: "warning",
+        title: `Lịch trình kết thúc quá muộn (${finishTime})`,
+        message: `Hoạt động cuối "${lastNonHotel.title}" dự kiến kết thúc lúc ${finishTime} (sau 22:30), có thể gây mệt mỏi cho ngày tiếp theo.`,
+      });
+    }
+  }
+
+  return issues;
+}
+
+/**
+ * Đánh giá tính hợp lý khi người dùng kéo một hoạt động từ ngày này sang ngày khác (cross-day).
+ */
+export function evaluateCrossDayMove({
+  fromDay,
+  toDay,
+  fromIndex,
+  toIndex,
+  timedSourceItems,
+  timedTargetItems,
+  oldFromRoute,
+  oldToRoute,
+  newFromRoute,
+  newToRoute,
+  places,
+}: {
+  fromDay: DayPlan;
+  toDay: DayPlan;
+  fromIndex: number;
+  toIndex: number;
+  timedSourceItems: Activity[];
+  timedTargetItems: Activity[];
+  oldFromRoute?: DayRouteInfo;
+  oldToRoute?: DayRouteInfo;
+  newFromRoute: DayRouteInfo;
+  newToRoute: DayRouteInfo;
+  places?: Place[];
+}): ScheduleFeasibilityIssue[] {
+  const issues: ScheduleFeasibilityIssue[] = [];
+  const movedItem = fromDay.items?.[fromIndex];
+  if (!movedItem) return issues;
+
+  // 1. Kiểm tra ngày đích quá tải
+  if (timedTargetItems.length >= 7) {
+    issues.push({
+      type: "day_overload",
+      severity: "warning",
+      title: `Ngày ${toDay.dayIndex} có thể bị quá tải (${timedTargetItems.length} hoạt động)`,
+      message: `Thêm "${movedItem.title}" khiến Ngày ${toDay.dayIndex} có ${timedTargetItems.length} hoạt động, lịch trình quá dày đặc và dễ gây mệt mỏi.`,
+    });
+  }
+
+  // 2. Kiểm tra ngày nguồn bị trống hoặc quá ít hoạt động
+  if (timedSourceItems.length === 0) {
+    issues.push({
+      type: "day_underload",
+      severity: "warning",
+      title: `Ngày ${fromDay.dayIndex} sẽ không còn hoạt động nào`,
+      message: `Chuyển hoạt động này sẽ khiến Ngày ${fromDay.dayIndex} hoàn toàn trống lịch trình.`,
+    });
+  } else if (timedSourceItems.length === 1 && (fromDay.items?.length ?? 0) >= 3) {
+    issues.push({
+      type: "day_underload",
+      severity: "warning",
+      title: `Ngày ${fromDay.dayIndex} chỉ còn 1 hoạt động`,
+      message: `Ngày ${fromDay.dayIndex} chỉ còn duy nhất "${timedSourceItems[0].title}", làm mất cân bằng thời lượng giữa các ngày.`,
+    });
+  }
+
+  // 3. Kiểm tra trùng lặp ở ngày đích
+  if (movedItem.type !== "HOTEL") {
+    const movedNorm = normalizePlaceName(movedItem.title);
+    const hasDuplicate = toDay.items?.some((act) => {
+      if (act.type === "HOTEL") return false;
+      if (movedItem.placeId && act.placeId && movedItem.placeId === act.placeId) return true;
+      const actNorm = normalizePlaceName(act.title);
+      return (
+        movedNorm &&
+        actNorm &&
+        (movedNorm === actNorm ||
+          (movedNorm.length >= 6 &&
+            actNorm.length >= 6 &&
+            (movedNorm.includes(actNorm) || actNorm.includes(movedNorm))))
+      );
+    });
+    if (hasDuplicate) {
+      issues.push({
+        type: "duplicate",
+        severity: "warning",
+        title: `Địa điểm đã có trong Ngày ${toDay.dayIndex}`,
+        message: `Địa điểm "${movedItem.title}" đã xuất hiện trong lịch trình Ngày ${toDay.dayIndex}, gây trùng lặp điểm đến.`,
+      });
+    }
+  }
+
+  // 4. Kiểm tra quãng đường & thời gian ngày đích
+  const oldToKm = oldToRoute?.totalDistanceKm ?? 0;
+  const newToKm = newToRoute.totalDistanceKm;
+  const diffKm = Math.round((newToKm - oldToKm) * 10) / 10;
+  const pctIncrease = oldToKm > 0 ? (diffKm / oldToKm) * 100 : 0;
+
+  const oldTravelMins = oldToRoute?.estimatedTravelMinutes ?? 0;
+  const newTravelMins = newToRoute.estimatedTravelMinutes;
+  const diffMins = newTravelMins - oldTravelMins;
+
+  if (oldToKm > 0 && newToKm > 0) {
+    if (diffKm >= 5.0 && pctIncrease >= 40) {
+      issues.push({
+        type: "distance",
+        severity: "warning",
+        title: `Quãng đường Ngày ${toDay.dayIndex} tăng đáng kể`,
+        message: `Quãng đường Ngày ${toDay.dayIndex} tăng từ ${oldToKm} km lên ${newToKm} km (+${diffKm} km, tăng ${Math.round(pctIncrease)}%).`,
+      });
+    } else if (diffKm >= 10.0) {
+      issues.push({
+        type: "distance",
+        severity: "warning",
+        title: `Quãng đường Ngày ${toDay.dayIndex} tăng thêm +${diffKm} km`,
+        message: `Tổng quãng đường Ngày ${toDay.dayIndex} tăng từ ${oldToKm} km lên ${newToKm} km. Thứ tự mới khiến việc di chuyển tốn nhiều thời gian hơn.`,
+      });
+    }
+  }
+
+  // 5. Kiểm tra chặng di chuyển cá biệt quá xa ở ngày đích
+  // Tương tự, chỉ cảnh báo nếu quãng đường ngày đích thực sự tăng đáng kể (diffKm >= 4.0)
+  const maxOldToLegKm = (oldToRoute?.segments || []).reduce(
+    (max, s) => (!s.missingCoords && s.distanceKm > max ? s.distanceKm : max),
+    0
+  );
+
+  if (diffKm >= 4.0 && newToRoute.segments && newToRoute.segments.length > 0) {
+    for (const seg of newToRoute.segments) {
+      if (!seg.missingCoords && seg.distanceKm >= 20 && seg.distanceKm > maxOldToLegKm + 5) {
+        const existedBefore = oldToRoute?.segments?.some(
+          (s) =>
+            !s.missingCoords &&
+            ((s.from === seg.from && s.to === seg.to) ||
+              (s.from === seg.to && s.to === seg.from))
+        );
+        if (!existedBefore) {
+          issues.push({
+            type: "long_leg",
+            severity: "warning",
+            title: `Chặng di chuyển xa bất thường ở Ngày ${toDay.dayIndex}`,
+            message: `Chặng giữa "${seg.from}" và "${seg.to}" dài ~${seg.distanceKm} km (~${seg.estimatedMinutes} phút di chuyển), làm phát sinh đoạn đường xa bất thường so với trước.`,
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  // 6. Kiểm tra thời gian di chuyển ngày đích tăng đột biến
+  if (oldTravelMins > 0 && diffMins >= 30) {
+    issues.push({
+      type: "travel_time",
+      severity: "warning",
+      title: `Thời gian di chuyển Ngày ${toDay.dayIndex} tăng thêm ~${diffMins} phút`,
+      message: `Thời gian di chuyển tăng từ ~${oldTravelMins}p lên ~${newTravelMins}p.`,
+    });
+  }
+
+  // 7. Giờ mở cửa & Lịch trình quá dày ở ngày đích
+  const validatedTarget = validateDaySchedule(timedTargetItems, newToRoute.segments);
+  for (const act of validatedTarget) {
+    if (act.scheduleIssue) {
+      if (act.scheduleIssue.code === "CLOSED_HOURS") {
+        issues.push({
+          type: "opening_hours",
+          severity: "error",
+          title: `"${act.title}" đóng cửa vào khung giờ này (Ngày ${toDay.dayIndex})`,
+          message: act.scheduleIssue.message,
+        });
+      } else if (act.scheduleIssue.code === "SCHEDULE_TOO_PACKED") {
+        issues.push({
+          type: "schedule_packed",
+          severity: "warning",
+          title: `Lịch trình Ngày ${toDay.dayIndex} quá dày tại "${act.title}"`,
+          message: act.scheduleIssue.message,
+        });
+      } else if (act.scheduleIssue.code === "INSUFFICIENT_DURATION") {
+        issues.push({
+          type: "insufficient_duration",
+          severity: "warning",
+          title: `Thời gian tại "${act.title}" không đủ`,
+          message: act.scheduleIssue.message,
+        });
+      }
+    }
+  }
+
+  // 8. Khung giờ không phù hợp ngữ cảnh ở ngày đích
+  timedTargetItems.forEach((act, idx) => {
+    const startMin = parseTimeToMinutes(act.time);
+    if (startMin == null) return;
+
+    if (isBreakfastFood(act.title) && startMin >= 840) {
+      issues.push({
+        type: "context_mismatch",
+        severity: "warning",
+        title: `Món điểm tâm "${act.title}" xếp vào buổi chiều/tối`,
+        message: `Món ăn sáng / điểm tâm "${act.title}" đang được xếp vào lúc ${act.time}. Khung giờ này các quán sáng thường đã đóng cửa.`,
+      });
+    }
+
+    if (isEveningVenue(act.title) && startMin < 990) {
+      issues.push({
+        type: "context_mismatch",
+        severity: "warning",
+        title: `Hoạt động tối "${act.title}" xếp vào ban ngày`,
+        message: `Địa điểm hoạt động về đêm "${act.title}" đang được xếp vào lúc ${act.time}.`,
+      });
+    }
+
+    if (act.type === "HOTEL" && timedTargetItems.length > 2 && idx > 0 && idx < timedTargetItems.length - 1) {
+      issues.push({
+        type: "hotel_placement",
+        severity: "warning",
+        title: "Vị trí nơi lưu trú chưa hợp lý",
+        message: `Khách sạn / nơi lưu trú "${act.title}" đang được xếp ở giữa các điểm tham quan thay vì ở đầu hoặc cuối ngày.`,
+      });
+    }
+  });
+
+  // 9. Lịch trình kết thúc quá muộn ở ngày đích
+  const lastNonHotel = [...timedTargetItems].reverse().find((a) => a.type !== "HOTEL");
+  if (lastNonHotel) {
+    const startMin = parseTimeToMinutes(lastNonHotel.time);
+    const dur = getRecommendedDuration(lastNonHotel);
+    if (startMin != null && startMin + dur > 1350) {
+      const finishTime = formatMinutesToTime(startMin + dur);
+      issues.push({
+        type: "context_mismatch",
+        severity: "warning",
+        title: `Lịch trình Ngày ${toDay.dayIndex} kết thúc quá muộn (${finishTime})`,
+        message: `Hoạt động "${lastNonHotel.title}" dự kiến kết thúc lúc ${finishTime} (sau 22:30).`,
+      });
+    }
+  }
+
+  return issues;
 }

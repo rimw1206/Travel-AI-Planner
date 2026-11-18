@@ -90,6 +90,42 @@ export interface ActivityScheduleIssue {
   scheduledTime?: string;
 }
 
+export type ScheduleFeasibilityIssueType =
+  | "distance"
+  | "travel_time"
+  | "long_leg"
+  | "opening_hours"
+  | "schedule_packed"
+  | "insufficient_duration"
+  | "context_mismatch"
+  | "hotel_placement"
+  | "day_overload"
+  | "day_underload"
+  | "duplicate";
+
+export interface ScheduleFeasibilityIssue {
+  type: ScheduleFeasibilityIssueType;
+  severity: "warning" | "error";
+  title: string;
+  message: string;
+}
+
+export interface PendingScheduleChange {
+  type: "intra-day" | "cross-day";
+  activityTitle: string;
+  dayIndex: number;
+  fromDayIndex?: number;
+  toDayIndex?: number;
+  fromIndex: number;
+  toIndex: number;
+  oldDistanceKm: number;
+  newDistanceKm: number;
+  oldTravelMinutes: number;
+  newTravelMinutes: number;
+  timedItems?: Activity[];
+  issues: ScheduleFeasibilityIssue[];
+}
+
 export type VehicleMode = "car" | "bike" | "walking" | "bus";
 export type LegStatus = "calculated" | "missing_coords" | "same_location";
 

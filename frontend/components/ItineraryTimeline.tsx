@@ -1,6 +1,20 @@
 import { useState, useEffect, useMemo } from "react";
-import type { Activity, DayPlan, ActivityType, Place, RouteSegment } from "../lib/types";
-import { recalculateActivityTimes } from "../lib/routeUtils";
+import type {
+  Activity,
+  DayPlan,
+  ActivityType,
+  Place,
+  RouteSegment,
+  PendingScheduleChange,
+} from "../lib/types";
+import {
+  recalculateActivityTimes,
+  calcDayRoute,
+  evaluateIntraDayMove,
+  evaluateCrossDayMove,
+  normalizePlaceName,
+} from "../lib/routeUtils";
+import ScheduleChangeConfirmModal from "./ScheduleChangeConfirmModal";
 import { formatVND } from "../lib/format";
 import { apiFetch } from "../lib/auth";
 import {
@@ -98,6 +112,8 @@ export default function ItineraryTimeline({
   const [addingDayIndex, setAddingDayIndex] = useState<number | null>(null);
   const [places, setPlaces] = useState<Place[]>([]);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
+  /** Trạng thái lưu thao tác kéo thả đang chờ xác nhận nếu phát hiện bất hợp lý */
+  const [pendingChange, setPendingChange] = useState<PendingScheduleChange | null>(null);
 
   /** Flash badge "Đã cập nhật tuyến đường" trong N ms */
   const flashRoute = (dayIndices: number[], ms = 2500) => {
@@ -133,7 +149,6 @@ export default function ItineraryTimeline({
     };
   }, [city]);
 
-
   const handleMoveActivity = (dayIndex: number, fromIndex: number, toIndex: number) => {
     if (!days || !onReorderActivities || fromIndex === toIndex) return;
     const targetDay = days.find((d) => d.dayIndex === dayIndex);
@@ -145,7 +160,103 @@ export default function ItineraryTimeline({
     newItems.splice(toIndex, 0, moved);
     // Tự động tính toán lại thời gian thích hợp theo thứ tự mới
     const timedItems = recalculateActivityTimes(newItems);
+
+    // Tính toán lộ trình mới và đánh giá tính hợp lý
+    const oldRoute = targetDay.route ?? calcDayRoute(targetDay.items);
+    const newRoute = calcDayRoute(timedItems);
+    const issues = evaluateIntraDayMove({
+      day: targetDay,
+      fromIndex,
+      toIndex,
+      timedItems,
+      oldRoute,
+      newRoute,
+    });
+
+    if (issues.length > 0) {
+      setPendingChange({
+        type: "intra-day",
+        activityTitle: moved.title,
+        dayIndex,
+        fromIndex,
+        toIndex,
+        oldDistanceKm: oldRoute.totalDistanceKm,
+        newDistanceKm: newRoute.totalDistanceKm,
+        oldTravelMinutes: oldRoute.estimatedTravelMinutes,
+        newTravelMinutes: newRoute.estimatedTravelMinutes,
+        timedItems,
+        issues,
+      });
+      return;
+    }
+
+    // Nếu hoàn toàn hợp lý, áp dụng ngay
     onReorderActivities(dayIndex, timedItems);
+    flashRoute([dayIndex]);
+  };
+
+  const handleCrossDayMove = (
+    fromDayIndex: number,
+    fromIndex: number,
+    toDayIndex: number,
+    toIndex: number
+  ) => {
+    if (!days || !onMoveActivityToDay) return;
+    const fromDay = days.find((d) => d.dayIndex === fromDayIndex);
+    const toDay = days.find((d) => d.dayIndex === toDayIndex);
+    if (!fromDay || !toDay) return;
+
+    const moved = fromDay.items?.[fromIndex];
+    if (!moved) return;
+
+    const sourceItems = fromDay.items.filter((_, i) => i !== fromIndex);
+    const targetItems = [...(toDay.items || [])];
+    const safeIndex = Math.min(toIndex, targetItems.length);
+    targetItems.splice(safeIndex, 0, moved);
+
+    const timedSourceItems = recalculateActivityTimes(sourceItems);
+    const timedTargetItems = recalculateActivityTimes(targetItems);
+
+    const oldFromRoute = fromDay.route ?? calcDayRoute(fromDay.items);
+    const oldToRoute = toDay.route ?? calcDayRoute(toDay.items || []);
+    const newFromRoute = calcDayRoute(timedSourceItems);
+    const newToRoute = calcDayRoute(timedTargetItems);
+
+    const issues = evaluateCrossDayMove({
+      fromDay,
+      toDay,
+      fromIndex,
+      toIndex: safeIndex,
+      timedSourceItems,
+      timedTargetItems,
+      oldFromRoute,
+      oldToRoute,
+      newFromRoute,
+      newToRoute,
+      places,
+    });
+
+    if (issues.length > 0) {
+      setPendingChange({
+        type: "cross-day",
+        activityTitle: moved.title,
+        dayIndex: toDayIndex,
+        fromDayIndex,
+        toDayIndex,
+        fromIndex,
+        toIndex: safeIndex,
+        oldDistanceKm: oldToRoute.totalDistanceKm,
+        newDistanceKm: newToRoute.totalDistanceKm,
+        oldTravelMinutes: oldToRoute.estimatedTravelMinutes,
+        newTravelMinutes: newToRoute.estimatedTravelMinutes,
+        issues,
+      });
+      return;
+    }
+
+    // Nếu hoàn toàn hợp lý, áp dụng ngay
+    onMoveActivityToDay(fromDayIndex, fromIndex, toDayIndex, safeIndex);
+    flashRoute([fromDayIndex, toDayIndex]);
   };
 
   if (!days || days.length === 0) {
@@ -220,8 +331,7 @@ export default function ItineraryTimeline({
               if (draggedItem && draggedItem.dayIndex !== day.dayIndex && onMoveActivityToDay) {
                 // Drop vào cuối ngày (không drop vào item cụ thể)
                 const targetItems = day.items ?? [];
-                onMoveActivityToDay(draggedItem.dayIndex, draggedItem.index, day.dayIndex, targetItems.length);
-                flashRoute([draggedItem.dayIndex, day.dayIndex]);
+                handleCrossDayMove(draggedItem.dayIndex, draggedItem.index, day.dayIndex, targetItems.length);
               }
               setDraggedItem(null);
               setDragOverIndex(null);
@@ -371,11 +481,9 @@ export default function ItineraryTimeline({
                             if (draggedItem.dayIndex === day.dayIndex) {
                               // Intra-day reorder
                               handleMoveActivity(day.dayIndex, draggedItem.index, index);
-                              flashRoute([day.dayIndex]);
                             } else if (onMoveActivityToDay) {
                               // Cross-day: chuyển sang ngày khác tại vị trí index
-                              onMoveActivityToDay(draggedItem.dayIndex, draggedItem.index, day.dayIndex, index);
-                              flashRoute([draggedItem.dayIndex, day.dayIndex]);
+                              handleCrossDayMove(draggedItem.dayIndex, draggedItem.index, day.dayIndex, index);
                             }
                           }
                           setDraggedItem(null);
@@ -438,22 +546,45 @@ export default function ItineraryTimeline({
           </article>
         );
       })}
+
+      {/* Modal xác nhận khi phát hiện thao tác kéo thả gây bất hợp lý */}
+      {pendingChange && (
+        <ScheduleChangeConfirmModal
+          pendingChange={pendingChange}
+          onConfirm={() => {
+            if (
+              pendingChange.type === "intra-day" &&
+              pendingChange.timedItems &&
+              onReorderActivities
+            ) {
+              onReorderActivities(pendingChange.dayIndex, pendingChange.timedItems);
+              flashRoute([pendingChange.dayIndex]);
+            } else if (
+              pendingChange.type === "cross-day" &&
+              pendingChange.fromDayIndex != null &&
+              pendingChange.toDayIndex != null &&
+              onMoveActivityToDay
+            ) {
+              onMoveActivityToDay(
+                pendingChange.fromDayIndex,
+                pendingChange.fromIndex,
+                pendingChange.toDayIndex,
+                pendingChange.toIndex
+              );
+              flashRoute([pendingChange.fromDayIndex, pendingChange.toDayIndex]);
+            }
+            setPendingChange(null);
+          }}
+          onCancel={() => {
+            setPendingChange(null);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-/** Chuẩn hóa tên địa điểm để so khớp không phân biệt hoa thường, dấu và khoảng trắng. */
-export function normalizePlaceName(name: string): string {
-  return (name ?? "")
-    .trim()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/đ/g, "d")
-    .replace(/\s+/g, "")
-    .replace(/[^a-z0-9]/g, "")
-    .trim();
-}
+export { normalizePlaceName };
 
 function confirmAction(message: string): boolean {
   if (typeof window === "undefined") {
