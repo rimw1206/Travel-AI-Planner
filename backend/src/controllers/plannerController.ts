@@ -684,14 +684,26 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         ? [...history.slice(-4), { role: "system", content: `ĐỀ XUẤT ĐANG CHỜ: ${pendingAction.action} | hoạt động: ${pendingAction.target || "không rõ"} | ngày: ${pendingAction.dayIndex || "không rõ"}.` }]
         : history;
       let action = await classifyEditIntent(effectiveMessage, intentHistory, itinerarySnapshot);
-      // Các scalar mà người dùng đã nêu rõ là dữ liệu có cấu trúc, không phải
-      // chỗ để model suy đoán. LLM vẫn quyết định phần còn lại của ý định.
+
+      // Cập nhật targetDay nếu người dùng nêu rõ số ngày muốn xóa (VD: "bỏ ngày 3", "xóa ngày 2")
+      const removeSpecificDayMatch = normalized(message || "").match(/(?:bo|bot|xoa|huy)\s+ngay\s*(\d{1,2})/);
+      if (removeSpecificDayMatch) {
+        const specDay = parseInt(removeSpecificDayMatch[1], 10);
+        const currentDays = trip.itineraryDays.length || trip.days;
+        action = {
+          action: "ADJUST_DAYS",
+          newDays: Math.max(1, currentDays - 1),
+          targetDay: specDay,
+          confidence: 1,
+        };
+      }
+
+      // Các scalar mà người dùng đã nêu rõ là dữ liệu có cấu trúc (Direct fallback)
       const directPeople = peopleFrom(message || "");
       const directBudget = parseVnd(message || "");
       const userRequestedEdit = hasExplicitEditRequest(message || "");
       const msgNorm = normalized(message || "");
 
-      // Fix Bug 2: "thêm 1 người nữa" → additive (currentPeople + 1), không phải absolute (1)
       if (userRequestedEdit && directPeople && /\b(?:nguoi|khach)\b/i.test(msgNorm)) {
         if (isAdditivePeopleRequest(message || "")) {
           action = { action: "ADJUST_PEOPLE", newPeople: trip.people + directPeople, confidence: 1 };
@@ -702,13 +714,13 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         action = { action: "ADJUST_BUDGET", newBudgetVnd: directBudget, confidence: 1 };
       }
 
-      // Fix Bug 3: "thêm 1 ngày nữa", "đổi thành 3 ngày 2 đêm", "bớt ngày cuối"
-      if (userRequestedEdit && /\b(?:ngay|dem)\b/i.test(msgNorm) && !/\b(?:nguoi|khach)\b/i.test(msgNorm)) {
+      // Xử lý thêm ngày nếu LLM không bắt
+      if (userRequestedEdit && !removeSpecificDayMatch && /\b(?:ngay|dem)\b/i.test(msgNorm) && !/\b(?:nguoi|khach)\b/i.test(msgNorm)) {
         const currentDays = trip.itineraryDays.length || trip.days;
         if (isAdditiveDaysRequest(message || "")) {
           const addDays = daysFromDuration(message || "") || 1;
           action = { action: "ADJUST_DAYS", newDays: currentDays + addDays, confidence: 1 };
-        } else if (isRemoveDaysRequest(message || "")) {
+        } else if (isRemoveDaysRequest(message || "") && action.action !== "ADJUST_DAYS") {
           const removeDays = daysFromDuration(message || "") || 1;
           action = { action: "ADJUST_DAYS", newDays: Math.max(1, currentDays - removeDays), confidence: 1 };
         } else if (/(?:doi|chuyen|thanh|sang)\s+\d+\s*ngay/.test(msgNorm)) {

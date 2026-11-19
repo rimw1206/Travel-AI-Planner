@@ -25,6 +25,7 @@ export interface ItineraryTimelineProps {
   city?: string;
   onUpdateActivity?: (dayIndex: number, activityIndex: number, updated: Activity) => void;
   onDeleteActivity?: (dayIndex: number, activityIndex: number) => void;
+  onDeleteDay?: (dayIndex: number) => void;
   onAddActivity?: (dayIndex: number, newActivity: Activity) => void;
   onReorderActivities?: (dayIndex: number, newItems: Activity[]) => void;
   /** Di chuyển một hoạt động sang ngày khác */
@@ -85,6 +86,7 @@ export default function ItineraryTimeline({
   city,
   onUpdateActivity,
   onDeleteActivity,
+  onDeleteDay,
   onAddActivity,
   onReorderActivities,
   onMoveActivityToDay,
@@ -294,6 +296,23 @@ export default function ItineraryTimeline({
                 <span className="rounded-full border border-brand-100 bg-brand-50 px-2.5 py-1 text-xs font-semibold tabular-nums text-brand-700">
                   {formatVND(day.estimatedCostVnd ?? 0)}
                 </span>
+                {onDeleteDay && (days.length > 1) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(`⚠️ BẠN CÓ CHẮC CHẮN MUỐN XÓA NGÀY ${day.dayIndex}?\n\nToàn bộ ${count} hoạt động trong Ngày ${day.dayIndex} sẽ bị xóa và các ngày sau sẽ tự động dồn lên.`)) {
+                        onDeleteDay(day.dayIndex);
+                      }
+                    }}
+                    title={`Xóa Ngày ${day.dayIndex} khỏi lịch trình`}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 transition-colors shadow-2xs"
+                  >
+                    <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 6h18m-2 0v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6m3 0V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+                    </svg>
+                    Xóa ngày
+                  </button>
+                )}
               </div>
             </header>
 

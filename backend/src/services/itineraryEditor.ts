@@ -46,6 +46,8 @@ export interface EditAction {
   excludeKeywords?: string[];
   /** 1-based; bỏ trống = áp toàn bộ / ngày đầu tùy hành động. */
   dayIndex?: number;
+  /** Ngày cụ thể muốn xóa khi thực hiện bỏ/xóa ngày (VD: xóa ngày 3 -> targetDay = 3). */
+  targetDay?: number;
   /** Phạm vi áp dụng: "ALL_TRIP" (cho cả chuyến đi, thường là HOTEL) | "SINGLE_DAY" | "SINGLE_SLOT". */
   scope?: EditScope;
   /** Khung giờ của hoạt động: "MORNING" | "NOON" | "AFTERNOON" | "EVENING" | "NIGHT". */
@@ -110,8 +112,11 @@ export function parseVnd(message: string): number | null {
 /** Mutations phải được người dùng yêu cầu trực tiếp; câu hỏi không được tự sửa lịch. */
 export function hasExplicitEditRequest(message: string): boolean {
   const norm = normalized(message);
-  // "cái nào đắt nhất" có chữ "đắt" nhưng vẫn là câu hỏi, không phải lệnh.
-  // Nhưng "bớt cái đắt nhất" / "xóa hoạt động đắt nhất" có hành động → cho phép.
+  // "cái nào đắt nhất", "quán nào rẻ nhất" là câu hỏi tìm thông tin, không phải lệnh sửa đổi
+  if (/(?:cai\s+nao|quan\s+nao|diem\s+nao|hoat\s+dong\s+nao).*(?:dat|mac|re|cao\s+nhat)/i.test(norm)) {
+    // Chỉ là lệnh sửa nếu có từ hành động rõ ràng như "xóa cái đắt nhất", "bớt cái đắt nhất"
+    if (!/\b(?:bo|bot|xoa|huy|thay|doi)\b/.test(norm)) return false;
+  }
   const hasAction = /\b(?:them|add|bo|bot|xoa|huy|thay|doi|chuyen|dieu chinh|dat|giam|tang|toi uu|sap xep)\b/.test(norm);
   if (/^(?:cai|hoat dong|dia diem|quan).*(?:nao|nhat)\b/.test(norm) && !hasAction) return false;
   return hasAction;
@@ -183,6 +188,13 @@ function timeTargetFrom(message: string): string {
  */
 export function isQuestionOrConsultation(message: string): boolean {
   const norm = normalized(message);
+
+  // 0. Câu hỏi tìm hiểu chi phí / cực trị (Superlative & Cost Queries)
+  // VD: "cái nào đắt nhất", "quán nào đắt nhất", "cái nào rẻ nhất", "điểm nào tốn tiền nhất" -> Thuần túy là câu hỏi, KHÔNG ĐƯỢC sửa lịch
+  if (/(?:cai\s+nao|quan\s+nao|diem\s+nao|hoat\s+dong\s+nao|cho\s+nao).*(?:dat\s+nhat|mac\s+nhat|re\s+nhat|cao\s+nhat|ton\s+nhat|nhieu\s+tien\s+nhat|it\s+tien\s+nhat)/i.test(norm) ||
+      /^(?:cai\s+nao|quan\s+nao)\s+(?:dat|mac|re|ton\s+kem)(?:\s+nhat)?$/i.test(norm)) {
+    return true;
+  }
 
   // 1. Câu hỏi xin lời khuyên / đánh giá tính hợp lý (Consultative Advice)
   // VD: "có hợp lý không nhỉ", "có nên đi chợ đêm không", "nên đi đâu", "ăn gì ngon"
@@ -452,16 +464,23 @@ VÍ DỤ PHÂN BIỆT (hãy áp dụng theo nghĩa, không sao chép địa danh
    ⚠️ PHÂN BIỆT: "thêm 1 người nữa" = CỘNG THÊM (nếu hiện tại 2 người → newPeople = 3). "đổi thành 1 người" = TUYỆT ĐỐI (newPeople = 1).
 
 8. propose_change_duration:
-   Dùng khi người dùng muốn thêm hoặc bớt ngày trong chuyến đi. newDays phải là SỐ NGÀY MỚI SAU KHI THAY ĐỔI.
-   ⚠️ PHÂN BIỆT: "thêm 1 ngày nữa" = CỘNG THÊM (nếu hiện tại 2 → newDays = 3). "đổi thành 3 ngày 2 đêm" = TUYỆT ĐỐI (newDays = 3). "bớt ngày cuối" = BỚT (nếu hiện tại 3 → newDays = 2).
+   Dùng khi người dùng muốn thêm hoặc bớt ngày trong chuyến đi, hoặc muốn xóa một ngày cụ thể (vd: "bỏ ngày 3").
+   - newDays: SỐ NGÀY MỚI SAU KHI THAY ĐỔI.
+   - targetDay: (Tùy chọn) Số thứ tự ngày cụ thể muốn xóa (ví dụ "bỏ ngày 3" -> targetDay: 3, newDays = hiện tại - 1).
+   ⚠️ PHÂN BIỆT:
+   + "thêm 1 ngày nữa" = CỘNG THÊM (nếu hiện tại 3 ngày -> newDays = 4).
+   + "đổi thành 3 ngày 2 đêm" = TUYỆT ĐỐI (newDays = 3).
+   + "bớt ngày cuối" / "bỏ 1 ngày" = BỚT (newDays = hiện tại - 1).
+   + "bỏ ngày 3" / "xóa ngày 2" = BỚT NGÀY CỤ THỂ (targetDay = 3, newDays = hiện tại - 1).
    ⚠️ TUYỆT ĐỐI KHÔNG NHẦM "ngày" (duration) với "người" (people). "3 ngày" = thời lượng, "3 người" = số lượng du khách.
 
 9. general_chat:
-   Dùng khi tin nhắn chỉ là hỏi thăm, tư vấn du lịch, HOẶC KHI CÂU NÓI DỞ DANG CHƯA ĐỦ Ý (ví dụ chỉ nói mốc thời gian mà chưa nói rõ muốn đi đâu hay làm gì).
+   Dùng khi tin nhắn chỉ là hỏi thăm, tư vấn du lịch, HỎI THÔNG TIN VỀ CHI PHÍ ("cái nào đắt nhất", "quán nào rẻ nhất"), HOẶC KHI CÂU NÓI DỞ DANG CHƯA ĐỦ Ý.
 
 ═══ NGUYÊN TẮC GIẢI MÃ Ý ĐỊNH VÀ THỜI GIAN ═══
 - TRUY VẤN VỊ TRÍ & CHI PHÍ TƯƠNG ĐỐI:
-  + "bớt/xóa hoạt động chi phí cao nhất" hoặc "cái nào đắt nhất": Tra cứu trong [ẢNH CHỤP LỊCH TRÌNH THỰC TẾ HIỆN TẠI], tìm hoạt động có giá cao nhất, gán targetName là tên hoạt động đó, dayIndex tương ứng, và gọi tool "propose_remove".
+  + "cái nào đắt nhất", "quán nào rẻ nhất", "điểm nào tốn kém nhất": BẮT BUỘC gọi tool "general_chat" để trả lời bằng văn bản cho du khách, TUYỆT ĐỐI KHÔNG gọi propose_replace hay propose_remove.
+  + "bớt/xóa hoạt động chi phí cao nhất" hoặc "bỏ cái đắt nhất": Tra cứu trong [ẢNH CHỤP LỊCH TRÌNH THỰC TẾ HIỆN TẠI], tìm hoạt động có giá cao nhất, gán targetName là tên hoạt động đó, dayIndex tương ứng, và gọi tool "propose_remove".
   + "xóa hoạt động đầu ngày 1" hoặc "bỏ điểm đầu tiên": Tra cứu trong [ẢNH CHỤP LỊCH TRÌNH THỰC TẾ HIỆN TẠI], tìm hoạt động đầu tiên của Ngày 1, gán targetName là tên hoạt động đó, dayIndex = 1, và gọi tool "propose_remove".
   + "thêm X vào đêm/ngày Y": Nếu câu nói có từ "thêm" / "add" / "ghé thêm", BẮT BUỘC gọi tool "propose_add", TUYỆT ĐỐI KHÔNG tự ý gọi "propose_replace" làm mất hoạt động hiện có của khách.
   + "chợ đêm": category BẮT BUỘC là "ATTRACTION" hoặc "ACTIVITY", TUYỆT ĐỐI KHÔNG gán "RESTAURANT".
@@ -493,6 +512,7 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
   "targetItemId"?: string,
   "targetName"?: string,
   "dayIndex"?: number,
+  "targetDay"?: number,
   "searchCriteria"?: {
     "category": "HOTEL" | "RESTAURANT" | "ATTRACTION" | "ACTIVITY",
     "query": string,
@@ -606,6 +626,7 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
         return {
           action: "ADJUST_DAYS",
           newDays: typeof raw.newDays === "number" ? raw.newDays : daysFromDuration(message),
+          targetDay: typeof raw.targetDay === "number" ? raw.targetDay : undefined,
           confidence: typeof raw.confidence === "number" ? raw.confidence : undefined,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
         };
@@ -661,6 +682,7 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
         newTimeRange: timeRangeFrom(message) || (typeof raw.newTimeRange === "string" ? raw.newTimeRange : undefined),
         newPeople: peopleFrom(message) || (typeof raw.newPeople === "number" ? raw.newPeople : undefined),
         newDays: daysFromDuration(message) || (typeof raw.newDays === "number" ? raw.newDays : undefined),
+        targetDay: typeof raw.targetDay === "number" ? raw.targetDay : undefined,
         targetSelectionMode: isWildcard ? "any_compatible" : (raw.targetSelectionMode || "specific"),
         reason: typeof raw.reason === "string" ? raw.reason : undefined,
         confidence: typeof raw.confidence === "number" ? raw.confidence : undefined,
@@ -923,7 +945,7 @@ export async function applyItineraryEdit(
       const maxExistingIdx = Math.max(...trip.itineraryDays.map((d) => d.dayIndex), 0);
 
       if (newDays > currentDays) {
-        // THÊM NGÀY: Tạo ItineraryDay mới + điền hoạt động mẫu từ DB
+        // THÊM NGÀY: Tạo ItineraryDay mới + điền hoạt động tham khảo từ DB
         const usedPlaceIds = new Set(allItems.map((i) => i.placeId).filter(Boolean));
         for (let i = currentDays + 1; i <= newDays; i++) {
           const dayIdx = maxExistingIdx + (i - currentDays);
@@ -931,21 +953,26 @@ export async function applyItineraryEdit(
             data: { itineraryId: tripId, dayIndex: dayIdx, estimatedCostVnd: 0 },
           });
 
-          // Tìm hoạt động mẫu cho ngày mới: 1 quán sáng, 1 tham quan chiều, 1 quán tối
+          // Các hoạt động gợi ý tham khảo cho ngày mới (chỉ lấy điểm ẩm thực và tham quan vừa tiền)
           const slots: Array<{ category: any; timeLabel: string; startTime: string }> = [
             { category: "RESTAURANT", timeLabel: "Ăn sáng", startTime: "08:00 - 09:00" },
-            { category: { in: ["ATTRACTION", "ACTIVITY"] }, timeLabel: "Tham quan", startTime: "10:00 - 12:00" },
+            { category: { in: ["ATTRACTION", "ACTIVITY"] }, timeLabel: "Tham quan", startTime: "09:30 - 11:30" },
             { category: "RESTAURANT", timeLabel: "Ăn trưa", startTime: "12:00 - 13:30" },
-            { category: { in: ["ATTRACTION", "ACTIVITY"] }, timeLabel: "Tham quan", startTime: "14:00 - 16:30" },
-            { category: "RESTAURANT", timeLabel: "Ăn tối", startTime: "18:00 - 19:30" },
+            { category: { in: ["ATTRACTION", "ACTIVITY"] }, timeLabel: "Trải nghiệm", startTime: "14:30 - 17:00" },
+            { category: "RESTAURANT", timeLabel: "Ăn tối", startTime: "18:30 - 20:00" },
           ];
 
           let order = 0;
           let dayCost = 0;
           for (const slot of slots) {
             const place = await prisma.place.findFirst({
-              where: { city: trip.city, category: slot.category, id: { notIn: [...usedPlaceIds] as string[] } },
-              orderBy: { rating: "desc" },
+              where: {
+                city: trip.city,
+                category: slot.category,
+                id: { notIn: [...usedPlaceIds] as string[] },
+                ...(slot.category === "RESTAURANT" ? { avgPriceVnd: { lte: 200000 } } : { avgPriceVnd: { lte: 300000 } }),
+              },
+              orderBy: [{ rating: "desc" }, { avgPriceVnd: "asc" }],
             });
             if (place) {
               await prisma.itineraryItem.create({
@@ -962,20 +989,23 @@ export async function applyItineraryEdit(
             }
           }
 
-          // Thêm khách sạn cuối ngày (lấy hotel hiện tại nếu có)
-          const existingHotel = allItems.find((it) => (it.category || it.place?.category) === "HOTEL");
-          if (existingHotel?.placeId) {
-            await prisma.itineraryItem.create({
-              data: {
-                itineraryDayId: newDay.id,
-                placeId: existingHotel.placeId,
-                order: order++,
-                startTime: "22:00",
-                estimatedCostVnd: existingHotel.estimatedCostVnd,
-                category: "HOTEL",
-                includedInPackage: true,
-              },
-            });
+          // CHỈ thêm khách sạn nếu ĐÂY KHÔNG PHẢI LÀ NGÀY CUỐI CÙNG (Tour N ngày thì chỉ có N-1 đêm khách sạn)
+          const isFinalDayOfTrip = i === newDays;
+          if (!isFinalDayOfTrip) {
+            const existingHotel = allItems.find((it) => (it.category || it.place?.category) === "HOTEL");
+            if (existingHotel?.placeId) {
+              await prisma.itineraryItem.create({
+                data: {
+                  itineraryDayId: newDay.id,
+                  placeId: existingHotel.placeId,
+                  order: order++,
+                  startTime: "22:00",
+                  estimatedCostVnd: 0, // Đã gồm trong phòng khách sạn chuyến đi
+                  category: "HOTEL",
+                  includedInPackage: true,
+                },
+              });
+            }
           }
 
           await prisma.itineraryDay.update({ where: { id: newDay.id }, data: { estimatedCostVnd: dayCost } });
@@ -990,24 +1020,47 @@ export async function applyItineraryEdit(
           applied: { ...action, newDays },
         };
       } else if (newDays < currentDays) {
-        // BỚT NGÀY: Xóa các ngày cuối
-        const daysToRemove = trip.itineraryDays
-          .sort((a, b) => b.dayIndex - a.dayIndex)
-          .slice(0, currentDays - newDays);
+        // BỚT NGÀY: Xóa ngày cụ thể (targetDay) hoặc các ngày cuối cùng
+        const sortedDays = [...trip.itineraryDays].sort((a, b) => a.dayIndex - b.dayIndex);
+        let daysToDelete: typeof sortedDays = [];
 
-        for (const dayToRemove of daysToRemove) {
-          // Xóa items trước (cascade sẽ lo, nhưng explicit cho rõ)
+        if (action.targetDay && sortedDays.some((d) => d.dayIndex === action.targetDay)) {
+          // Xóa chính xác ngày chỉ định (VD: xóa Ngày 3)
+          const target = sortedDays.find((d) => d.dayIndex === action.targetDay)!;
+          daysToDelete = [target];
+        } else {
+          // Xóa từ các ngày cuối cùng
+          daysToDelete = sortedDays.slice(newDays);
+        }
+
+        for (const dayToRemove of daysToDelete) {
           await prisma.itineraryItem.deleteMany({ where: { itineraryDayId: dayToRemove.id } });
           await prisma.itineraryDay.delete({ where: { id: dayToRemove.id } });
         }
 
-        await prisma.itinerary.update({ where: { id: tripId }, data: { days: newDays } });
+        // Đánh số lại thứ tự dayIndex (Re-index) liên tục 1..N
+        const remainingDays = await prisma.itineraryDay.findMany({
+          where: { itineraryId: tripId },
+          orderBy: { dayIndex: "asc" },
+        });
+
+        for (let idx = 0; idx < remainingDays.length; idx++) {
+          const expectedIndex = idx + 1;
+          if (remainingDays[idx].dayIndex !== expectedIndex) {
+            await prisma.itineraryDay.update({
+              where: { id: remainingDays[idx].id },
+              data: { dayIndex: expectedIndex },
+            });
+          }
+        }
+
+        await prisma.itinerary.update({ where: { id: tripId }, data: { days: remainingDays.length } });
         await recomputeDayCosts(tripId);
-        const removed = currentDays - newDays;
+        const deletedDayNames = daysToDelete.map((d) => `Ngày ${d.dayIndex}`).join(", ");
         return {
           ok: true,
-          message: `Đã bớt ${removed} ngày khỏi lịch trình (${currentDays} → ${newDays} ngày).`,
-          applied: { ...action, newDays },
+          message: `Đã xóa ${deletedDayNames} khỏi lịch trình. Lịch trình hiện tại còn ${remainingDays.length} ngày.`,
+          applied: { ...action, newDays: remainingDays.length },
         };
       } else {
         return { ok: true, message: `Lịch trình hiện tại đã có ${newDays} ngày rồi.`, applied: null };
@@ -1619,7 +1672,7 @@ export async function previewItineraryEdit(
       const currentDays = trip.itineraryDays.length;
       if (!newDays || newDays < 1) return { canApply: false, message: "Mình chưa đọc được số ngày mới. Ví dụ: \"đổi thành 3 ngày 2 đêm\" hoặc \"thêm 1 ngày nữa\".", summary: "Số ngày không hợp lệ", action };
       if (newDays > 14) return { canApply: false, message: "Hệ thống hỗ trợ tối đa 14 ngày cho mỗi chuyến đi.", summary: "Vượt giới hạn", action };
-      if (newDays === currentDays) return { canApply: false, message: `Lịch trình hiện tại đã có ${currentDays} ngày rồi.`, summary: "Không thay đổi", action };
+      if (newDays === currentDays && !action.targetDay) return { canApply: false, message: `Lịch trình hiện tại đã có ${currentDays} ngày rồi.`, summary: "Không thay đổi", action };
 
       if (newDays > currentDays) {
         const added = newDays - currentDays;
@@ -1631,15 +1684,21 @@ export async function previewItineraryEdit(
         };
       } else {
         const removed = currentDays - newDays;
-        const removedDays = trip.itineraryDays
-          .sort((a, b) => b.dayIndex - a.dayIndex)
-          .slice(0, removed)
-          .map((d) => `Ngày ${d.dayIndex}`);
+        let dayNotice = "";
+        if (action.targetDay && trip.itineraryDays.some((d) => d.dayIndex === action.targetDay)) {
+          dayNotice = `Ngày ${action.targetDay}`;
+        } else {
+          dayNotice = trip.itineraryDays
+            .sort((a, b) => b.dayIndex - a.dayIndex)
+            .slice(0, removed)
+            .map((d) => `Ngày ${d.dayIndex}`)
+            .join(", ");
+        }
         return {
           canApply: true,
-          message: `Tôi dự kiến **bớt ${removed} ngày** khỏi lịch trình (hiện tại ${currentDays} ngày → ${newDays} ngày ${newDays - 1} đêm). Sẽ xóa: ${removedDays.join(", ")} và toàn bộ hoạt động trong đó. Bạn có xác nhận không?`,
-          summary: `Bớt ${removed} ngày (${currentDays} → ${newDays} ngày)`,
-          action: { ...action, newDays },
+          message: `Tôi dự kiến **xóa ${dayNotice}** khỏi lịch trình (hiện tại ${currentDays} ngày → ${newDays} ngày). Toàn bộ hoạt động trong ngày này sẽ được xóa và các ngày sau sẽ tự động dồn lên. Bạn có xác nhận không?`,
+          summary: `Xóa ${dayNotice} (${currentDays} → ${newDays} ngày)`,
+          action: { ...action, newDays, targetDay: action.targetDay },
         };
       }
     }

@@ -560,6 +560,49 @@ export default function HomePage() {
     });
   };
 
+  const handleDeleteDay = (dayIndex: number) => {
+    setResult((prev) => {
+      if (!prev || prev.days.length <= 1) return prev;
+      const targetDay = prev.days.find((d) => d.dayIndex === dayIndex);
+      const remaining = prev.days
+        .filter((d) => d.dayIndex !== dayIndex)
+        .map((d, idx) => ({ ...d, dayIndex: idx + 1 }));
+
+      const newActivitiesCost = remaining.reduce((sum, d) => sum + (d.estimatedCostVnd || 0), 0);
+      const newTotalCost = newActivitiesCost + (prev.hotelCost || 0);
+      const targetBudget = prev.budgetSummary.totalBudgetVnd;
+      const isOver = newTotalCost > targetBudget;
+
+      const recalcedDays = recalcRoutes(remaining, remaining.map((d) => d.dayIndex));
+
+      // Đồng bộ lên server nếu có itineraryId
+      if (itineraryId) {
+        apiFetch(`/trips/${itineraryId}`, {
+          method: "PUT",
+          body: {
+            days: recalcedDays.length,
+            plan: toPlanPayload({ ...prev, days: recalcedDays }),
+          },
+        }).catch((e) => console.warn("Lỗi sync xóa ngày lên server:", e));
+      }
+
+      setNotice(`Đã xóa Ngày ${dayIndex} khỏi lịch trình. Lịch trình còn ${recalcedDays.length} ngày.`);
+      setTimeout(() => setNotice(null), 4000);
+
+      return {
+        ...prev,
+        days: recalcedDays,
+        activitiesCost: newActivitiesCost,
+        budgetSummary: {
+          ...prev.budgetSummary,
+          estimatedTotalCostVnd: newTotalCost,
+          isOverBudget: isOver,
+          overBudgetByVnd: isOver ? newTotalCost - targetBudget : 0,
+        },
+      };
+    });
+  };
+
   const handleDeleteActivity = (dayIndex: number, activityIndex: number) => {
     setResult((prev) => {
       if (!prev) return prev;
@@ -1594,8 +1637,12 @@ export default function HomePage() {
                   </h2>
                   {originalResult && (
                     <button
-                      onClick={handleResetOriginal}
-                      className="group inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-brand-300 hover:text-brand-600 hover:bg-brand-50/50 transition-all shadow-xs"
+                      onClick={() => {
+                        if (window.confirm("⚠️ BẠN CÓ CHẮC MUỐN KHÔI PHỤC?\n\nMọi thay đổi bạn đã chỉnh sửa (thêm/xóa điểm, đổi giờ, sửa ngày) sẽ được hoàn tác về bản kế hoạch ban đầu do AI tạo.")) {
+                          handleResetOriginal();
+                        }
+                      }}
+                      className="group inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-brand-300 hover:text-brand-600 hover:bg-brand-50/50 transition-all shadow-2xs"
                       title="Khôi phục về lịch trình gốc do AI sinh ban đầu"
                     >
                       <svg className="h-3 w-3 text-slate-400 group-hover:text-brand-600 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -1643,6 +1690,7 @@ export default function HomePage() {
                     city={result.intent.city}
                     onUpdateActivity={handleUpdateActivity}
                     onDeleteActivity={handleDeleteActivity}
+                    onDeleteDay={handleDeleteDay}
                     onAddActivity={handleAddActivity}
                     onReorderActivities={handleReorderActivities}
                 onMoveActivityToDay={handleMoveActivityToDay}
