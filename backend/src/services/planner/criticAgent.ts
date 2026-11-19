@@ -96,7 +96,7 @@ Trả về JSON:
 }`;
 
   try {
-    const raw = await callLLMForJSON<any>(prompt);
+    const raw = await callLLMForJSON<any>(prompt, { maxTokens: 900, temperature: 0.1 });
 
     // Schema hardening: normalize each issue
     const validTypes = new Set([

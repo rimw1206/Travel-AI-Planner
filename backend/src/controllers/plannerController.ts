@@ -17,6 +17,13 @@ import {
   formatItinerarySnapshot,
   isIncompleteTemporalMessage,
   normalized,
+  hasExplicitEditRequest,
+  parseVnd,
+  peopleFrom,
+  isAdditivePeopleRequest,
+  daysFromDuration,
+  isAdditiveDaysRequest,
+  isRemoveDaysRequest,
 } from "../services/itineraryEditor";
 import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middleware/auth";
 import { cityFromMessage, detectAnyCityCandidate } from "../services/planner/intentAgent";
@@ -676,7 +683,48 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
       const intentHistory = pendingAction?.action
         ? [...history.slice(-4), { role: "system", content: `ĐỀ XUẤT ĐANG CHỜ: ${pendingAction.action} | hoạt động: ${pendingAction.target || "không rõ"} | ngày: ${pendingAction.dayIndex || "không rõ"}.` }]
         : history;
-      const action = await classifyEditIntent(effectiveMessage, intentHistory, itinerarySnapshot);
+      let action = await classifyEditIntent(effectiveMessage, intentHistory, itinerarySnapshot);
+      // Các scalar mà người dùng đã nêu rõ là dữ liệu có cấu trúc, không phải
+      // chỗ để model suy đoán. LLM vẫn quyết định phần còn lại của ý định.
+      const directPeople = peopleFrom(message || "");
+      const directBudget = parseVnd(message || "");
+      const userRequestedEdit = hasExplicitEditRequest(message || "");
+      const msgNorm = normalized(message || "");
+
+      // Fix Bug 2: "thêm 1 người nữa" → additive (currentPeople + 1), không phải absolute (1)
+      if (userRequestedEdit && directPeople && /\b(?:nguoi|khach)\b/i.test(msgNorm)) {
+        if (isAdditivePeopleRequest(message || "")) {
+          action = { action: "ADJUST_PEOPLE", newPeople: trip.people + directPeople, confidence: 1 };
+        } else {
+          action = { action: "ADJUST_PEOPLE", newPeople: directPeople, confidence: 1 };
+        }
+      } else if (userRequestedEdit && directBudget && /(?:ngan sach|budget|han muc|chi phi)/i.test(msgNorm)) {
+        action = { action: "ADJUST_BUDGET", newBudgetVnd: directBudget, confidence: 1 };
+      }
+
+      // Fix Bug 3: "thêm 1 ngày nữa", "đổi thành 3 ngày 2 đêm", "bớt ngày cuối"
+      if (userRequestedEdit && /\b(?:ngay|dem)\b/i.test(msgNorm) && !/\b(?:nguoi|khach)\b/i.test(msgNorm)) {
+        const currentDays = trip.itineraryDays.length || trip.days;
+        if (isAdditiveDaysRequest(message || "")) {
+          const addDays = daysFromDuration(message || "") || 1;
+          action = { action: "ADJUST_DAYS", newDays: currentDays + addDays, confidence: 1 };
+        } else if (isRemoveDaysRequest(message || "")) {
+          const removeDays = daysFromDuration(message || "") || 1;
+          action = { action: "ADJUST_DAYS", newDays: Math.max(1, currentDays - removeDays), confidence: 1 };
+        } else if (/(?:doi|chuyen|thanh|sang)\s+\d+\s*ngay/.test(msgNorm)) {
+          const days = daysFromDuration(message || "");
+          if (days) action = { action: "ADJUST_DAYS", newDays: days, confidence: 1 };
+        }
+      }
+
+      // Nếu LLM cũng trả ADJUST_PEOPLE additive nhưng không tính cộng → sửa lại
+      if (action.action === "ADJUST_PEOPLE" && isAdditivePeopleRequest(message || "") && directPeople) {
+        // LLM có thể đã tính đúng (newPeople > directPeople) hoặc sai (newPeople === directPeople)
+        if (action.newPeople === directPeople && directPeople < trip.people) {
+          action.newPeople = trip.people + directPeople;
+        }
+      }
+
       const hasPending = !!pendingAction?.action;
       const isPendingFollowUp = hasPending && /(?:thay|doi|thoi|a thoi|re hon|dat|mac|khac|bot|giam|khong lay|mon khac|quan khac)/i.test(normalized(message || ""));
 
@@ -688,11 +736,20 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         action.dayIndex = pendingAction.dayIndex;
         action.usePendingTarget = true;
       }
+      // Câu hỏi có thể được LLM suy luận/trả lời, nhưng không được cấp quyền
+      // thực hiện một mutation nếu người dùng chưa yêu cầu chỉnh sửa trực tiếp.
+      const mutatesItinerary = ["ADD", "REMOVE", "REPLACE", "ADJUST_TIME", "ADJUST_PEOPLE", "ADJUST_DAYS", "ADJUST_BUDGET", "REOPTIMIZE_ROUTE"].includes(action.action);
+      if (mutatesItinerary && !hasExplicitEditRequest(message || "")) {
+        const response = await chatWithContext(message, history, { itineraryId });
+        return res.json({
+          data: { response, intent: { action: "NONE" }, applied: false, requiresConfirmation: false, pendingAction: null, timestamp: new Date().toISOString() },
+        });
+      }
       // LLM có thể trả JSON đúng cú pháp nhưng nêu một địa điểm không liên quan.
       // Không có bằng chứng trong câu người dùng (hoặc tham chiếu pending rõ ràng)
       // thì dừng để hỏi lại, tuyệt đối không chọn đại từ cơ sở dữ liệu.
-      const mutatesItinerary = ["ADD", "REMOVE", "REPLACE", "ADJUST_TIME"].includes(action.action);
-      if (mutatesItinerary && !action.usePendingTarget && !hasUserGrounding(message || "", hasPending, action.target, action.replacement)) {
+      const requiresEntityGrounding = ["ADD", "REMOVE", "REPLACE", "ADJUST_TIME"].includes(action.action);
+      if (requiresEntityGrounding && !action.usePendingTarget && !hasUserGrounding(message || "", hasPending, action.target, action.replacement)) {
         return res.json({
           data: {
             response: "Mình chưa xác định chắc hoạt động/địa điểm bạn muốn chỉnh. Bạn nêu rõ tên điểm đến hoặc trả lời theo đề xuất ngay trước đó giúp mình nhé.",

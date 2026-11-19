@@ -32,6 +32,15 @@ function sanitizePromptForLLM(prompt: string): string {
  * treo mãi (đã gặp thực tế: 300s không phản hồi).
  */
 const LLM_TIMEOUT_MS = parseInt(process.env.LLM_TIMEOUT_MS || "120000", 10);
+const VLLM_SYSTEM_PROMPT = `Bạn là thành phần suy luận cho ứng dụng lập lịch du lịch.
+Tuân thủ chính xác yêu cầu đầu ra trong tin nhắn người dùng. Không bịa dữ kiện hay hành động.
+Nếu được yêu cầu JSON, chỉ trả JSON hợp lệ, không markdown hay diễn giải.`;
+
+export interface LLMCallOptions {
+  /** Giới hạn đầu ra theo tác vụ để tránh một parser JSON sinh hàng nghìn token. */
+  maxTokens?: number;
+  temperature?: number;
+}
 
 // Dynamic import vì @gradio/client có thể chưa cài
 let gradioClient: any = null;
@@ -42,7 +51,7 @@ function isVllmUrl(url: string): boolean {
   return url.includes("trycloudflare.com") || (!url.includes("gradio.live") && !url.includes("hf.space"));
 }
 
-async function callVLLM(prompt: string): Promise<string> {
+async function callVLLM(prompt: string, options: LLMCallOptions = {}): Promise<string> {
   const baseUrl = COLAB_URL.replace(/\/+$/, "");
   const endpoint = `${baseUrl}/v1/chat/completions`;
   const modelName = process.env.COLAB_MODEL_NAME || "Qwen/Qwen2.5-3B-Instruct";
@@ -54,9 +63,14 @@ async function callVLLM(prompt: string): Promise<string> {
     },
     body: JSON.stringify({
       model: modelName,
-      messages: [{ role: "user", content: prompt }],
-      temperature: 0.3,
-      max_tokens: 4096,
+      // Qwen Instruct xử lý chỉ dẫn ổn định hơn khi ràng buộc đầu ra nằm ở
+      // system message thay vì một khối user prompt rất dài.
+      messages: [
+        { role: "system", content: VLLM_SYSTEM_PROMPT },
+        { role: "user", content: prompt },
+      ],
+      temperature: options.temperature ?? 0.2,
+      max_tokens: options.maxTokens ?? 900,
     }),
     signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
   });
@@ -122,14 +136,14 @@ function getGeminiModel() {
  * Gửi prompt tới LLM (Colab Qwen qua vLLM / Gradio, hoặc Gemini fallback).
  * Trả về chuỗi text thuần.
  */
-export async function callLLM(prompt: string): Promise<string> {
+export async function callLLM(prompt: string, options: LLMCallOptions = {}): Promise<string> {
   const safePrompt = sanitizePromptForLLM(prompt);
 
   // 1. Thử Colab (vLLM qua Cloudflare Tunnel hoặc Gradio)
   if (COLAB_URL && Date.now() >= colabFailUntil) {
     if (isVllmUrl(COLAB_URL)) {
       try {
-        const text = await callVLLM(safePrompt);
+        const text = await callVLLM(safePrompt, options);
         return text;
       } catch (err: any) {
         colabFailUntil = Date.now() + COLAB_COOLDOWN_MS;
@@ -175,8 +189,8 @@ export async function callLLM(prompt: string): Promise<string> {
  * Gửi prompt và parse JSON từ response.
  * LLM có thể bọc JSON trong ```json ... ```, hàm này tự xử lý.
  */
-export async function callLLMForJSON<T = any>(prompt: string): Promise<T> {
-  const raw = await callLLM(prompt);
+export async function callLLMForJSON<T = any>(prompt: string, options: LLMCallOptions = {}): Promise<T> {
+  const raw = await callLLM(prompt, options);
 
   // Bóc JSON ra khỏi markdown code block (nếu có)
   let jsonStr = raw.trim();

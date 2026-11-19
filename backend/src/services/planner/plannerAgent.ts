@@ -193,7 +193,7 @@ ${expectedDaysSkeleton}
 }`;
 
   try {
-    return await callLLMForJSON<LLMResponse>(prompt);
+    return await callLLMForJSON<LLMResponse>(prompt, { maxTokens: 2200, temperature: 0.2 });
   } catch (err: any) {
     console.error(`❌ [PlannerAgent] Lỗi gọi LLM hoặc parse JSON: ${err?.message}`);
     return { title: `Chuyến đi ${intent.city}`, days: [] };

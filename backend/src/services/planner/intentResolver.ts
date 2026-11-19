@@ -252,7 +252,7 @@ Hãy viết một lời tư vấn ngắn gọn, ấm áp và chuyên nghiệp (k
 - Khuyên du khách nên chọn 1 điểm đến và số ngày cốt lõi để chuyến đi có chiều sâu và thảnh thơi nhất.
 CHỈ trả về lời tư vấn dạng văn bản thuần, không dùng Markdown tiêu đề, không xưng hô rườm rà.`;
 
-    const advice = await callLLM(prompt);
+    const advice = await callLLM(prompt, { maxTokens: 350, temperature: 0.3 });
     if (advice && advice.trim().length >= 25) {
       return advice.trim().replace(/^["']|["']$/g, "");
     }

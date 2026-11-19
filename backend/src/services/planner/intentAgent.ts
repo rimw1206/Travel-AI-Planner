@@ -332,7 +332,7 @@ Câu: "${message}"
 
   let raw: any = {};
   try {
-    raw = await callLLMForJSON(prompt);
+    raw = await callLLMForJSON(prompt, { maxTokens: 650, temperature: 0.1 });
   } catch (e: any) {
     console.error(`❌ [IntentAgent] LLM không phản hồi (${e?.message}) → Dùng smart fallback`);
   }

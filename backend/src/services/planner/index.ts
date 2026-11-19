@@ -265,7 +265,11 @@ export async function chatWithContext(
       city = trip.city;
       const dayLines = trip.itineraryDays.map((d) =>
         `  Ngày ${d.dayIndex}: ${d.items
-          .map((it) => it.place?.name || it.title || "?")
+          .map((it) => {
+            const name = it.place?.name || it.title || "?";
+            const cost = it.includedInPackage ? "bao gồm" : (it.estimatedCostVnd ? `~${it.estimatedCostVnd.toLocaleString()}đ` : "miễn phí");
+            return `${name} (${cost})`;
+          })
           .join(" → ")}`
       );
       tripCtx = `Lịch trình đang mở "${trip.title}" (${trip.city}, ${trip.days} ngày, ${trip.people} người, tổng ${trip.totalBudgetVnd ?? 0}đ):\n${dayLines.join("\n")}`;
@@ -291,6 +295,7 @@ QUY TẮC TRẢ LỜI:
 - Nếu không biết chắc một dữ kiện, nói rõ điều đó thay vì suy đoán.
 - Chỉ khi khách yêu cầu thêm/xóa/thay/đổi lịch trình thì mới đề nghị thao tác; không tự tạo thay đổi.
 - Khi nhắc địa điểm, CHỈ dùng danh sách bên dưới; không bịa địa điểm, không tự tính khoảng cách.
+- Khi khách hỏi về chi phí, giá cả, hoạt động đắt nhất/rẻ nhất: TRA CỨU DỮ LIỆU LỊCH TRÌNH ở trên, so sánh các con số chi phí (~Xđ) rồi trả lời chính xác. KHÔNG tự bịa giá.
 
 ${tripCtx ? tripCtx + "\n\n" : ""}Địa điểm trong dữ liệu${city ? ` (${city})` : ""}:
 ${ctx || "(chưa có dữ liệu)"}
@@ -299,7 +304,7 @@ ${transcript ? `Lịch sử hội thoại:\n${transcript}\n\n` : ""}Khách: ${me
 
   let reply: string;
   try {
-    reply = await callLLM(prompt);
+    reply = await callLLM(prompt, { maxTokens: 500, temperature: 0.3 });
 
     // Xử lý nếu mô hình trên Colab trả về JSON dạng { "suggestions": [...] } thay vì văn bản tự nhiên
     const trimmed = reply.trim();

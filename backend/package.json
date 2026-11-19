@@ -17,7 +17,8 @@
     "seed": "tsx src/scripts/seed.ts",
     "fetch:dalat": "python -X utf8 src/scripts/fetch_vietmap_places.py da_lat",
     "fetch:danang": "python -X utf8 src/scripts/fetch_vietmap_places.py da_nang",
-    "seed:all": "npm run fetch:dalat && npm run fetch:danang && npm run seed"
+    "seed:all": "npm run fetch:dalat && npm run fetch:danang && npm run seed",
+    "benchmark:llm": "tsx src/scripts/benchmarkLlm.ts"
   },
   "dependencies": {
     "@google/genai": "^0.3.0",
