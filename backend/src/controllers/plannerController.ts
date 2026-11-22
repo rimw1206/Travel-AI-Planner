@@ -729,8 +729,8 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         });
       }
 
-      // action === NONE → LLM trả lời/hỏi lại theo đúng ngữ cảnh hội thoại.
-      const response = await chatWithContext(message, history, { itineraryId });
+      // action === NONE → LLM trả lời/hỏi lại theo đúng ngữ cảnh hội thoại (tuyệt đối không chỉnh sửa lịch trình).
+      const response = await chatWithContext(message, history, { itineraryId, searchCriteria: action.searchCriteria });
       return res.json({
         data: {
           response,

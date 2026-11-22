@@ -29,8 +29,28 @@ export type PlaceCategory = "HOTEL" | "RESTAURANT" | "ATTRACTION" | "ACTIVITY";
 export type EditScope = "ALL_TRIP" | "SINGLE_DAY" | "SINGLE_SLOT";
 export type TimeSlot = "MORNING" | "NOON" | "AFTERNOON" | "EVENING" | "NIGHT";
 
+export interface PlaceSearchCriteria {
+  category?: PlaceCategory;
+  query?: string;
+  excludeKeywords?: string[];
+  preferredKeywords?: string[];
+  tags?: string[];
+  timeSlot?: TimeSlot;
+  maxPriceVnd?: number;
+  minPriceVnd?: number;
+  isFree?: boolean;
+  priceLevel?: number;
+  minRating?: number;
+  nearPlaceName?: string;
+  nearItemId?: string;
+  maxDistanceKm?: number;
+  sortBy?: "PRICE_ASC" | "PRICE_DESC" | "RATING_DESC" | "DISTANCE_ASC";
+}
+
 export interface EditAction {
   action: EditActionType;
+  /** Bộ tiêu chí tìm kiếm/truy xuất do Agent quyết định */
+  searchCriteria?: PlaceSearchCriteria;
   /** ID chính xác của ItineraryItem trong DB nếu Agent đã chỉ định qua Tool Call (O(1) exact lookup) */
   targetItemId?: string;
   /** Từ/cụm chỉ hoạt động cần sửa (VD: "quán ăn trưa", "cafe", "bất kỳ", "khách sạn"). */
@@ -99,7 +119,7 @@ export function normalized(text: string): string {
   return s;
 }
 
-/** Kiểm tra câu nói có phải là câu hỏi / thắc mắc thông tin thuần túy (không phải lệnh sửa lịch trình). */
+/** Kiểm tra câu nói có phải là câu hỏi / thắc mắc thông tin / yêu cầu tư vấn thuần túy (không phải lệnh sửa lịch trình). */
 export function isPureQuestionOrInquiry(msg: string, reason?: string): boolean {
   const norm = normalized(msg);
 
@@ -107,7 +127,10 @@ export function isPureQuestionOrInquiry(msg: string, reason?: string): boolean {
   const hasExplicitCommand =
     /\b(them|bot|xoa|huy|doi|thay|the|chuyen sang)\s+(\d+|quan|mon|ngay|nguoi|khach san|diem)\b/.test(norm) ||
     /\b(them\s+\d+\s*(nguoi|ngay|tr|trieu|k|vnd))\b/.test(norm) ||
-    /\b(bot\s+\d+\s*(nguoi|ngay|tr|trieu|k|vnd))\b/.test(norm);
+    /\b(bot\s+\d+\s*(nguoi|ngay|tr|trieu|k|vnd))\b/.test(norm) ||
+    /\b(them\s+[a-z0-9\s]+\s+vao\s+(ngay|toi|sang|trua|chieu|dem))\b/.test(norm) ||
+    /\b(doi\s+[a-z0-9\s]+\s+(thanh|sang))\b/.test(norm) ||
+    /\b(thay\s+[a-z0-9\s]+\s+(thanh|bang|sang))\b/.test(norm);
 
   // Nếu là câu hỏi nguyên nhân ("sao lại bớt", "tại sao bị cắt ngày", "sao lại xóa"), vẫn là question!
   const isQuestioningReason = /\b(sao lai|tai sao|vi sao|sao luc dau|sao bi|bi cat|bi xoa)\b/.test(norm);
@@ -115,23 +138,28 @@ export function isPureQuestionOrInquiry(msg: string, reason?: string): boolean {
     return false;
   }
 
-  // 1. Bắt đầu bằng các từ để hỏi:
-  if (/^(cai nao|quan nao|diem nao|cho nao|mon nao|hoat dong nao|noi nao|o dau|sao|tai sao|vi sao|sao lai|sao luc dau|co phai|co nen|the nao|ra sao|la sao|bao nhieu|gia bao nhieu|bao xa|khi nao|may gio)\b/.test(norm)) {
+  // 1. Bắt đầu bằng các từ để hỏi hoặc yêu cầu tư vấn / tìm kiếm:
+  if (/^(cai nao|quan nao|diem nao|cho nao|mon nao|hoat dong nao|noi nao|o dau|sao|tai sao|vi sao|sao lai|sao luc dau|co phai|co nen|the nao|ra sao|la sao|bao nhieu|gia bao nhieu|bao xa|khi nao|may gio|co quan|co diem|co cho|co hoat dong|co mon|co gi|goi y|tu van|cho minh hoi|cho hoi|tim giup|gioi thieu|tim quan|tim diem|muon tim|o day co)\b/.test(norm)) {
     return true;
   }
 
-  // 2. Chứa từ khóa hỏi thông tin, chi phí, so sánh:
-  if (/\b(dat nhat|mac nhat|re nhat|cao nhat|thap nhat|noi tieng|la sao|the nao|ra sao|bao xa|co gi|gia bao nhieu|ton bao nhieu|bao nhieu tien|chi phi|tai sao|sao lai|sao bi|bi cat ngay|bi cat)\b/.test(norm)) {
+  // 2. Chứa từ khóa hỏi thông tin, chi phí, so sánh, tư vấn:
+  if (/\b(dat nhat|mac nhat|re nhat|cao nhat|thap nhat|noi tieng|la sao|the nao|ra sao|bao xa|co gi|gia bao nhieu|ton bao nhieu|bao nhieu tien|chi phi|tai sao|sao lai|sao bi|bi cat ngay|bi cat|co quan nao|co cho nao|co diem nao|goi y|tu van|gioi thieu|tim giup|quan nao ngon|quan nao re|cho nao dep|di dau|an gi|choi gi|khong biet co|co.*khong|duoi \d+|gia duoi|duoi \d+k)\b/.test(norm)) {
     return true;
   }
 
   // 3. Kết thúc bằng dấu hỏi hoặc từ nghi vấn:
-  if (norm.endsWith("?") || /\b(ha|nhi|sao|chu|vay)\b$/.test(norm)) {
+  if (norm.endsWith("?") || /\b(ha|nhi|sao|chu|vay|khong|chua)\b$/.test(norm)) {
     return true;
   }
 
-  // 4. Lý do của LLM phản ánh khách chỉ đang hỏi/tìm hiểu:
-  if (reason && /\b(muon biet|hoi|thac mac|tim hieu|so sanh|tra cuu|giai thich)\b/i.test(normalized(reason))) {
+  // 4. Lý do của LLM phản ánh khách chỉ đang hỏi/tìm hiểu/tư vấn:
+  if (reason && /\b(muon biet|hoi|thac mac|tim hieu|so sanh|tra cuu|giai thich|tu van|goi y|tim kiem|kham pha)\b/i.test(normalized(reason))) {
+    return true;
+  }
+
+  // 5. Nếu không có lệnh hành động sửa lịch trình cụ thể mà chỉ có từ hỏi/tìm kiếm:
+  if (/\b(tu van|goi y|tim giup|gioi thieu|co gi|co quan)\b/.test(norm)) {
     return true;
   }
 
@@ -154,6 +182,307 @@ export function isGenericCategoryOrTerm(term: string): boolean {
   }
   const stripped = norm.replace(/\b(di|uong|an|quan|tiem|mon|cho|diem|thanh|sang|khac|bat ky|nao|chua|co|muon|ngay|dem)\b/g, "").trim();
   return stripped.length < 3;
+}
+
+/** Trích xuất và giải mã bộ tiêu chí tìm kiếm linh hoạt từ Tool Call của Agent hoặc câu nói người dùng. */
+export function parseSearchCriteria(rawCriteria: any, message: string): PlaceSearchCriteria {
+  const norm = normalized(message);
+  const criteria: PlaceSearchCriteria = {};
+
+  // 1. Category
+  const allowedCats: PlaceCategory[] = ["HOTEL", "RESTAURANT", "ATTRACTION", "ACTIVITY"];
+  if (rawCriteria?.category && allowedCats.includes(rawCriteria.category)) {
+    criteria.category = rawCriteria.category;
+  } else {
+    if (/\b(quan an|an trua|an toi|an sang|an uong|quan nuoc|cafe|ca phe|tra sua|do uong|mon an|quan nuong|lau|chay|hai san|com|pho|bun)\b/.test(norm)) {
+      criteria.category = "RESTAURANT";
+    } else if (/\b(khach san|homestay|resort|nha nghi|cho o|luu tru)\b/.test(norm)) {
+      criteria.category = "HOTEL";
+    } else if (/\b(cho dem|cong vien|bao tang|thac|chua|nha tho|ho|doi|view|ngam canh|check in|quang truong)\b/.test(norm)) {
+      criteria.category = "ATTRACTION";
+    } else if (/\b(lan bien|cheo sup|cam trai|trekking|ve|tour|tro choi|giai tri)\b/.test(norm)) {
+      criteria.category = "ACTIVITY";
+    }
+  }
+
+  // 2. Query
+  if (typeof rawCriteria?.query === "string" && rawCriteria.query.trim()) {
+    criteria.query = rawCriteria.query.trim();
+  }
+
+  // 3. Price Ceiling: maxPriceVnd
+  if (typeof rawCriteria?.maxPriceVnd === "number" && rawCriteria.maxPriceVnd > 0) {
+    criteria.maxPriceVnd = Math.round(rawCriteria.maxPriceVnd);
+  } else {
+    const mMax = norm.match(/(?:duoi|toi da|<|tam|khoang|khong qua|it hon)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|ng|tr|trieu|vnd|d|dong)?(?:\s*tro xuong|\s*do lai)?/i);
+    if (mMax) {
+      let val = parseFloat(mMax[1].replace(",", "."));
+      const unit = (mMax[2] || "").toLowerCase();
+      if (unit === "tr" || unit === "trieu") val *= 1000000;
+      else if (unit === "k" || unit === "nghin" || unit === "ngan" || unit === "ng" || val < 1000) val *= 1000;
+      if (val > 0) criteria.maxPriceVnd = Math.round(val);
+    }
+  }
+
+  // 4. Price Floor: minPriceVnd
+  if (typeof rawCriteria?.minPriceVnd === "number" && rawCriteria.minPriceVnd > 0) {
+    criteria.minPriceVnd = Math.round(rawCriteria.minPriceVnd);
+  } else {
+    // Chỉ bắt giá khi có đơn vị tiền tệ hoặc không bị nhầm với số sao/số người/số ngày
+    const mMin = norm.match(/(?:tren|tu|>|it nhat|toi thieu)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|ng|tr|trieu|vnd|d|dong)(?:\s*tro len)?/i);
+    if (mMin) {
+      let val = parseFloat(mMin[1].replace(",", "."));
+      const unit = (mMin[2] || "").toLowerCase();
+      if (unit === "tr" || unit === "trieu") val *= 1000000;
+      else if (unit === "k" || unit === "nghin" || unit === "ngan" || unit === "ng") val *= 1000;
+      if (val > 0) criteria.minPriceVnd = Math.round(val);
+    }
+  }
+
+  // 5. Free
+  if (rawCriteria?.isFree === true || /\b(mien phi|free|khong ton tien|khong mat tien|khong mat ve|0d|0 dong)\b/.test(norm)) {
+    criteria.isFree = true;
+    criteria.maxPriceVnd = 0;
+  }
+
+  // 6. Rating: minRating
+  if (typeof rawCriteria?.minRating === "number" && rawCriteria.minRating > 0) {
+    criteria.minRating = Math.min(5, Math.max(1, rawCriteria.minRating));
+  } else {
+    const mRating = norm.match(/(?:tren|tu|danh gia|rating)\s*(\d(?:[.,]\d)?)\s*(?:sao|\*)/i);
+    if (mRating) {
+      criteria.minRating = parseFloat(mRating[1].replace(",", "."));
+    }
+  }
+
+  // 7. Location: nearPlaceName
+  if (typeof rawCriteria?.nearPlaceName === "string" && rawCriteria.nearPlaceName.trim()) {
+    criteria.nearPlaceName = rawCriteria.nearPlaceName.trim();
+  } else {
+    const mNear = norm.match(/(?:gan|canh|sat|khu vuc|quanh|o gan|o quanh)\s+([a-z0-9\s]{2,25}?)(?:\s+(?:duoi|tam|khoang|gia|re|rating|sao|view|ngon|re nhat|[.,!?]|$))/i);
+    if (mNear) {
+      const landmark = mNear[1].trim();
+      const isInvalidLandmark = /^(day|do|dau|diem nao|quan nao|cho nao|mon nao|khach san nao|cai nao|noi nao)\b/.test(landmark);
+      if (!isInvalidLandmark && !isGenericCategoryOrTerm(landmark) && landmark.length >= 3) {
+        criteria.nearPlaceName = landmark;
+      }
+    }
+  }
+
+  // 8. Distance: maxDistanceKm
+  if (typeof rawCriteria?.maxDistanceKm === "number" && rawCriteria.maxDistanceKm > 0) {
+    criteria.maxDistanceKm = rawCriteria.maxDistanceKm;
+  } else {
+    const mDist = norm.match(/(?:trong vong|ban kinh|khoang|tam)\s*(\d+(?:[.,]\d+)?)\s*(?:km|cay|kilomet)/i);
+    if (mDist) {
+      criteria.maxDistanceKm = parseFloat(mDist[1].replace(",", "."));
+    }
+  }
+
+  // 9. Tags & Keywords
+  const tags: string[] = [];
+  if (Array.isArray(rawCriteria?.tags)) tags.push(...rawCriteria.tags.map(String));
+  if (Array.isArray(rawCriteria?.preferredKeywords)) tags.push(...rawCriteria.preferredKeywords.map(String));
+
+  const tagPatterns: Array<[RegExp, string]> = [
+    [/\b(chay|an chay|com chay)\b/, "ẩm thực chay"],
+    [/\b(lau)\b/, "lẩu"],
+    [/\b(nuong|bbq)\b/, "nướng"],
+    [/\b(hai san)\b/, "hải sản"],
+    [/\b(cafe|ca phe)\b/, "cà phê"],
+    [/\b(view ho|gan ho)\b/, "view hồ"],
+    [/\b(view dep|ngam canh|hoang hon)\b/, "view đẹp"],
+    [/\b(cho dem)\b/, "chợ đêm"],
+    [/\b(check in|song ao)\b/, "chụp ảnh"],
+    [/\b(yen tinh|chill)\b/, "yên tĩnh"],
+  ];
+  for (const [pattern, tag] of tagPatterns) {
+    if (pattern.test(norm) && !tags.includes(tag)) {
+      tags.push(tag);
+    }
+  }
+  if (tags.length) criteria.tags = tags;
+
+  // 10. Exclude Keywords
+  if (Array.isArray(rawCriteria?.excludeKeywords)) {
+    criteria.excludeKeywords = rawCriteria.excludeKeywords.map(String);
+  }
+
+  // 11. TimeSlot
+  const timeSlots: TimeSlot[] = ["MORNING", "NOON", "AFTERNOON", "EVENING", "NIGHT"];
+  if (rawCriteria?.timeSlot && timeSlots.includes(rawCriteria.timeSlot)) {
+    criteria.timeSlot = rawCriteria.timeSlot;
+  } else {
+    if (/\b(sang|an sang|breakfast)\b/.test(norm)) criteria.timeSlot = "MORNING";
+    else if (/\b(trua|an trua|lunch)\b/.test(norm)) criteria.timeSlot = "NOON";
+    else if (/\b(chieu|xe|snack)\b/.test(norm)) criteria.timeSlot = "AFTERNOON";
+    else if (/\b(toi|dinner|night|dem)\b/.test(norm)) criteria.timeSlot = "EVENING";
+  }
+
+  // 12. SortBy
+  if (["PRICE_ASC", "PRICE_DESC", "RATING_DESC", "DISTANCE_ASC"].includes(rawCriteria?.sortBy)) {
+    criteria.sortBy = rawCriteria.sortBy;
+  } else {
+    if (/\b(re nhat|gia thap nhat|tiet kiem nhat|re hon|it ton nhat)\b/.test(norm)) {
+      criteria.sortBy = "PRICE_ASC";
+    } else if (/\b(gan nhat|tien duong nhat|gan day)\b/.test(norm)) {
+      criteria.sortBy = "DISTANCE_ASC";
+    } else if (/\b(tot nhat|ngon nhat|danh gia cao|rating cao|hot nhat)\b/.test(norm)) {
+      criteria.sortBy = "RATING_DESC";
+    } else if (/\b(dat nhat|cao cap nhat|sang trong nhat)\b/.test(norm)) {
+      criteria.sortBy = "PRICE_DESC";
+    }
+  }
+
+  return criteria;
+}
+
+/**
+ * Retrieval Engine — Truy xuất địa điểm thực tế từ Database dựa trên tiêu chí do Agent quyết định.
+ * Hỗ trợ lọc theo giá (max/min/free), vị trí/khoảng cách (Haversine), rating, danh mục, tags.
+ */
+export async function retrievePlaces(
+  city: string,
+  criteria?: PlaceSearchCriteria,
+  options?: {
+    excludeIds?: string[];
+    referenceCoordinates?: { latitude: number; longitude: number } | null;
+    take?: number;
+  }
+): Promise<Array<any>> {
+  const takeCount = options?.take || 20;
+  const where: any = { city };
+
+  if (options?.excludeIds && options.excludeIds.length > 0) {
+    where.id = { notIn: options.excludeIds };
+  }
+
+  if (criteria?.category) {
+    where.category = criteria.category;
+  }
+
+  // Lọc giá cả linh hoạt
+  if (criteria?.isFree) {
+    where.OR = [
+      { avgPriceVnd: { lte: 0 } },
+      { avgPriceVnd: null, entryFee: 0 },
+    ];
+  } else {
+    const priceCond: any = {};
+    if (typeof criteria?.maxPriceVnd === "number") {
+      priceCond.lte = criteria.maxPriceVnd;
+    }
+    if (typeof criteria?.minPriceVnd === "number") {
+      priceCond.gte = criteria.minPriceVnd;
+    }
+    if (Object.keys(priceCond).length > 0) {
+      where.avgPriceVnd = priceCond;
+    }
+  }
+
+  // Lọc đánh giá sao
+  if (typeof criteria?.minRating === "number") {
+    where.rating = { gte: criteria.minRating };
+  }
+
+  // Lọc phân hạng giá
+  if (typeof criteria?.priceLevel === "number") {
+    where.priceLevel = criteria.priceLevel;
+  }
+
+  let candidates = await prisma.place.findMany({
+    where,
+    take: 100, // Lấy pool lớn để xếp hạng và tính khoảng cách
+  });
+
+  // Tọa độ tham chiếu để tính khoảng cách
+  let refCoords: { latitude: number; longitude: number } | null = options?.referenceCoordinates || null;
+  if (!refCoords && criteria?.nearPlaceName) {
+    const landmark = await prisma.place.findFirst({
+      where: {
+        city,
+        name: { contains: criteria.nearPlaceName, mode: "insensitive" },
+        latitude: { not: null },
+        longitude: { not: null },
+      },
+      select: { latitude: true, longitude: true, name: true },
+    });
+    if (landmark?.latitude && landmark?.longitude) {
+      refCoords = { latitude: landmark.latitude, longitude: landmark.longitude };
+    }
+  }
+
+  // Tính khoảng cách Haversine cho từng địa điểm
+  let scored = candidates.map((p) => {
+    let distanceKm: number | undefined = undefined;
+    if (refCoords && p.latitude && p.longitude) {
+      const d = haversineKm(refCoords.latitude, refCoords.longitude, p.latitude, p.longitude);
+      distanceKm = Math.round(d * 10) / 10;
+    }
+    return { ...p, distanceKm };
+  });
+
+  // Lọc theo bán kính tối đa nếu có yêu cầu
+  if (typeof criteria?.maxDistanceKm === "number" && refCoords) {
+    const maxDist = criteria.maxDistanceKm;
+    const withinRadius = scored.filter((p) => p.distanceKm !== undefined && p.distanceKm <= maxDist);
+    if (withinRadius.length > 0) scored = withinRadius;
+  }
+
+  // Loại trừ từ khóa do Agent chỉ định
+  if (criteria?.excludeKeywords && criteria.excludeKeywords.length > 0) {
+    const excludes = criteria.excludeKeywords.map((k) => normalized(k)).filter(Boolean);
+    if (excludes.length > 0) {
+      const nonExcluded = scored.filter((p) => {
+        const pNorm = normalized(p.name);
+        return !excludes.some((ex) => pNorm.includes(ex));
+      });
+      if (nonExcluded.length > 0) scored = nonExcluded;
+    }
+  }
+
+  // Xếp hạng (Sorting) do Agent quyết định
+  const queryTokens = criteria?.query
+    ? normalized(criteria.query).split(/\s+/).filter((t) => t.length >= 2 && !GENERIC_REPLACE_WORDS.has(t))
+    : [];
+  const targetTags = criteria?.tags || [];
+
+  if (criteria?.sortBy === "PRICE_ASC") {
+    scored.sort((a, b) => (a.avgPriceVnd ?? Infinity) - (b.avgPriceVnd ?? Infinity) || (b.rating ?? 0) - (a.rating ?? 0));
+  } else if (criteria?.sortBy === "PRICE_DESC") {
+    scored.sort((a, b) => (b.avgPriceVnd ?? 0) - (a.avgPriceVnd ?? 0) || (b.rating ?? 0) - (a.rating ?? 0));
+  } else if (criteria?.sortBy === "DISTANCE_ASC" && refCoords) {
+    scored.sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity) || (b.rating ?? 0) - (a.rating ?? 0));
+  } else if (criteria?.sortBy === "RATING_DESC") {
+    scored.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || (a.avgPriceVnd ?? Infinity) - (b.avgPriceVnd ?? Infinity));
+  } else {
+    // Sắp xếp tổng hợp (Composite ranking)
+    scored.sort((a, b) => {
+      let scoreA = (a.rating || 3.5) / 5;
+      let scoreB = (b.rating || 3.5) / 5;
+
+      const aNorm = normalized(a.name);
+      const bNorm = normalized(b.name);
+
+      for (const t of queryTokens) {
+        if (aNorm.includes(t)) scoreA += 1.5;
+        if (bNorm.includes(t)) scoreB += 1.5;
+      }
+
+      for (const tag of targetTags) {
+        const tNorm = normalized(tag);
+        if (a.tags?.some((t: string) => normalized(t).includes(tNorm)) || aNorm.includes(tNorm)) scoreA += 2.0;
+        if (b.tags?.some((t: string) => normalized(t).includes(tNorm)) || bNorm.includes(tNorm)) scoreB += 2.0;
+      }
+
+      if (a.distanceKm !== undefined) scoreA -= Math.min(a.distanceKm * 0.1, 1.0);
+      if (b.distanceKm !== undefined) scoreB -= Math.min(b.distanceKm * 0.1, 1.0);
+
+      return scoreB - scoreA;
+    });
+  }
+
+  return scored.slice(0, takeCount);
 }
 
 /** LLM phân loại với nhận thức đầy đủ Database Schema và Snapshot lịch trình (Augmented Tool-Calling Parser). */
@@ -240,14 +569,14 @@ QUY TẮC AN TOÀN TỐI THƯỢNG:
    Dùng khi người dùng muốn đổi/thay một hoạt động cụ thể (phải có từ: đổi, thay, thế, chuyển sang).
    - targetName: Tên hoạt động bị thay.
    - dayIndex: Ngày chứa hoạt động (1, 2, ...).
-   - searchCriteria: category, query, excludeKeywords, preferredKeywords, timeSlot.
+   - searchCriteria: category, query, excludeKeywords, preferredKeywords, tags, timeSlot, maxPriceVnd, minPriceVnd, isFree, minRating, nearPlaceName, maxDistanceKm, sortBy.
    - scope: "ALL_TRIP" | "SINGLE_SLOT".
    - reason: Giải thích ngắn gọn.
 
 4. propose_add:
    Dùng khi người dùng muốn thêm một địa điểm/hoạt động mới vào lịch trình (phải có từ: thêm, add, ghé thêm).
    - dayIndex: Ngày muốn thêm vào.
-   - searchCriteria: category, query, preferredKeywords, timeSlot.
+   - searchCriteria: category, query, preferredKeywords, tags, timeSlot, maxPriceVnd, minPriceVnd, isFree, minRating, nearPlaceName, maxDistanceKm, sortBy.
    - allowDuplicate: boolean (khi khách kiên quyết thêm).
    - reason: Giải thích.
 
@@ -275,6 +604,20 @@ QUY TẮC AN TOÀN TỐI THƯỢNG:
     Dùng khi người dùng CHỈ yêu cầu thêm/bớt số ngày trong chuyến đi.
     - newDays: SỐ NGÀY MỚI.
     - targetDay: Ngày cụ thể muốn xóa (nếu có).
+
+═══ QUYỀN THIẾT LẬP BỘ LỌC RETRIEVAL CỦA AGENT (searchCriteria) ═══
+Agent tự do xây dựng các điều kiện lọc dựa trên nhu cầu của khách:
+- Giá cả: "dưới 50k" -> maxPriceVnd: 50000; "dưới 100k" -> maxPriceVnd: 100000; "miễn phí" -> isFree: true.
+- Vị trí/Khoảng cách: "gần Hồ Xuân Hương" -> nearPlaceName: "Hồ Xuân Hương"; "trong vòng 2km" -> maxDistanceKm: 2.
+- Đánh giá: "trên 4 sao" / "đánh giá tốt" -> minRating: 4.0.
+- Thẻ đặc trưng: tags: ["ẩm thực chay", "view hoàng hôn", "hải sản", "cà phê"...].
+- Sắp xếp: "rẻ nhất" -> sortBy: "PRICE_ASC"; "gần nhất" -> sortBy: "DISTANCE_ASC"; "ngon/tốt nhất" -> sortBy: "RATING_DESC".
+
+═══ QUY TẮC BẢO VỆ LỊCH TRÌNH (HỎI TƯ VẤN vs SỬA LỊCH) ═══
+- CÂU HỎI TƯ VẤN, TÌM KIẾM, HỎI GIÁ (VD: "có quán ăn nào dưới 50k không", "gợi ý vài quán cafe view đẹp gần hồ", "ở đây có điểm nào miễn phí không", "quán nào rẻ nhất"):
+  -> BẮT BUỘC gọi tool "general_chat" với "action": "NONE", kèm searchCriteria để tra cứu.
+  -> TUYỆT ĐỐI KHÔNG ĐƯỢC gọi "propose_replace" hay "propose_add" (KHÔNG TỰ Ý SỬA LỊCH TRÌNH KHI KHÁCH CHỈ HỎI TƯ VẤN).
+- CHỈ GỌI "propose_replace" hoặc "propose_add" khi khách CÓ TỪ KHÓA HÀNH ĐỘNG RÕ RÀNG: "thay", "đổi", "thêm vào", "ghé thêm vào ngày X", "chuyển sang".
 
 ═══ NGUYÊN TẮC GIẢI MÃ Ý ĐỊNH VÀ THỜI GIAN ═══
 - TRUY VẤN VỊ TRÍ & CHI PHÍ TƯƠNG ĐỐI:
@@ -313,11 +656,19 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
   "dayIndex"?: number,
   "targetDay"?: number,
   "searchCriteria"?: {
-    "category": "HOTEL" | "RESTAURANT" | "ATTRACTION" | "ACTIVITY",
-    "query": string,
+    "category"?: "HOTEL" | "RESTAURANT" | "ATTRACTION" | "ACTIVITY",
+    "query"?: string,
     "excludeKeywords"?: string[],
     "preferredKeywords"?: string[],
-    "timeSlot"?: "MORNING" | "NOON" | "AFTERNOON" | "EVENING" | "NIGHT"
+    "tags"?: string[],
+    "maxPriceVnd"?: number,
+    "minPriceVnd"?: number,
+    "isFree"?: boolean,
+    "minRating"?: number,
+    "nearPlaceName"?: string,
+    "maxDistanceKm"?: number,
+    "timeSlot"?: "MORNING" | "NOON" | "AFTERNOON" | "EVENING" | "NIGHT",
+    "sortBy"?: "PRICE_ASC" | "PRICE_DESC" | "RATING_DESC" | "DISTANCE_ASC"
   },
   "scope"?: "ALL_TRIP" | "SINGLE_DAY" | "SINGLE_SLOT",
   "newBudgetVnd"?: number,
@@ -356,9 +707,12 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
     if (raw && typeof raw.tool === "string") {
       // Chốt chặn câu hỏi & thắc mắc thông tin: Nếu người dùng đang hỏi, TUYỆT ĐỐI không gọi bất kỳ tool sửa lịch trình nào
       if (isPureQuestionOrInquiry(message, raw.reason) && raw.tool !== "general_chat") {
+        const criteria = parseSearchCriteria(raw.searchCriteria, message);
         return {
           action: "NONE",
           confidence: 1.0,
+          searchCriteria: criteria,
+          reason: typeof raw.reason === "string" ? raw.reason : undefined,
         };
       }
 
@@ -377,37 +731,41 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
       }
 
       if (raw.tool === "propose_replace") {
-        const cat = allowedCats.includes(raw.searchCriteria?.category) ? raw.searchCriteria.category : undefined;
+        const criteria = parseSearchCriteria(raw.searchCriteria, message);
+        const cat = allowedCats.includes(criteria.category as any) ? criteria.category : undefined;
         return {
           action: "REPLACE",
           targetItemId: typeof raw.targetItemId === "string" ? raw.targetItemId : undefined,
           target: raw.targetName || raw.target || "bất kỳ",
           targetCategory: cat,
-          replacement: raw.searchCriteria?.query || raw.replacement || "món khác",
+          replacement: criteria.query || raw.replacement || "món khác",
           replacementCategory: cat,
-          replacementTags: Array.isArray(raw.searchCriteria?.preferredKeywords) ? raw.searchCriteria.preferredKeywords.map(String) : undefined,
-          excludeKeywords: Array.isArray(raw.searchCriteria?.excludeKeywords) ? raw.searchCriteria.excludeKeywords.map(String) : undefined,
+          replacementTags: criteria.tags || (Array.isArray(raw.searchCriteria?.preferredKeywords) ? raw.searchCriteria.preferredKeywords.map(String) : undefined),
+          excludeKeywords: criteria.excludeKeywords || (Array.isArray(raw.searchCriteria?.excludeKeywords) ? raw.searchCriteria.excludeKeywords.map(String) : undefined),
           dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : undefined,
-          timeSlot: ["MORNING", "NOON", "AFTERNOON", "EVENING", "NIGHT"].includes(raw.searchCriteria?.timeSlot) ? raw.searchCriteria.timeSlot : undefined,
+          timeSlot: ["MORNING", "NOON", "AFTERNOON", "EVENING", "NIGHT"].includes(criteria.timeSlot as any) ? criteria.timeSlot : undefined,
           scope: ["ALL_TRIP", "SINGLE_DAY", "SINGLE_SLOT"].includes(raw.scope) ? raw.scope : undefined,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
           usePendingTarget: raw.usePendingTarget === true,
           targetSelectionMode: raw.targetItemId ? "specific" : "any_compatible",
+          searchCriteria: criteria,
         };
       }
       if (raw.tool === "propose_add") {
-        const cat = allowedCats.includes(raw.searchCriteria?.category) ? raw.searchCriteria.category : undefined;
+        const criteria = parseSearchCriteria(raw.searchCriteria, message);
+        const cat = allowedCats.includes(criteria.category as any) ? criteria.category : undefined;
         return {
           action: "ADD",
-          target: raw.searchCriteria?.query || raw.target || stripActionWords(message),
+          target: criteria.query || raw.target || stripActionWords(message),
           replacementCategory: cat,
-          replacementTags: Array.isArray(raw.searchCriteria?.preferredKeywords) ? raw.searchCriteria.preferredKeywords.map(String) : undefined,
-          excludeKeywords: Array.isArray(raw.searchCriteria?.excludeKeywords) ? raw.searchCriteria.excludeKeywords.map(String) : undefined,
+          replacementTags: criteria.tags || (Array.isArray(raw.searchCriteria?.preferredKeywords) ? raw.searchCriteria.preferredKeywords.map(String) : undefined),
+          excludeKeywords: criteria.excludeKeywords || (Array.isArray(raw.searchCriteria?.excludeKeywords) ? raw.searchCriteria.excludeKeywords.map(String) : undefined),
           dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : undefined,
-          timeSlot: ["MORNING", "NOON", "AFTERNOON", "EVENING", "NIGHT"].includes(raw.searchCriteria?.timeSlot) ? raw.searchCriteria.timeSlot : undefined,
+          timeSlot: ["MORNING", "NOON", "AFTERNOON", "EVENING", "NIGHT"].includes(criteria.timeSlot as any) ? criteria.timeSlot : undefined,
           allowDuplicate: raw.allowDuplicate === true,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
           usePendingTarget: raw.usePendingTarget === true,
+          searchCriteria: criteria,
         };
       }
       if (raw.tool === "propose_remove") {
@@ -482,18 +840,22 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
         };
       }
       if (raw.tool === "general_chat") {
+        const criteria = parseSearchCriteria(raw.searchCriteria, message);
         return {
           action: "NONE",
           confidence: typeof raw.confidence === "number" ? raw.confidence : 1.0,
           clarificationQuestion: isPureQuestionOrInquiry(message, raw?.reason) ? undefined : (typeof raw.clarificationQuestion === "string" ? raw.clarificationQuestion : undefined),
           usePendingTarget: raw.usePendingTarget === true,
+          searchCriteria: criteria,
+          reason: typeof raw.reason === "string" ? raw.reason : undefined,
         };
       }
     }
 
     // 2. Fallback cấu trúc Action nếu LLM trả về format cũ
     if (isPureQuestionOrInquiry(message, raw?.reason)) {
-      return { action: "NONE", confidence: 1.0 };
+      const criteria = parseSearchCriteria(raw?.searchCriteria, message);
+      return { action: "NONE", confidence: 1.0, searchCriteria: criteria, reason: typeof raw?.reason === "string" ? raw.reason : undefined };
     }
     const allowed: EditActionType[] = ["ADD", "REMOVE", "REPLACE", "ADJUST_TIME", "ADJUST_PEOPLE", "ADJUST_DAYS", "REOPTIMIZE_ROUTE", "ADJUST_BUDGET", "COMPOSITE", "NONE"];
     if (raw && allowed.includes(raw.action)) {
@@ -1181,39 +1543,53 @@ export async function applyItineraryEdit(
       const targetCategory = action.replacementCategory || (isHotel ? "HOTEL" : (explicitHint ? (explicitHint as any) : (isCandRestaurant ? "RESTAURANT" : (action.targetCategory || (hint as any)))));
       const targetTags = action.replacementTags || [];
       const hintArray = Array.isArray(hint) ? hint : (hint ? [hint] : undefined);
+      const origNorm = normalized(originalMessage);
+      const isChay = !isHotel && (replNorm.includes("chay") || targetTags.some((t: string) => t.includes("chay")));
 
-      const isChay = !isHotel && (replNorm.includes("chay") || targetTags.some((t) => t.includes("chay")));
-      let candidates = await prisma.place.findMany({
-        where: {
-          city: trip.city,
-          id: { notIn: [...usedIds] as string[] },
-          ...(isHotel
-            ? { category: "HOTEL" }
-            : targetCategory
-            ? { category: Array.isArray(targetCategory) ? { in: targetCategory as any } : (targetCategory as any) }
-            : isChay
-            ? {
-                category: "RESTAURANT",
-                OR: [
-                  { name: { contains: "Chay", mode: "insensitive" } },
-                  { description: { contains: "chay", mode: "insensitive" } },
-                  { tags: { hasSome: ["ẩm thực chay", "ăn chay", "cơm chay", "chay"] } },
-                ],
-              }
-            : isGenericRequest && hintArray
-            ? { category: { in: hintArray as any } }
-            : {}),
-        },
+      // Tiêu chí tìm kiếm do Agent quyết định hoặc trích xuất từ câu nói
+      const effectiveCriteria: PlaceSearchCriteria = {
+        ...(action.searchCriteria || parseSearchCriteria(undefined, originalMessage)),
+      };
+      if (isHotel) effectiveCriteria.category = "HOTEL";
+      else if (targetCategory && !effectiveCriteria.category) effectiveCriteria.category = targetCategory as any;
+
+      if (targetTags.length > 0 && !effectiveCriteria.tags?.length) {
+        effectiveCriteria.tags = targetTags;
+      }
+      if (action.excludeKeywords?.length && !effectiveCriteria.excludeKeywords?.length) {
+        effectiveCriteria.excludeKeywords = action.excludeKeywords;
+      }
+
+      // "rẻ hơn" hoặc yêu cầu giá trần
+      const wantsCheaper = /re hon|it ton|tiet kiem|gia thap|hoi dat|dat qua|mac qua/.test(origNorm) || action.replacementTags?.includes("cheaper");
+      const originalCost = cand.estimatedCostVnd ?? cand.place?.avgPriceVnd ?? 0;
+      if (wantsCheaper && originalCost > 0) {
+        effectiveCriteria.maxPriceVnd = effectiveCriteria.maxPriceVnd
+          ? Math.min(effectiveCriteria.maxPriceVnd, originalCost - 1)
+          : originalCost - 1;
+      } else if (wantsCheaper && originalCost <= 0 && !effectiveCriteria.maxPriceVnd) {
+        return { ok: false, message: `Mình chưa có chi phí của "${candPlaceName}" nên không thể cam kết một lựa chọn rẻ hơn.`, applied: null };
+      }
+
+      // Tọa độ tham chiếu nếu cand có tọa độ và người dùng chưa chỉ định landmark khác
+      const refCoords = (cand.place?.latitude && cand.place?.longitude)
+        ? { latitude: cand.place.latitude, longitude: cand.place.longitude }
+        : null;
+
+      let candidates = await retrievePlaces(trip.city, effectiveCriteria, {
+        excludeIds: [...usedIds] as string[],
+        referenceCoordinates: refCoords,
+        take: 50,
       });
 
-      if (isChay && candidates.length === 0) {
-        candidates = await prisma.place.findMany({
-          where: {
-            city: trip.city,
-            id: { notIn: [...usedIds] as string[] },
-            category: "RESTAURANT",
-          },
-        });
+      if (candidates.length === 0) {
+        const priceMsg = effectiveCriteria.maxPriceVnd ? ` dưới ${effectiveCriteria.maxPriceVnd.toLocaleString()}đ` : "";
+        const nearMsg = effectiveCriteria.nearPlaceName ? ` gần ${effectiveCriteria.nearPlaceName}` : "";
+        return {
+          ok: false,
+          message: `Không tìm thấy địa điểm${priceMsg}${nearMsg} phù hợp với yêu cầu trong dữ liệu ${trip.city}. Bạn có thể thử nới lỏng mức giá hoặc khoảng cách hơn nhé.`,
+          applied: null,
+        };
       }
 
       // 1. Loại bỏ các địa điểm trùng món ăn / thương hiệu với điểm đang bị thay thế (tránh đổi từ lẩu gà lá é sang lẩu gà lá é khác)
@@ -1222,14 +1598,13 @@ export async function applyItineraryEdit(
         eligibleCandidates = candidates;
       }
 
-      const origNorm = normalized(originalMessage);
       // Nếu quán cũ là Cà phê hoặc người dùng yêu cầu rõ "quán cà phê khác", "đổi cafe":
       // thì ưu tiên tuyệt đối tìm quán cà phê / trà / ngắm cảnh, KHÔNG BAO GIỜ đổi sang quán ăn, lẩu nướng hay rooftop bar
       const wantsCafe = isCandCafe || /cafe|ca phe|tra sua|quan nuoc/.test(replNorm) || /cafe|ca phe/.test(origNorm);
       if (wantsCafe) {
         const cafeCandidates = eligibleCandidates.filter((p) => {
           const pn = normalized(p.name);
-          const hasCafeTag = p.tags?.some((t) => /cafe|ca phe|tra|coffee/i.test(normalized(t)));
+          const hasCafeTag = p.tags?.some((t: string) => /cafe|ca phe|tra|coffee/i.test(normalized(t)));
           return (pn.includes("cafe") || pn.includes("ca phe") || pn.includes("coffee") || hasCafeTag) && !pn.includes("bar") && !pn.includes("pub") && !pn.includes("nhau");
         });
         if (cafeCandidates.length > 0) {
@@ -1253,8 +1628,8 @@ export async function applyItineraryEdit(
       }
 
       // 3. Loại bỏ các từ khóa do Tool-Calling Agent chỉ định (excludeKeywords)
-      if (action.excludeKeywords && action.excludeKeywords.length > 0) {
-        const excludes = action.excludeKeywords.map((k) => normalized(k)).filter(Boolean);
+      if (effectiveCriteria.excludeKeywords && effectiveCriteria.excludeKeywords.length > 0) {
+        const excludes = effectiveCriteria.excludeKeywords.map((k) => normalized(k)).filter(Boolean);
         if (excludes.length > 0) {
           const filtered = eligibleCandidates.filter((p) => {
             const pNorm = normalized(p.name);
@@ -1264,18 +1639,9 @@ export async function applyItineraryEdit(
         }
       }
 
-      // "rẻ hơn" phải giữ đúng loại hoạt động và chỉ chọn phương án thực sự rẻ hơn.
-      const wantsCheaper = /re hon|it ton|tiet kiem|gia thap|hoi dat|dat qua|mac qua/.test(origNorm) || action.replacementTags?.includes("cheaper");
-      const originalCost = cand.estimatedCostVnd ?? cand.place?.avgPriceVnd ?? 0;
-      if (wantsCheaper && originalCost <= 0) {
-        return { ok: false, message: `Mình chưa có chi phí của "${candPlaceName}" nên không thể cam kết một lựa chọn rẻ hơn.`, applied: null };
-      }
-      if (wantsCheaper) {
-        const cheaper = eligibleCandidates.filter((p) => (p.avgPriceVnd ?? Infinity) < originalCost);
-        if (cheaper.length === 0) {
-          return { ok: false, message: `Không có lựa chọn cùng loại rẻ hơn "${candPlaceName}" trong dữ liệu hiện có.`, applied: null };
-        }
-        eligibleCandidates = cheaper;
+      if (effectiveCriteria.maxPriceVnd) {
+        const cheaper = eligibleCandidates.filter((p) => (p.avgPriceVnd ?? 0) <= effectiveCriteria.maxPriceVnd!);
+        if (cheaper.length > 0) eligibleCandidates = cheaper;
       }
 
       let best: (typeof candidates)[number] | null = action.replacementPlaceId
@@ -1299,7 +1665,7 @@ export async function applyItineraryEdit(
           if (targetTags.length > 0) {
             for (const tag of targetTags) {
               const tagNorm = normalized(tag);
-              if (p.tags?.some((t) => normalized(t).includes(tagNorm)) || ns.includes(tagNorm)) {
+              if (p.tags?.some((t: string) => normalized(t).includes(tagNorm)) || ns.includes(tagNorm)) {
                 score += 3.0;
               }
             }
@@ -1405,16 +1771,38 @@ export async function applyItineraryEdit(
       const tokens = targetNorm.split(/\s+/).filter((t) => t.length >= 3);
       const targetCategory = action.replacementCategory;
       const targetTags = action.replacementTags || [];
-      let candidates = await prisma.place.findMany({
-        where: {
-          city: trip.city,
-          id: { notIn: [...usedIds] as string[] },
-          ...(targetCategory
-            ? { category: Array.isArray(targetCategory) ? { in: targetCategory as any } : (targetCategory as any) }
-            : {}),
-        },
-        include: { items: { select: { id: true } } },
+
+      const effectiveCriteria: PlaceSearchCriteria = {
+        ...(action.searchCriteria || parseSearchCriteria(undefined, originalMessage)),
+      };
+      if (targetCategory && !effectiveCriteria.category) {
+        effectiveCriteria.category = targetCategory as any;
+      }
+      if (targetTags.length > 0 && !effectiveCriteria.tags?.length) {
+        effectiveCriteria.tags = targetTags;
+      }
+      if (action.excludeKeywords?.length && !effectiveCriteria.excludeKeywords?.length) {
+        effectiveCriteria.excludeKeywords = action.excludeKeywords;
+      }
+      if (!effectiveCriteria.query && !isGenericCategoryOrTerm(target)) {
+        effectiveCriteria.query = target;
+      }
+
+      let candidates = await retrievePlaces(trip.city, effectiveCriteria, {
+        excludeIds: action.allowDuplicate ? [] : ([...usedIds] as string[]),
+        take: 50,
       });
+
+      // applyAdd return:
+      if (candidates.length === 0) {
+        const priceMsg = effectiveCriteria.maxPriceVnd ? ` dưới ${effectiveCriteria.maxPriceVnd.toLocaleString()}đ` : "";
+        const nearMsg = effectiveCriteria.nearPlaceName ? ` gần ${effectiveCriteria.nearPlaceName}` : "";
+        return {
+          ok: false,
+          message: `Không tìm thấy địa điểm${priceMsg}${nearMsg} phù hợp với "${target}" trong dữ liệu ${trip.city}.`,
+          applied: null,
+        };
+      }
 
       // Nếu người dùng nêu tên/đặc trưng cụ thể, retrieval chỉ trả về các
       // điểm có bằng chứng lexical. LLM vẫn chọn trong nhóm này, không thể
@@ -1447,7 +1835,7 @@ export async function applyItineraryEdit(
         if (targetTags.length > 0) {
           for (const tag of targetTags) {
             const tagNorm = normalized(tag);
-            if (p.tags?.some((t) => normalized(t).includes(tagNorm)) || ns.includes(tagNorm)) {
+            if (p.tags?.some((t: string) => normalized(t).includes(tagNorm)) || ns.includes(tagNorm)) {
               score += 3.0;
             }
           }
@@ -1897,39 +2285,59 @@ export async function previewItineraryEdit(
       const targetCategory = action.replacementCategory || (isHotel ? "HOTEL" : (explicitHint ? (explicitHint as any) : (isCandRestaurant ? "RESTAURANT" : (action.targetCategory || (hint as any)))));
       const targetTags = action.replacementTags || [];
       const hintArray = Array.isArray(hint) ? hint : (hint ? [hint] : undefined);
+      const origNorm = normalized(originalMessage);
+      const isChay = !isHotel && (replNorm.includes("chay") || targetTags.some((t: string) => t.includes("chay")));
 
-      const isChay = !isHotel && (replNorm.includes("chay") || targetTags.some((t) => t.includes("chay")));
-      let candidates = await prisma.place.findMany({
-        where: {
-          city: trip.city,
-          id: { notIn: [...usedIds] as string[] },
-          ...(isHotel
-            ? { category: "HOTEL" }
-            : targetCategory
-            ? { category: Array.isArray(targetCategory) ? { in: targetCategory as any } : (targetCategory as any) }
-            : isChay
-            ? {
-                category: "RESTAURANT",
-                OR: [
-                  { name: { contains: "Chay", mode: "insensitive" } },
-                  { description: { contains: "chay", mode: "insensitive" } },
-                  { tags: { hasSome: ["ẩm thực chay", "ăn chay", "cơm chay", "chay"] } },
-                ],
-              }
-            : isGenericRequest && hintArray
-            ? { category: { in: hintArray as any } }
-            : {}),
-        },
+      // Tiêu chí tìm kiếm do Agent quyết định hoặc trích xuất từ câu nói
+      const effectiveCriteria: PlaceSearchCriteria = {
+        ...(action.searchCriteria || parseSearchCriteria(undefined, originalMessage)),
+      };
+      if (isHotel) effectiveCriteria.category = "HOTEL";
+      else if (targetCategory && !effectiveCriteria.category) effectiveCriteria.category = targetCategory as any;
+
+      if (targetTags.length > 0 && !effectiveCriteria.tags?.length) {
+        effectiveCriteria.tags = targetTags;
+      }
+      if (action.excludeKeywords?.length && !effectiveCriteria.excludeKeywords?.length) {
+        effectiveCriteria.excludeKeywords = action.excludeKeywords;
+      }
+
+      // "rẻ hơn" hoặc yêu cầu giá trần
+      const wantsCheaper = /re hon|it ton|tiet kiem|gia thap|hoi dat|dat qua|mac qua/.test(origNorm) || action.replacementTags?.includes("cheaper");
+      const originalCost = cand.estimatedCostVnd ?? cand.place?.avgPriceVnd ?? 0;
+      if (wantsCheaper && originalCost > 0) {
+        effectiveCriteria.maxPriceVnd = effectiveCriteria.maxPriceVnd
+          ? Math.min(effectiveCriteria.maxPriceVnd, originalCost - 1)
+          : originalCost - 1;
+      } else if (wantsCheaper && originalCost <= 0 && !effectiveCriteria.maxPriceVnd) {
+        return {
+          canApply: false,
+          message: `Mình chưa có chi phí của "${candPlaceName}" nên không thể cam kết một lựa chọn rẻ hơn.`,
+          summary: "Thiếu dữ liệu chi phí",
+          action,
+        };
+      }
+
+      // Tọa độ tham chiếu nếu cand có tọa độ và người dùng chưa chỉ định landmark khác
+      const refCoords = (cand.place?.latitude && cand.place?.longitude)
+        ? { latitude: cand.place.latitude, longitude: cand.place.longitude }
+        : null;
+
+      let candidates = await retrievePlaces(trip.city, effectiveCriteria, {
+        excludeIds: [...usedIds] as string[],
+        referenceCoordinates: refCoords,
+        take: 50,
       });
 
-      if (isChay && candidates.length === 0) {
-        candidates = await prisma.place.findMany({
-          where: {
-            city: trip.city,
-            id: { notIn: [...usedIds] as string[] },
-            category: "RESTAURANT",
-          },
-        });
+      if (candidates.length === 0) {
+        const priceMsg = effectiveCriteria.maxPriceVnd ? ` dưới ${effectiveCriteria.maxPriceVnd.toLocaleString()}đ` : "";
+        const nearMsg = effectiveCriteria.nearPlaceName ? ` gần ${effectiveCriteria.nearPlaceName}` : "";
+        return {
+          canApply: false,
+          message: `Không tìm thấy địa điểm${priceMsg}${nearMsg} phù hợp trong dữ liệu ${trip.city}. Bạn hãy thử nới lỏng mức giá hoặc vị trí nhé.`,
+          summary: "Không tìm thấy điểm phù hợp",
+          action,
+        };
       }
 
       // 1. Loại bỏ các địa điểm trùng món ăn / thương hiệu với điểm đang bị thay thế (tránh đổi từ lẩu gà lá é sang lẩu gà lá é khác)
@@ -1938,14 +2346,13 @@ export async function previewItineraryEdit(
         eligibleCandidates = candidates;
       }
 
-      const origNorm = normalized(originalMessage);
       // Nếu quán cũ là Cà phê hoặc người dùng yêu cầu rõ "quán cà phê khác", "đổi cafe":
       // thì ưu tiên tuyệt đối tìm quán cà phê / trà / ngắm cảnh, KHÔNG BAO GIỜ đổi sang quán ăn, lẩu nướng hay rooftop bar
       const wantsCafe = isCandCafe || /cafe|ca phe|tra sua|quan nuoc/.test(replNorm) || /cafe|ca phe/.test(origNorm);
       if (wantsCafe) {
         const cafeCandidates = eligibleCandidates.filter((p) => {
           const pn = normalized(p.name);
-          const hasCafeTag = p.tags?.some((t) => /cafe|ca phe|tra|coffee/i.test(normalized(t)));
+          const hasCafeTag = p.tags?.some((t: string) => /cafe|ca phe|tra|coffee/i.test(normalized(t)));
           return (pn.includes("cafe") || pn.includes("ca phe") || pn.includes("coffee") || hasCafeTag) && !pn.includes("bar") && !pn.includes("pub") && !pn.includes("nhau");
         });
         if (cafeCandidates.length > 0) {
@@ -1969,8 +2376,8 @@ export async function previewItineraryEdit(
       }
 
       // 3. Loại bỏ các từ khóa do Tool-Calling Agent chỉ định (excludeKeywords)
-      if (action.excludeKeywords && action.excludeKeywords.length > 0) {
-        const excludes = action.excludeKeywords.map((k) => normalized(k)).filter(Boolean);
+      if (effectiveCriteria.excludeKeywords && effectiveCriteria.excludeKeywords.length > 0) {
+        const excludes = effectiveCriteria.excludeKeywords.map((k) => normalized(k)).filter(Boolean);
         if (excludes.length > 0) {
           const filtered = eligibleCandidates.filter((p) => {
             const pNorm = normalized(p.name);
@@ -1980,27 +2387,9 @@ export async function previewItineraryEdit(
         }
       }
 
-      const wantsCheaper = /re hon|it ton|tiet kiem|gia thap|hoi dat|dat qua|mac qua/.test(origNorm) || action.replacementTags?.includes("cheaper");
-      const originalCost = cand.estimatedCostVnd ?? cand.place?.avgPriceVnd ?? 0;
-      if (wantsCheaper && originalCost <= 0) {
-        return {
-          canApply: false,
-          message: `Mình chưa có chi phí của "${candPlaceName}" nên không thể cam kết một lựa chọn rẻ hơn.`,
-          summary: "Thiếu dữ liệu chi phí",
-          action,
-        };
-      }
-      if (wantsCheaper) {
-        const cheaper = eligibleCandidates.filter((p) => (p.avgPriceVnd ?? Infinity) < originalCost);
-        if (cheaper.length === 0) {
-          return {
-            canApply: false,
-            message: `Không có lựa chọn cùng loại rẻ hơn "${candPlaceName}" trong dữ liệu hiện có.`,
-            summary: "Không có lựa chọn rẻ hơn",
-            action,
-          };
-        }
-        eligibleCandidates = cheaper;
+      if (effectiveCriteria.maxPriceVnd) {
+        const cheaper = eligibleCandidates.filter((p) => (p.avgPriceVnd ?? 0) <= effectiveCriteria.maxPriceVnd!);
+        if (cheaper.length > 0) eligibleCandidates = cheaper;
       }
 
       // Sau retrieval, để LLM cân nhắc trade-off giá/rating trong một shortlist
@@ -2034,7 +2423,7 @@ export async function previewItineraryEdit(
           if (targetTags.length > 0) {
             for (const tag of targetTags) {
               const tagNorm = normalized(tag);
-              if (p.tags?.some((t) => normalized(t).includes(tagNorm)) || ns.includes(tagNorm)) {
+              if (p.tags?.some((t: string) => normalized(t).includes(tagNorm)) || ns.includes(tagNorm)) {
                 score += 3.0;
               }
             }
@@ -2118,16 +2507,39 @@ export async function previewItineraryEdit(
       const tokens = targetNorm.split(/\s+/).filter((t) => t.length >= 3);
       const targetCategory = action.replacementCategory;
       const targetTags = action.replacementTags || [];
-      let candidates = await prisma.place.findMany({
-        where: {
-          city: trip.city,
-          id: { notIn: [...usedIds] as string[] },
-          ...(targetCategory
-            ? { category: Array.isArray(targetCategory) ? { in: targetCategory as any } : (targetCategory as any) }
-            : {}),
-        },
-        include: { items: { select: { id: true } } },
+
+      const effectiveCriteria: PlaceSearchCriteria = {
+        ...(action.searchCriteria || parseSearchCriteria(undefined, originalMessage)),
+      };
+      if (targetCategory && !effectiveCriteria.category) {
+        effectiveCriteria.category = targetCategory as any;
+      }
+      if (targetTags.length > 0 && !effectiveCriteria.tags?.length) {
+        effectiveCriteria.tags = targetTags;
+      }
+      if (action.excludeKeywords?.length && !effectiveCriteria.excludeKeywords?.length) {
+        effectiveCriteria.excludeKeywords = action.excludeKeywords;
+      }
+      if (!effectiveCriteria.query && !isGenericCategoryOrTerm(target)) {
+        effectiveCriteria.query = target;
+      }
+
+      let candidates = await retrievePlaces(trip.city, effectiveCriteria, {
+        excludeIds: action.allowDuplicate ? [] : ([...usedIds] as string[]),
+        take: 50,
       });
+
+      // previewAdd return:
+      if (candidates.length === 0) {
+        const priceMsg = effectiveCriteria.maxPriceVnd ? ` dưới ${effectiveCriteria.maxPriceVnd.toLocaleString()}đ` : "";
+        const nearMsg = effectiveCriteria.nearPlaceName ? ` gần ${effectiveCriteria.nearPlaceName}` : "";
+        return {
+          canApply: false,
+          message: `Không tìm thấy địa điểm${priceMsg}${nearMsg} phù hợp với "${target}" trong dữ liệu ${trip.city}.`,
+          summary: "Không tìm thấy địa điểm",
+          action,
+        };
+      }
 
       const lexicalMatches = candidates.filter((place) => {
         const haystack = `${normalized(place.name)} ${place.tags?.map(normalized).join(" ") || ""}`;
@@ -2159,7 +2571,7 @@ export async function previewItineraryEdit(
         if (targetTags.length > 0) {
           for (const tag of targetTags) {
             const tagNorm = normalized(tag);
-            if (p.tags?.some((t) => normalized(t).includes(tagNorm)) || ns.includes(tagNorm)) {
+            if (p.tags?.some((t: string) => normalized(t).includes(tagNorm)) || ns.includes(tagNorm)) {
               score += 3.0;
             }
           }

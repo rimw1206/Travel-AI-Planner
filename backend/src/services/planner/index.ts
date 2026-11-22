@@ -9,6 +9,7 @@
 
 import { prisma } from "../../db/prismaClient";
 import { callLLM } from "../llmService";
+import { retrievePlaces, parseSearchCriteria, PlaceSearchCriteria } from "../itineraryEditor";
 
 // Re-export types
 export type {
@@ -237,7 +238,7 @@ export async function generateTripPlan(req: TripRequest): Promise<PlannerResult>
 export async function chatWithContext(
   message: string,
   history: Array<{ role: string; content: string }> = [],
-  opts: { itineraryId?: string } = {}
+  opts: { itineraryId?: string; searchCriteria?: PlaceSearchCriteria } = {}
 ): Promise<string> {
   const sessionId = opts.itineraryId ?? "public";
   const session = getOrCreateSession(sessionId);
@@ -301,25 +302,40 @@ ${dayLines.join("\n")}`;
   }
   if (!city) city = cityFromMessage(message);
 
-  // Candidate cùng thành phố để trả lời có căn cứ; không thấy → lấy 20 điểm phổ biến nhất
-  let places = await prisma.place.findMany({
-    where: city ? { city } : undefined,
-    orderBy: { avgPriceVnd: { sort: "asc", nulls: "last" } },
-    take: 20,
-  });
-  if (city && places.length === 0) {
+  // Candidate cùng thành phố theo tiêu chí retrieval do Agent quyết định
+  const searchCriteria = opts.searchCriteria || parseSearchCriteria(undefined, message);
+  let places: any[] = [];
+  if (city) {
+    places = await retrievePlaces(city, searchCriteria, { take: 20 });
+  }
+  if (!places.length && city) {
+    places = await prisma.place.findMany({
+      where: { city },
+      orderBy: { avgPriceVnd: { sort: "asc", nulls: "last" } },
+      take: 20,
+    });
+  } else if (!places.length) {
     places = await prisma.place.findMany({ take: 20 });
   }
-  const ctx = places.map((p) => `${p.name} (${p.category}, ${p.avgPriceVnd || 0}đ)`).join("\n");
+
+  const ctx = places
+    .map((p) => {
+      const distStr = p.distanceKm !== undefined ? `, cách điểm mốc ~${p.distanceKm}km` : "";
+      const ratingStr = p.rating ? `, ${p.rating}★` : "";
+      const priceStr = p.avgPriceVnd ? `${p.avgPriceVnd.toLocaleString()}đ` : (p.entryFee === 0 || p.avgPriceVnd === 0 ? "miễn phí" : "chưa rõ giá");
+      const tagStr = p.tags?.length ? `, tags: [${p.tags.slice(0, 3).join(", ")}]` : "";
+      return `- ${p.name} (${p.category}, giá: ${priceStr}${ratingStr}${distStr}${tagStr})`;
+    })
+    .join("\n");
 
   const prompt = `Bạn là trợ lý du lịch của Travel AI Planner.
 
-QUY TẮC TRẢ LỜI:
-- Trả lời trực tiếp câu hỏi của khách trước; không biến câu hỏi thành yêu cầu chỉnh lịch trình, và không hỏi ngược "bạn muốn khám phá ở đâu" khi khách đang hỏi kiến thức địa lý/sự khác nhau.
-- Nếu không biết chắc một dữ kiện, nói rõ điều đó thay vì suy đoán.
-- Chỉ khi khách yêu cầu thêm/xóa/thay/đổi lịch trình thì mới đề nghị thao tác; không tự tạo thay đổi.
-- Khi nhắc địa điểm, CHỈ dùng danh sách bên dưới; không bịa địa điểm, không tự tính khoảng cách.
-- Khi khách hỏi về chi phí, giá cả, hoạt động đắt nhất/rẻ nhất: TRA CỨU DỮ LIỆU LỊCH TRÌNH ở trên, so sánh các con số chi phí (~Xđ) rồi trả lời chính xác. KHÔNG tự bịa giá.
+QUY TẮC AN TOÀN & TRẢ LỜI:
+- Trả lời trực tiếp câu hỏi của khách trước; TUYỆT ĐỐI KHÔNG tự ý chỉnh sửa lịch trình khi khách chỉ đang hỏi, tư vấn hoặc tìm kiếm thông tin.
+- Khi du khách hỏi tư vấn hoặc tìm quán/điểm thỏa mãn tiêu chí (giá cả, địa điểm, khoảng cách, loại hình), hãy chọn lọc và giới thiệu các địa điểm phù hợp nhất từ danh sách bên dưới kèm theo mức giá cụ thể và lý do gợi ý.
+- Nếu khách muốn thêm hoặc thay đổi vào lịch trình sau khi nghe tư vấn, hãy nhẹ nhàng nhắc khách chỉ cần xác nhận ngày và khung giờ muốn đi.
+- Khi nhắc địa điểm, CHỈ dùng danh sách bên dưới; không bịa địa điểm, không tự bịa khoảng cách/giá cả.
+- Khi khách hỏi về chi phí, giá cả, hoạt động đắt nhất/rẻ nhất: TRA CỨU DỮ LIỆU LỊCH TRÌNH ở trên, so sánh các con số chi phí (~Xđ) rồi trả lời chính xác.
 
 ${tripCtx ? tripCtx + "\n\n" : ""}Địa điểm trong dữ liệu${city ? ` (${city})` : ""}:
 ${ctx || "(chưa có dữ liệu)"}
