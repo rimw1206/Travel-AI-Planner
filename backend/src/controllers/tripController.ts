@@ -1,7 +1,27 @@
 import { Request, Response, NextFunction } from 'express';
 import { randomBytes } from 'crypto';
 import { prisma } from '../db/prismaClient';
-import { AuthUser, verifyGuestTripToken } from '../middleware/auth';
+import { AuthUser, verifyGuestTripToken, signGuestTripToken } from '../middleware/auth';
+
+/**
+ * Xác định chủ sở hữu khi tạo chuyến đi:
+ * - Có token hợp lệ -> gắn vào user đó.
+ * - Khách vãng lai -> gắn vào guest user và cấp guestToken.
+ */
+async function resolveTripOwner(req: Request): Promise<{ userId: string; isGuest: boolean }> {
+  const authed = req.user as AuthUser | undefined;
+  if (authed) return { userId: authed.id, isGuest: false };
+
+  let guest = await prisma.user.findFirst({ where: { email: "guest@travel.ai" } });
+  if (!guest) {
+    guest = await prisma.user.upsert({
+      where: { email: "guest@travel.ai" },
+      update: {},
+      create: { email: "guest@travel.ai", name: "Guest" },
+    });
+  }
+  return { userId: guest.id, isGuest: true };
+}
 
 /**
  * Kiểm tra quyền sửa/xóa chuyến đi: chỉ chủ sở hữu hoặc admin.
@@ -133,30 +153,50 @@ export const getTrip = async (req: Request, res: Response, next: NextFunction) =
 
 export const createTrip = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    // userId lấy từ token (requireAuth) — không tin body
-    const user = req.user!;
-
-    let { title, city, days, people, totalBudgetVnd, startDate, endDate, numberOfDays } = req.body;
+    const { userId, isGuest } = await resolveTripOwner(req);
+    let { title, city, days, people, totalBudgetVnd, budgetCapVnd, startDate, endDate, numberOfDays } = req.body;
     
     if (!days && startDate && endDate) {
       const start = new Date(startDate);
       const end = new Date(endDate);
       days = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
     }
-    if (!days) days = numberOfDays || 1;
+    const numDays = Math.max(1, Math.min(parseInt(days || numberOfDays) || 1, 30));
+    const numPeople = Math.max(1, parseInt(people) || 1);
+    const chosenCity = (city || 'Đà Nẵng').trim();
 
     const trip = await prisma.itinerary.create({
       data: {
-        title: title || 'New Trip',
-        city: city || 'Unknown City',
-        days: parseInt(days),
-        people: parseInt(people) || 1,
-        totalBudgetVnd: parseInt(totalBudgetVnd) || null,
-        userId: user.id
+        title: title?.trim() || `Chuyến đi ${chosenCity} (${numDays} ngày)`,
+        city: chosenCity,
+        days: numDays,
+        people: numPeople,
+        totalBudgetVnd: totalBudgetVnd ? parseInt(totalBudgetVnd) : null,
+        budgetCapVnd: budgetCapVnd ? parseInt(budgetCapVnd) : null,
+        userId: userId,
+        itineraryDays: {
+          create: Array.from({ length: numDays }, (_, i) => ({
+            dayIndex: i + 1,
+            estimatedCostVnd: 0,
+          })),
+        },
+      },
+      include: {
+        itineraryDays: {
+          orderBy: { dayIndex: 'asc' },
+          include: {
+            items: { orderBy: { order: 'asc' }, include: { place: true } },
+          },
+        },
       },
     });
 
-    res.status(201).json({ data: trip });
+    const guestToken = isGuest ? signGuestTripToken(trip.id) : undefined;
+
+    res.status(201).json({
+      data: trip,
+      guestToken,
+    });
   } catch (error) {
     next(error);
   }

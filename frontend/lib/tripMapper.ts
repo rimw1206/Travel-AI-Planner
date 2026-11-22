@@ -66,9 +66,37 @@ export function hydrateFromTrip(trip: ApiTrip): PlannerResult {
       longitude: it.place?.longitude ?? null,
     })),
   }));
-  const activitiesCost = days.reduce((s, d) => s + d.estimatedCostVnd, 0);
+
+  // activitiesCost: chỉ các item KHÔNG phải khách sạn (không bị includedInPackage)
+  const activitiesCost = days.reduce(
+    (s, d) =>
+      s +
+      d.items.reduce(
+        (ds, it) => ds + (it.costIncludedInAccommodation ? 0 : (it.costVnd || 0)),
+        0
+      ),
+    0
+  );
+
+  // hotelCost: tính từ item HOTEL với includedInPackage=true
+  const hotelItems = days.flatMap((d) =>
+    d.items.filter((it) => it.type === "HOTEL" || it.costIncludedInAccommodation)
+  );
+  // Khách sạn tính theo đêm: 1 khách sạn × (days - 1) đêm
+  const nights = Math.max(0, trip.days - 1);
+  const hotelPricePerNight =
+    hotelItems.length > 0
+      ? (hotelItems[0].costVnd || 0)
+      : 0;
+  // Nếu hotelPricePerNight = 0 (includedInPackage không có giá), fallback sang totalBudgetVnd hint
+  // Tính tổng thực tế từ DB (estimatedCostVnd các ngày đã gồm hotel nếu backend cộng vào)
+  const dbTotal = trip.itineraryDays.reduce((s, d) => s + (d.estimatedCostVnd ?? 0), 0);
+  // hotelCost = dbTotal - activitiesCost (phần còn lại là hotel)
+  const hotelCostDerived = Math.max(0, dbTotal - activitiesCost);
+
   const cap = trip.budgetCapVnd ?? trip.totalBudgetVnd ?? 0;
-  const isOver = cap > 0 && activitiesCost > cap;
+  const totalCost = activitiesCost + hotelCostDerived;
+  const isOver = cap > 0 && totalCost > cap;
   return {
     title: trip.title,
     explanation: `Đã khôi phục lịch trình "${trip.title}" (${trip.city}, ${trip.days} ngày).`,
@@ -84,11 +112,12 @@ export function hydrateFromTrip(trip: ApiTrip): PlannerResult {
     pool: { hotels: 0, mainDining: 0, cafeAndSnacks: 0, attractions: 0 },
     days,
     activitiesCost,
+    hotelCost: hotelCostDerived || undefined,
     budgetSummary: {
       totalBudgetVnd: cap,
-      estimatedTotalCostVnd: activitiesCost,
+      estimatedTotalCostVnd: totalCost,
       isOverBudget: isOver,
-      overBudgetByVnd: isOver ? activitiesCost - cap : 0,
+      overBudgetByVnd: isOver ? totalCost - cap : 0,
       status: "complete",
     },
   };

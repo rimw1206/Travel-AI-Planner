@@ -2,7 +2,8 @@ import { Request, Response, NextFunction } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../db/prismaClient";
-import { signToken, AuthUser } from "../middleware/auth";
+import { signToken, signVerificationToken, verifyVerificationToken, AuthUser, userFromRequest } from "../middleware/auth";
+import { sendVerificationEmail, isEmailConfigured } from "../services/emailService";
 
 const registerSchema = z.object({
   email: z.string().email("Email không hợp lệ"),
@@ -29,14 +30,25 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
       return res.status(409).json({ error: "Email đã được đăng ký" });
     }
 
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 giờ
+
     const user = await prisma.user.create({
       data: {
         email: email.toLowerCase(),
         name: name ?? email.split("@")[0],
         passwordHash: await bcrypt.hash(password, 10),
         role: "USER",
+        verifyOtp: otp,
+        verifyOtpExpiresAt: expiresAt,
       },
     });
+
+    const verifyToken = signVerificationToken(user.id, user.email);
+    // Gửi email xác thực nền (không chặn đăng ký nếu gửi mail gặp lỗi mạng)
+    sendVerificationEmail(user.email, user.name, otp, verifyToken).catch((err) =>
+      console.error("[AUTH] Lỗi gửi email xác thực khi đăng ký:", err)
+    );
 
     const authUser: AuthUser = {
       id: user.id,
@@ -46,6 +58,7 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
       isEmailVerified: user.isEmailVerified,
     };
     res.status(201).json({
+      message: "Đăng ký thành công! Hệ thống đã gửi email xác thực đến hộp thư của bạn.",
       data: {
         token: signToken(authUser),
         user: {
@@ -131,12 +144,12 @@ export const me = async (req: Request, res: Response, next: NextFunction) => {
   }
 };
 
-/** POST /api/auth/send-verify-otp — gửi mã xác thực 6 số (cần requireAuth) */
+/** POST /api/auth/send-verify-otp — gửi mã xác thực & link qua email thật (cần requireAuth) */
 export const sendVerifyOtp = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.user!.id },
-      select: { id: true, email: true, isEmailVerified: true },
+      select: { id: true, email: true, name: true, isEmailVerified: true },
     });
 
     if (!user) {
@@ -147,9 +160,10 @@ export const sendVerifyOtp = async (req: Request, res: Response, next: NextFunct
       return res.status(400).json({ error: "Email của bạn đã được xác thực trước đó." });
     }
 
-    // Sinh mã ngẫu nhiên 6 chữ số
+    // Sinh mã ngẫu nhiên 6 chữ số và token xác thực 24 giờ
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 phút
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 giờ
+    const token = signVerificationToken(user.id, user.email);
 
     await prisma.user.update({
       where: { id: user.id },
@@ -159,28 +173,109 @@ export const sendVerifyOtp = async (req: Request, res: Response, next: NextFunct
       },
     });
 
-    console.log(`[AUTH-OTP] Mã xác thực cho ${user.email}: ${otp}`);
+    const emailResult = await sendVerificationEmail(user.email, user.name, otp, token);
 
     res.json({
-      message: `Mã xác thực 6 số đã được tạo (hết hạn sau 10 phút).`,
-      // devOtp trả về để thuận tiện test demo khi chưa gắn dịch vụ gửi mail SMTP thực tế
-      devOtp: otp,
+      message: emailResult.message || `Đã gửi mã xác thực và link kích hoạt đến email ${user.email}.`,
+      emailConfigured: isEmailConfigured(),
+      devOtp: emailResult.devLink ? otp : undefined,
+      devLink: emailResult.devLink,
     });
   } catch (error) {
     next(error);
   }
 };
 
-/** POST /api/auth/verify-email — xác thực mã OTP (cần requireAuth) */
+/**
+ * POST /api/auth/verify-email — xác thực email bằng mã OTP 6 số HOẶC token trong link email
+ * Hỗ trợ cả người dùng đã đăng nhập hoặc bấm link trực tiếp từ email (token)
+ */
 export const verifyEmail = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { otp } = req.body;
+    const { otp, token, email } = req.body;
+
+    // 1. Trường hợp xác thực bằng Token (bấm link trong email)
+    if (token && typeof token === "string") {
+      const payload = verifyVerificationToken(token.trim());
+      if (!payload) {
+        return res.status(400).json({ error: "Liên kết xác thực không hợp lệ hoặc đã hết hạn (quá 24 giờ). Vui lòng yêu cầu gửi lại." });
+      }
+
+      const user = await prisma.user.findUnique({
+        where: { id: payload.sub },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          role: true,
+          isEmailVerified: true,
+          disabled: true,
+        },
+      });
+
+      if (!user) {
+        return res.status(404).json({ error: "Không tìm thấy tài khoản tương ứng với liên kết này." });
+      }
+
+      if (user.disabled) {
+        return res.status(403).json({ error: "Tài khoản này đã bị khóa." });
+      }
+
+      // Đánh dấu đã xác thực
+      const updated = await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          isEmailVerified: true,
+          verifyOtp: null,
+          verifyOtpExpiresAt: null,
+        },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          role: true,
+          isEmailVerified: true,
+        },
+      });
+
+      const authUser: AuthUser = {
+        id: updated.id,
+        email: updated.email,
+        name: updated.name,
+        role: updated.role,
+        isEmailVerified: true,
+      };
+
+      return res.json({
+        message: "Xác thực email thành công! Bạn hiện có đầy đủ quyền đăng bài, đánh giá và bình luận.",
+        data: {
+          token: signToken(authUser),
+          user: updated,
+        },
+      });
+    }
+
+    // 2. Trường hợp xác thực bằng mã OTP 6 số
     if (!otp || typeof otp !== "string" || otp.trim().length !== 6) {
-      return res.status(400).json({ error: "Vui lòng nhập đúng mã xác thực 6 chữ số." });
+      return res.status(400).json({ error: "Vui lòng nhập đúng mã xác thực 6 chữ số hoặc cung cấp token hợp lệ." });
+    }
+
+    // Tìm user: từ req.user (nếu có token bearer) HOẶC từ email truyền vào
+    let targetUserId = req.user?.id;
+    if (!targetUserId && email && typeof email === "string") {
+      const found = await prisma.user.findUnique({
+        where: { email: email.trim().toLowerCase() },
+        select: { id: true },
+      });
+      targetUserId = found?.id;
+    }
+
+    if (!targetUserId) {
+      return res.status(400).json({ error: "Vui lòng đăng nhập hoặc cung cấp email để xác thực OTP." });
     }
 
     const user = await prisma.user.findUnique({
-      where: { id: req.user!.id },
+      where: { id: targetUserId },
       select: {
         id: true,
         email: true,
@@ -189,7 +284,7 @@ export const verifyEmail = async (req: Request, res: Response, next: NextFunctio
         isEmailVerified: true,
         verifyOtp: true,
         verifyOtpExpiresAt: true,
-        preferences: true,
+        disabled: true,
       },
     });
 
@@ -197,10 +292,21 @@ export const verifyEmail = async (req: Request, res: Response, next: NextFunctio
       return res.status(404).json({ error: "Không tìm thấy tài khoản" });
     }
 
+    if (user.disabled) {
+      return res.status(403).json({ error: "Tài khoản này đã bị khóa." });
+    }
+
     if (user.isEmailVerified) {
       return res.json({
-        message: "Email đã được xác thực thành công.",
+        message: "Email của bạn đã được xác thực trước đó.",
         data: {
+          token: signToken({
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            role: user.role,
+            isEmailVerified: true,
+          }),
           user: {
             id: user.id,
             email: user.email,
@@ -217,7 +323,7 @@ export const verifyEmail = async (req: Request, res: Response, next: NextFunctio
     }
 
     if (new Date() > user.verifyOtpExpiresAt) {
-      return res.status(400).json({ error: "Mã xác thực đã hết hạn (quá 10 phút). Vui lòng yêu cầu mã mới." });
+      return res.status(400).json({ error: "Mã xác thực đã hết hạn. Vui lòng yêu cầu mã mới." });
     }
 
     if (user.verifyOtp !== otp.trim()) {
@@ -238,7 +344,6 @@ export const verifyEmail = async (req: Request, res: Response, next: NextFunctio
         name: true,
         role: true,
         isEmailVerified: true,
-        preferences: true,
       },
     });
 

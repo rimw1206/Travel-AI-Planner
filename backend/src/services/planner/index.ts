@@ -263,6 +263,21 @@ export async function chatWithContext(
     });
     if (trip) {
       city = trip.city;
+
+      // Tìm hoạt động có chi phí cao nhất và thấp nhất trong lịch trình
+      let maxCostItem: { name: string; cost: number; dayIndex: number } | null = null;
+      for (const d of trip.itineraryDays) {
+        for (const it of d.items) {
+          const name = it.title || it.place?.name || "Hoạt động";
+          const cost = it.includedInPackage ? 0 : (it.estimatedCostVnd || it.place?.avgPriceVnd || 0);
+          if (cost > 0) {
+            if (!maxCostItem || cost > maxCostItem.cost) {
+              maxCostItem = { name, cost, dayIndex: d.dayIndex };
+            }
+          }
+        }
+      }
+
       const dayLines = trip.itineraryDays.map((d) =>
         `  Ngày ${d.dayIndex}: ${d.items
           .map((it) => {
@@ -272,7 +287,15 @@ export async function chatWithContext(
           })
           .join(" → ")}`
       );
-      tripCtx = `Lịch trình đang mở "${trip.title}" (${trip.city}, ${trip.days} ngày, ${trip.people} người, tổng ${trip.totalBudgetVnd ?? 0}đ):\n${dayLines.join("\n")}`;
+
+      const cap = trip.budgetCapVnd || trip.totalBudgetVnd;
+      const capStr = cap ? `${cap.toLocaleString()}đ` : "chưa đặt";
+      const maxStr = maxCostItem ? `\n- Hoạt động đắt nhất trong lịch trình hiện tại: "${maxCostItem.name}" (~${maxCostItem.cost.toLocaleString()}đ tại Ngày ${maxCostItem.dayIndex})` : "";
+
+      tripCtx = `Lịch trình đang mở "${trip.title}" (${trip.city}, ${trip.days} ngày, ${trip.people} người):
+- Hạn mức ngân sách: ${capStr}${maxStr}
+- Chi tiết các ngày:
+${dayLines.join("\n")}`;
     }
   }
   if (!city) city = cityFromMessage(message);

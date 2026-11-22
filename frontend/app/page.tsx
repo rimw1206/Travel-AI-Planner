@@ -19,6 +19,7 @@ const MapView = dynamic(() => import("../components/MapView"), {
   ),
 });
 import AIChatSidebar from "../components/AIChatSidebar";
+import CreateTripModal from "../components/CreateTripModal";
 import {
   IconSparkles,
   IconArrowRight,
@@ -33,6 +34,7 @@ import {
   IconBookmark,
   IconPlus,
   IconTrash,
+  IconEdit,
   IconPrinter,
   IconCopy,
   IconChevronDown,
@@ -53,7 +55,7 @@ import type {
   StatItem,
 } from "../lib/types";
 import { hydrateFromTrip, toPlanPayload, type ApiTrip } from "../lib/tripMapper";
-import { recalcRoutes, recalculateActivityTimes } from "../lib/routeUtils";
+import { recalcRoutes, recalculateActivityTimes, parseTimeToMinutes } from "../lib/routeUtils";
 import {
   saveActiveTripProgress,
   getActiveTripProgress,
@@ -122,6 +124,27 @@ export default function HomePage() {
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [showEngineDetails, setShowEngineDetails] = useState(false);
   const [streamSteps, setStreamSteps] = useState<StreamStep[]>([]);
+  const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const [prefilledCity, setPrefilledCity] = useState<string | undefined>(undefined);
+
+  const handleManualTripCreated = (trip: ApiTrip) => {
+    const adapted = hydrateFromTrip(trip);
+    skipPersistRef.current = true;
+    setResult(adapted);
+    setItineraryId(trip.id);
+    setPhase("done");
+    saveActiveTripProgress({
+      itineraryId: trip.id,
+      userId: user?.id,
+    });
+    setNotice(
+      `Đã tạo lịch trình "${trip.title}" (${trip.days} ngày). Bạn có thể bấm "+ Thêm điểm đến / hoạt động" để tự do lên kế hoạch!`
+    );
+    setTimeout(() => setNotice(null), 6000);
+    if (typeof window !== "undefined") {
+      window.history.replaceState({}, "", `/?tripId=${trip.id}`);
+    }
+  };
 
   // Bỏ qua persist lần đầu (khi result mới sinh ra từ pipeline / hydrate)
   const skipPersistRef = useRef(true);
@@ -226,6 +249,36 @@ export default function HomePage() {
       return () => {
         cancelled = true;
       };
+    }
+
+    const queryCity = urlParams?.get("city");
+    const queryMustVisit = urlParams?.get("mustVisit") || urlParams?.get("place");
+
+    if (queryCity) {
+      setPrefilledCity(queryCity);
+    }
+
+    if (queryMustVisit) {
+      const generatedPrompt = queryCity
+        ? `Lên lịch trình ${queryCity} 3 ngày 2 đêm, nhất định phải ghé ${queryMustVisit}`
+        : `Lên lịch trình du lịch 3 ngày 2 đêm, nhất định phải ghé ${queryMustVisit}`;
+      setMessage(generatedPrompt);
+      setPhase("idle");
+      setResult(null);
+      setNotice(
+        `✨ Đã thêm "${queryMustVisit}" (${queryCity || "điểm đến"}) vào yêu cầu lịch trình. Bạn có thể bấm "Tạo lịch trình AI" hoặc chọn thêm ngày bên dưới!`
+      );
+      if (typeof window !== "undefined" && window.history.replaceState) {
+        window.history.replaceState({}, "", "/");
+      }
+      setTimeout(() => {
+        const promptEl = document.getElementById("prompt");
+        if (promptEl) {
+          promptEl.focus();
+          promptEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 200);
+      return;
     }
 
     const progress = getActiveTripProgress<PlannerResult>(user?.id ?? null);
@@ -532,6 +585,17 @@ export default function HomePage() {
         if (day.dayIndex !== dayIndex) return day;
         const newItems = [...day.items];
         newItems[activityIndex] = updatedActivity;
+
+        // Tự động sắp xếp lại theo thứ tự thời gian tăng dần
+        newItems.sort((a, b) => {
+          const tA = parseTimeToMinutes(a.time);
+          const tB = parseTimeToMinutes(b.time);
+          if (tA == null && tB == null) return 0;
+          if (tA == null) return 1;
+          if (tB == null) return -1;
+          return tA - tB;
+        });
+
         const newEstimatedCost = newItems.reduce(
           (sum, it) => sum + (it.costIncludedInAccommodation ? 0 : (it.costVnd || 0)),
           0
@@ -579,7 +643,7 @@ export default function HomePage() {
       if (itineraryId) {
         apiFetch(`/trips/${itineraryId}`, {
           method: "PUT",
-          body: {
+          json: {
             days: recalcedDays.length,
             plan: toPlanPayload({ ...prev, days: recalcedDays }),
           },
@@ -643,6 +707,17 @@ export default function HomePage() {
       const newDays = prev.days.map((day) => {
         if (day.dayIndex !== dayIndex) return day;
         const newItems = [...day.items, newActivity];
+
+        // Tự động sắp xếp lại theo thứ tự thời gian tăng dần
+        newItems.sort((a, b) => {
+          const tA = parseTimeToMinutes(a.time);
+          const tB = parseTimeToMinutes(b.time);
+          if (tA == null && tB == null) return 0;
+          if (tA == null) return 1;
+          if (tB == null) return -1;
+          return tA - tB;
+        });
+
         const newEstimatedCost = newItems.reduce(
           (sum, it) => sum + (it.costIncludedInAccommodation ? 0 : (it.costVnd || 0)),
           0
@@ -1099,6 +1174,15 @@ export default function HomePage() {
                       Bắt đầu lại
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setIsManualModalOpen(true)}
+                    className="btn btn-secondary !px-4 !py-2.5 inline-flex items-center gap-1.5 font-semibold text-xs sm:text-sm hover:border-brand-300 hover:text-brand-700 transition-all shadow-2xs"
+                    title="Tự chọn điểm đến và số ngày để tự sắp xếp lịch trình thủ công không cần AI"
+                  >
+                    <IconEdit size={16} />
+                    Tự tạo thủ công
+                  </button>
                   <button
                     onClick={handleSubmit}
                     disabled={phase === "loading" || !message.trim()}
@@ -1762,6 +1846,14 @@ export default function HomePage() {
 
       {/* ============ Cách hoạt động & Kiến trúc Multi-Agent ============ */}
       <PipelinePanel />
+
+      {/* Modal tự tạo lịch trình thủ công */}
+      <CreateTripModal
+        isOpen={isManualModalOpen}
+        onClose={() => setIsManualModalOpen(false)}
+        onCreated={handleManualTripCreated}
+        initialCity={prefilledCity}
+      />
 
       {/* ============ Footer chuyên nghiệp ============ */}
       <Footer />

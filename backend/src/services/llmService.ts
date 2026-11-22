@@ -31,10 +31,10 @@ function sanitizePromptForLLM(prompt: string): string {
  * model trên Colab có thể chết/treo vô hạn. Không timeout → request /generate
  * treo mãi (đã gặp thực tế: 300s không phản hồi).
  */
-const LLM_TIMEOUT_MS = parseInt(process.env.LLM_TIMEOUT_MS || "120000", 10);
-const VLLM_SYSTEM_PROMPT = `Bạn là thành phần suy luận cho ứng dụng lập lịch du lịch.
-Tuân thủ chính xác yêu cầu đầu ra trong tin nhắn người dùng. Không bịa dữ kiện hay hành động.
-Nếu được yêu cầu JSON, chỉ trả JSON hợp lệ, không markdown hay diễn giải.`;
+const LLM_TIMEOUT_MS = parseInt(process.env.LLM_TIMEOUT_MS || "240000", 10);
+const VLLM_SYSTEM_PROMPT = `Bạn là hệ thống backend xử lý dữ liệu và thiết kế lịch trình du lịch.
+TUYỆT ĐỐI KHÔNG sinh thẻ <think> hay độc thoại suy nghĩ.
+BẮT BUỘC chỉ trả về kết quả cuối cùng (JSON hoặc văn bản trả lời) ngay lập tức, không giải thích hay dẫn dắt.`;
 
 export interface LLMCallOptions {
   /** Giới hạn đầu ra theo tác vụ để tránh một parser JSON sinh hàng nghìn token. */
@@ -51,10 +51,34 @@ function isVllmUrl(url: string): boolean {
   return url.includes("trycloudflare.com") || (!url.includes("gradio.live") && !url.includes("hf.space"));
 }
 
+let cachedVllmModelName: string | null = null;
+
+async function getVllmModelName(baseUrl: string): Promise<string> {
+  if (process.env.COLAB_MODEL_NAME) return process.env.COLAB_MODEL_NAME;
+  if (cachedVllmModelName) return cachedVllmModelName;
+  try {
+    const res = await fetch(`${baseUrl}/v1/models`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) {
+      const data: any = await res.json();
+      const firstModel = data?.data?.[0]?.id;
+      if (firstModel) {
+        cachedVllmModelName = firstModel;
+        console.log(`🤖 vLLM tự động nhận diện model: ${firstModel}`);
+        return firstModel;
+      }
+    }
+  } catch {
+    // fallback
+  }
+  return "Qwen/Qwen3-8B-AWQ";
+}
+
 async function callVLLM(prompt: string, options: LLMCallOptions = {}): Promise<string> {
   const baseUrl = COLAB_URL.replace(/\/+$/, "");
   const endpoint = `${baseUrl}/v1/chat/completions`;
-  const modelName = process.env.COLAB_MODEL_NAME || "Qwen/Qwen2.5-3B-Instruct";
+  const modelName = await getVllmModelName(baseUrl);
 
   const response = await fetch(endpoint, {
     method: "POST",
@@ -71,19 +95,41 @@ async function callVLLM(prompt: string, options: LLMCallOptions = {}): Promise<s
       ],
       temperature: options.temperature ?? 0.2,
       max_tokens: options.maxTokens ?? 900,
+      // Tắt chế độ thinking của Qwen 3 — giảm thời gian từ ~130s xuống ~30-40s
+      chat_template_kwargs: { enable_thinking: false },
     }),
     signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
   });
 
   if (!response.ok) {
+    if (response.status === 404) {
+      cachedVllmModelName = null; // Reset cache nếu model không tồn tại
+    }
     const errorText = await response.text();
+    console.error(`❌ [vLLM Error] HTTP ${response.status}:`, errorText);
     throw new Error(`vLLM HTTP ${response.status}: ${errorText.slice(0, 300)}`);
   }
 
   const data: any = await response.json();
-  const text = data?.choices?.[0]?.message?.content;
+  const choice = data?.choices?.[0];
+  let text = choice?.message?.content;
+  if (!text && choice?.message?.reasoning_content) {
+    text = choice.message.reasoning_content;
+  }
   if (typeof text !== "string") {
     throw new Error("vLLM không trả về content hợp lệ trong choices[0].message");
+  }
+  // Loại bỏ các khối suy nghĩ <think>...</think> của các mô hình reasoning (như Qwen 3, QwQ, DeepSeek)
+  if (text.includes("</think>")) {
+    text = text.substring(text.indexOf("</think>") + 8).trim();
+  } else if (text.startsWith("<think>")) {
+    const codeBlock = text.indexOf("```");
+    const firstBrace = text.indexOf("{");
+    if (codeBlock !== -1) {
+      text = text.substring(codeBlock).trim();
+    } else if (firstBrace !== -1) {
+      text = text.substring(firstBrace).trim();
+    }
   }
   return text;
 }
@@ -190,7 +236,20 @@ export async function callLLM(prompt: string, options: LLMCallOptions = {}): Pro
  * LLM có thể bọc JSON trong ```json ... ```, hàm này tự xử lý.
  */
 export async function callLLMForJSON<T = any>(prompt: string, options: LLMCallOptions = {}): Promise<T> {
-  const raw = await callLLM(prompt, options);
+  let raw = await callLLM(prompt, options);
+
+  // Loại bỏ tag suy nghĩ <think>...</think> nếu có
+  if (raw.includes("</think>")) {
+    raw = raw.substring(raw.indexOf("</think>") + 8).trim();
+  } else if (raw.startsWith("<think>")) {
+    const codeBlock = raw.indexOf("```");
+    const firstBrace = raw.indexOf("{");
+    if (codeBlock !== -1) {
+      raw = raw.substring(codeBlock).trim();
+    } else if (firstBrace !== -1) {
+      raw = raw.substring(firstBrace).trim();
+    }
+  }
 
   // Bóc JSON ra khỏi markdown code block (nếu có)
   let jsonStr = raw.trim();

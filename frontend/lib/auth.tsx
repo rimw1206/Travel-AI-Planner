@@ -57,6 +57,7 @@ interface AuthContextValue {
   }) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
+  setSession: (token: string, user: AuthUser) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -190,6 +191,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const setSession = useCallback((newToken: string, newUser: AuthUser) => {
+    localStorage.setItem(TOKEN_KEY, newToken);
+    updateActiveTripOwner(newUser.id);
+    setToken(newToken);
+    setUser(newUser);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("tap:auth-login", { detail: newUser }));
+    }
+  }, []);
+
   const refreshUser = useCallback(async () => {
     try {
       const res = await apiFetch<{ data: AuthUser }>("/auth/me");
@@ -202,8 +213,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, token, loading, login, register, logout, refreshUser }),
-    [user, token, loading, login, register, logout, refreshUser]
+    () => ({ user, token, loading, login, register, logout, refreshUser, setSession }),
+    [user, token, loading, login, register, logout, refreshUser, setSession]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

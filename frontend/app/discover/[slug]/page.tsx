@@ -11,7 +11,6 @@ import PlaceCard, {
   StarRating,
   PRICE_SOURCE_LABEL,
 } from "../../../components/PlaceCard";
-import BudgetSummary from "../../../components/BudgetSummary";
 import PlaceImageGallery from "../../../components/PlaceImageGallery";
 import {
   IconArrowLeft,
@@ -25,6 +24,7 @@ import {
   IconShield,
   IconCompass,
   IconCheck,
+  IconSparkles,
 } from "../../../components/Icons";
 import { formatVND } from "../../../lib/format";
 import { apiFetch, useAuth } from "../../../lib/auth";
@@ -368,7 +368,7 @@ export default function PlaceDetailPage({
                   Đánh giá
                 </h2>
                 <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600">
-                  {reviewsLoading ? "Đang tải…" : `${approved.length} đã duyệt`}
+                  {reviewsLoading ? "Đang tải…" : `${approved.length} đánh giá`}
                 </span>
               </div>
 
@@ -536,22 +536,59 @@ export default function PlaceDetailPage({
 
           {/* ============ Cột phụ ============ */}
           <aside className="space-y-5 lg:sticky lg:top-24 lg:self-start">
-            <BudgetSummary
-              data={{
-                totalBudgetVnd: 1_000_000,
-                estimatedTotalCostVnd: place.avgPriceVnd ?? 0,
-                isOverBudget: false,
-                overBudgetByVnd: 0,
-              }}
-            />
+            {/* Chi phí tham khảo của địa điểm */}
+            <div className="card p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <p className="eyebrow flex items-center gap-1.5 text-slate-500 font-bold">
+                  <IconWallet size={14} className="text-brand-600" /> Chi phí tham khảo
+                </p>
+                <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                  {priceLevelText(place.priceLevel)}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-sm text-slate-500">Mức giá trung bình:</span>
+                <span className="text-lg font-bold text-slate-900">
+                  {free ? (
+                    <span className="text-emerald-600 font-semibold">Miễn phí vé vào</span>
+                  ) : (
+                    <>
+                      {formatVND(place.avgPriceVnd ?? 0)}
+                      {place.category === "HOTEL" && (
+                        <span className="text-xs font-normal text-slate-400"> / đêm</span>
+                      )}
+                      {place.category === "RESTAURANT" && (
+                        <span className="text-xs font-normal text-slate-400"> / người</span>
+                      )}
+                    </>
+                  )}
+                </span>
+              </div>
+              <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 leading-relaxed space-y-1">
+                <p className="font-semibold text-slate-700">💡 Mẹo dự trù kinh phí:</p>
+                <p>
+                  {place.category === "HOTEL"
+                    ? "Giá phòng có thể thay đổi vào cuối tuần hoặc dịp lễ tết. Nên đặt trước 1-2 tuần."
+                    : place.category === "RESTAURANT"
+                    ? "Mức giá ước tính cho 1 người ăn uống tiêu chuẩn. Hãy thêm vào lịch trình để AI tự động cộng vào tổng ngân sách cả chuyến!"
+                    : free
+                    ? "Điểm tham quan không thu vé vào cổng. Thích hợp cho chuyến đi tiết kiệm ngân sách."
+                    : "Chi phí vé vào cổng hoặc dịch vụ tham khảo. Sẽ được tổng hợp chính xác khi bạn lên lịch trình."}
+                </p>
+              </div>
+            </div>
 
             <div className="card p-5">
               <p className="eyebrow text-slate-400">Thêm vào lịch trình</p>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">
                 Yêu cầu AI đưa <strong className="text-slate-900">{place.name}</strong>{" "}
-                vào hành trình của bạn.
+                vào hành trình du lịch tại {place.city}.
               </p>
-              <Link href="/" className="btn btn-primary mt-4 w-full">
+              <Link
+                href={`/?city=${encodeURIComponent(place.city)}&mustVisit=${encodeURIComponent(place.name)}`}
+                className="btn btn-primary mt-4 w-full flex items-center justify-center gap-2 font-semibold shadow-sm"
+              >
+                <IconSparkles size={16} />
                 Tạo lịch trình với địa điểm này
               </Link>
             </div>

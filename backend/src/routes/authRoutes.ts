@@ -1,6 +1,6 @@
 import { Router } from "express";
 import * as authController from "../controllers/authController";
-import { requireAuth } from "../middleware/auth";
+import { requireAuth, optionalAuth } from "../middleware/auth";
 import { createRateLimit } from "../middleware/rateLimit";
 
 export const authRoutes = Router();
@@ -36,8 +36,13 @@ authRoutes.post("/login", loginByIp, loginByEmail, authController.login);
 // Thông tin người dùng hiện tại (cần header Authorization: Bearer <token>)
 authRoutes.get("/me", requireAuth, authController.me);
 
-// Gửi mã OTP xác thực email
+// Gửi mã OTP xác thực email và link kích hoạt
 authRoutes.post("/send-verify-otp", requireAuth, authController.sendVerifyOtp);
 
-// Xác thực email qua mã OTP
-authRoutes.post("/verify-email", requireAuth, authController.verifyEmail);
+// Xác thực email qua mã OTP hoặc qua Token link
+authRoutes.post("/verify-email", optionalAuth, authController.verifyEmail);
+authRoutes.get("/verify-email", optionalAuth, (req, res, next) => {
+  // Chuyển query token thành body để tái sử dụng verifyEmail
+  req.body = { ...req.body, token: req.query.token, email: req.query.email };
+  authController.verifyEmail(req, res, next);
+});

@@ -23,6 +23,7 @@ import {
   IconChevronDown,
   IconUser,
   IconPlus,
+  IconTrash,
 } from "../../components/Icons";
 import { formatVND } from "../../lib/format";
 import type { CommunityPost, Place } from "../../lib/types";
@@ -100,6 +101,19 @@ export default function CommunityPage() {
       });
     return () => ctrl.abort();
   }, []);
+
+  // Tự động mở chi tiết bài viết khi có query ?post= (từ thông báo hoặc liên kết trực tiếp)
+  useEffect(() => {
+    if (typeof window === "undefined" || posts.length === 0) return;
+    const urlParams = new URLSearchParams(window.location.search);
+    const targetPostId = urlParams.get("post");
+    if (targetPostId) {
+      const match = posts.find((p) => p.id === targetPostId);
+      if (match) {
+        setSelectedPost(match);
+      }
+    }
+  }, [posts]);
 
   // Địa điểm nổi bật cho khối "Địa điểm được nhắc nhiều"
   useEffect(() => {
@@ -206,6 +220,26 @@ export default function CommunityPage() {
             : null,
         );
       }
+    }
+  }
+
+  /** Xóa bài viết (chỉ tác giả hoặc admin) */
+  async function handleDeletePost(id: string) {
+    if (
+      !window.confirm(
+        "Bạn có chắc chắn muốn xóa bài viết này không? Toàn bộ bình luận và lượt thích liên quan sẽ bị xóa vĩnh viễn."
+      )
+    ) {
+      return;
+    }
+    try {
+      await apiFetch(`/posts/${id}`, { method: "DELETE" });
+      setPosts((prev) => prev.filter((p) => p.id !== id));
+      if (selectedPost?.id === id) {
+        setSelectedPost(null);
+      }
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : "Xóa bài viết thất bại");
     }
   }
 
@@ -550,6 +584,8 @@ export default function CommunityPage() {
               <PostCard
                 key={post.id}
                 post={post}
+                canDelete={Boolean(user && (post.userId === user.id || user.role === "ADMIN"))}
+                onDelete={() => handleDeletePost(post.id)}
                 onLike={() => toggleLike(post.id)}
                 onClick={() => setSelectedPost(post)}
               />
@@ -648,6 +684,8 @@ export default function CommunityPage() {
       {selectedPost && (
         <PostDetailModal
           post={selectedPost}
+          canDelete={Boolean(user && (selectedPost.userId === user.id || user.role === "ADMIN"))}
+          onDelete={() => handleDeletePost(selectedPost.id)}
           onClose={() => setSelectedPost(null)}
           onLike={() => toggleLike(selectedPost.id)}
         />
@@ -674,10 +712,14 @@ function PostCard({
   post,
   onLike,
   onClick,
+  onDelete,
+  canDelete,
 }: {
   post: CommunityPost;
   onLike: () => void;
   onClick: () => void;
+  onDelete?: () => void;
+  canDelete?: boolean;
 }) {
   const liked = post.likedByMe ?? false;
   const hasImages = Array.isArray(post.images) && post.images.length > 0;
@@ -699,11 +741,26 @@ function PostCard({
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
 
-          {/* Tag thành phố trên ảnh */}
-          <span className="absolute top-3 left-3 inline-flex items-center gap-1 rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-bold text-slate-800 shadow-xs backdrop-blur-md">
-            <IconPin size={10} className="text-brand-600" />
-            {post.city}
-          </span>
+          {/* Tag thành phố trên ảnh & nút xóa */}
+          <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
+            <span className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-bold text-slate-800 shadow-xs backdrop-blur-md">
+              <IconPin size={10} className="text-brand-600" />
+              {post.city}
+            </span>
+            {canDelete && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete?.();
+                }}
+                title="Xóa bài viết"
+                className="flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-rose-600 shadow-xs backdrop-blur-md hover:bg-rose-50 hover:text-rose-700 transition-colors"
+              >
+                <IconTrash size={12} />
+              </button>
+            )}
+          </div>
 
           {/* Số lượng ảnh nếu > 1 */}
           {post.images!.length > 1 && (
@@ -719,9 +776,24 @@ function PostCard({
             <IconPin size={10} className="text-brand-600" />
             {post.city}
           </span>
-          <span className="text-[11px] font-medium text-slate-500">
-            {new Date(post.createdAt).toLocaleDateString("vi-VN")}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-medium text-slate-500">
+              {new Date(post.createdAt).toLocaleDateString("vi-VN")}
+            </span>
+            {canDelete && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete?.();
+                }}
+                title="Xóa bài viết"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors"
+              >
+                <IconTrash size={12} />
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1325,10 +1397,14 @@ function PostDetailModal({
   post,
   onClose,
   onLike,
+  onDelete,
+  canDelete,
 }: {
   post: CommunityPost;
   onClose: () => void;
   onLike: () => void;
+  onDelete?: () => void;
+  canDelete?: boolean;
 }) {
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const images = post.images || [];
@@ -1372,13 +1448,25 @@ function PostDetailModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
-          >
-            <IconX size={18} />
-          </button>
+          <div className="flex items-center gap-2">
+            {canDelete && (
+              <button
+                type="button"
+                onClick={onDelete}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors shadow-2xs"
+              >
+                <IconTrash size={13} />
+                Xóa bài
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+            >
+              <IconX size={18} />
+            </button>
+          </div>
         </div>
 
         {/* Nội dung cuộn được */}

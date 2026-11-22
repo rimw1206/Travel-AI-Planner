@@ -43,6 +43,28 @@ export function signToken(user: AuthUser): string {
   );
 }
 
+/** Cấp token xác thực email gửi trong link kích hoạt — hạn 24 giờ */
+export function signVerificationToken(userId: string, email: string): string {
+  return jwt.sign(
+    { sub: userId, email: email.toLowerCase(), purpose: "email_verification" },
+    env.jwtSecret,
+    { expiresIn: "24h" }
+  );
+}
+
+/** Giải mã và kiểm tra token xác thực email */
+export function verifyVerificationToken(token: string): { sub: string; email: string } | null {
+  try {
+    const payload = jwt.verify(token, env.jwtSecret) as any;
+    if (payload && payload.purpose === "email_verification" && payload.sub && payload.email) {
+      return { sub: payload.sub, email: payload.email };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /** Trích user từ header `Authorization: Bearer <token>`; null nếu không có/không hợp lệ */
 export function userFromRequest(req: Request): AuthUser | null {
   const header = req.headers.authorization;

@@ -128,13 +128,12 @@ export async function runPlanner(
       const slotList = t.slots
         .map(
           (s) =>
-            `        { "slot": "${s.slot}", "placeId": "ID hoặc tên địa điểm từ pool", "note": "Tên món/hoạt động", "rationale": "Lý do chọn súc tích (~10-15 từ)", "experienceTip": "Mẹo trải nghiệm (~10-15 từ)" }`
+            `        { "slot": "${s.slot}", "placeId": "ID hoặc tên địa điểm từ pool", "note": "Tên món/hoạt động ngắn gọn" }`
         )
         .join(",\n");
       return `    {
       "dayIndex": ${t.dayIndex},
-      "theme": "Chủ đề độc bản của Ngày ${t.dayIndex} (KHÔNG sao chép ngày khác)",
-      "pacingSummary": "Nhịp điệu trải nghiệm riêng của Ngày ${t.dayIndex}",
+      "theme": "Chủ đề Ngày ${t.dayIndex}",
       "assignments": [\n${slotList}\n      ]
     }`;
     })
@@ -161,15 +160,14 @@ ${poolBlock}
 ${slotDesc}
 
 ═══ NGUYÊN TẮC THIẾT KẾ HÀNH TRÌNH ═══
-1. TƯ DUY KỂ CHUYỆN (STORYTELLING & PACING):
-   - Đặt tiêu đề chuyến đi ("title") gợi cảm hứng và phong cách sống riêng.
-   - Viết lời tựa ("overviewStory") gồm 2-3 câu truyền cảm hứng, giải thích tinh thần của hành trình này.
-   - Mỗi ngày ("dayIndex") PHẢI CÓ chủ đề ("theme") và nhịp điệu ("pacingSummary") RIÊNG BIỆT. Tuyệt đối không sao chép cùng một câu từ Ngày 1 sang Ngày 2!
+1. TƯ DUY KỂ CHUYỆN (STORYTELLING):
+   - "title": tên chuyến đi gợi cảm hứng.
+   - "overviewStory": 1-2 câu truyền cảm hứng về hành trình.
+   - Mỗi ngày PHẢI có "theme" riêng biệt. Không sao chép từ ngày khác.
 
-2. THUYẾT MINH LÝ DO & MẸO TRẢI NGHIỆM (REASONING & TIPS):
-   - Với mỗi điểm đến trong "assignments", viết rõ:
-     + "rationale": 1 câu súc tích (~10-15 từ) giải thích lý do vì sao bạn chọn điểm này cho du khách (liên kết với sở thích, phong cách hay thời điểm trong ngày).
-     + "experienceTip": 1 bí kíp thực tế ngắn (~10-15 từ) (món ăn đặc sắc nên thử, thời điểm ánh sáng đẹp nhất, góc ngồi ngắm cảnh).
+2. THUYẾT MINH LÝ DO & MẸO TRẢI NGHIỆM (OPTIONAL — điền nếu còn token):
+   - "rationale": lý do chọn điểm (~8-10 từ).
+   - "experienceTip": bí kíp thực tế (~8-10 từ).
 
 3. ĐẢM BẢO TÍNH KHẢ THI & CHỐNG TRÙNG LẶP TUYỆT ĐỐI (GROUNDING & DIVERSITY):
    - NGUYÊN TẮC CHỐNG TRÙNG LẶP:
@@ -183,7 +181,7 @@ ${slotDesc}
      + morning_activity, afternoon_activity, evening_activity: Chọn từ ATTRACTIONS (hoặc cafe ngắm cảnh/chợ đêm)
    - BẮT BUỘC sinh đầy đủ toàn bộ ${intent.days} ngày (từ Ngày 1 đến Ngày ${intent.days}) trong mảng "days", tuyệt đối không được dừng hay bỏ sót ngày nào.
 
-═══ ĐỊNH DẠNG ĐẦU RA (CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ, ĐỦ ${intent.days} NGÀY) ═══
+═══ ĐỊNH DẠNG ĐẦU RA (CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ, ĐỦ ${intent.days} NGÀY — KHÔNG THÊM VĂN BẢN NGOÀI JSON) ═══
 {
   "title": "Tên chuyến đi gợi cảm (Ví dụ: 'Đà Lạt - Sương Mù & Hương Cà Phê Mây')",
   "overviewStory": "Lời tựa 2-3 câu thuyết minh bức tranh tổng thể của chuyến đi dành riêng cho khách",
@@ -193,7 +191,10 @@ ${expectedDaysSkeleton}
 }`;
 
   try {
-    return await callLLMForJSON<LLMResponse>(prompt, { maxTokens: 2200, temperature: 0.2 });
+    const dynamicMaxTokens = Math.min(4000, Math.max(2500, (intent.days || 3) * 700 + 1000));
+    const result = await callLLMForJSON<LLMResponse>(prompt, { maxTokens: dynamicMaxTokens, temperature: 0.2 });
+    console.log(`✅ [PlannerAgent] LLM returned ${result?.days?.length || 0} days, title: "${result?.title}"`);
+    return result;
   } catch (err: any) {
     console.error(`❌ [PlannerAgent] Lỗi gọi LLM hoặc parse JSON: ${err?.message}`);
     return { title: `Chuyến đi ${intent.city}`, days: [] };

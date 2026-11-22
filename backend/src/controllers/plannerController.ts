@@ -15,15 +15,7 @@ import {
   previewItineraryEdit,
   tripInclude,
   formatItinerarySnapshot,
-  isIncompleteTemporalMessage,
-  normalized,
-  hasExplicitEditRequest,
-  parseVnd,
-  peopleFrom,
-  isAdditivePeopleRequest,
-  daysFromDuration,
-  isAdditiveDaysRequest,
-  isRemoveDaysRequest,
+  isPureQuestionOrInquiry,
 } from "../services/itineraryEditor";
 import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middleware/auth";
 import { cityFromMessage, detectAnyCityCandidate } from "../services/planner/intentAgent";
@@ -32,28 +24,6 @@ import { getSystemSettings } from "../services/settingsService";
 
 /** Regex chốt chặn số ngày — GIỐNG hệt frontend (page.tsx) để không lệch khi sửa. */
 export const DAY_COUNT_RE = /(\d+)\s*(?:ngày|ngay|đêm|dem|n\b)/i;
-
-/** Chặn đề xuất có tên địa điểm không hề xuất hiện trong lời người dùng (trừ các câu hỏi quan hệ/so sánh/phản hồi đề xuất cũ). */
-function hasUserGrounding(message: string, hasPending: boolean, ...values: Array<string | undefined>): boolean {
-  const norm = normalized(message);
-
-  // 1. Phản hồi tiếp nối cho đề xuất đang chờ (VD: "à thôi thay nó bằng cái khác đi", "hơi đắt cái nào rẻ hơn đi")
-  if (hasPending && /(?:thay|doi|thoi|a thoi|re hon|dat|mac|khac|bot|giam|khong lay|mon khac|quan khac)/i.test(norm)) {
-    return true;
-  }
-
-  // 2. Truy vấn tương đối / so sánh / vị trí trên lịch trình (VD: "bớt hoạt động chi phí cao nhất", "xóa hoạt động đầu ngày 1")
-  if (/(?:cao nhat|dat nhat|mac nhat|re nhat|re hon|dat hon|ton nhat|nhieu tien nhat|it tien nhat|dau tien|dau ngay|cuoi ngay|hoat dong dau|hoat dong cuoi|buoi sang|buoi trua|buoi chieu|buoi toi|dem ngay|ngay dau|ngay cuoi|cai nao|cai khac|thay no|doi no|xoa no|bo no)/i.test(norm)) {
-    return true;
-  }
-
-  const ignored = new Set(["them", "thay", "doi", "hoat", "dong", "dia", "diem", "khac", "re", "hon", "bat", "ky", "quan", "an", "mon", "lat", "dalat"]);
-  const messageTokens = new Set(norm.split(/\s+/).filter((token) => token.length >= 3));
-  const entityTokens = values
-    .flatMap((value) => normalized(value || "").split(/\s+/))
-    .filter((token) => token.length >= 3 && !ignored.has(token));
-  return entityTokens.some((token) => messageTokens.has(token));
-}
 
 /** Danh sách các thành phố hệ thống đã có dữ liệu mẫu sẵn sàng */
 export const SUPPORTED_CITIES = [
@@ -215,26 +185,37 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       });
     }
 
-    // Trọng số ưu tiên: User Personal Weights (nếu có) -> System Baseline Weights
+    // Trọng số ưu tiên & sở thích cá nhân: User Preferences (nếu có) -> System Baseline
     let userWeights: any = null;
+    let userPace: string | null = null;
+    let userDefaultInterests: string[] = [];
     if (req.user?.id) {
       const dbUser = await prisma.user.findUnique({
         where: { id: req.user.id },
         select: { preferences: true },
       });
       if (dbUser?.preferences && typeof dbUser.preferences === "object") {
-        userWeights = (dbUser.preferences as any).weights;
+        const pref = dbUser.preferences as any;
+        userWeights = pref.weights;
+        if (pref.pace) userPace = pref.pace;
+        if (Array.isArray(pref.defaultInterests) && pref.defaultInterests.length > 0) {
+          userDefaultInterests = pref.defaultInterests;
+        }
       }
     }
     const effectiveWeights = userWeights || settings.weights;
+    const combinedInterests = Array.from(new Set([...(interests || []), ...userDefaultInterests]));
+    const effectiveMessage = userPace && !message.toLowerCase().includes("nhịp") && !message.toLowerCase().includes("thư thả") && !message.toLowerCase().includes("chill")
+      ? `${message} (Ưu tiên nhịp điệu ${userPace === "relaxed" ? "thư thả, nhẹ nhàng" : userPace === "fast" ? "sôi động, trải nghiệm nhiều" : "cân bằng vừa phải"})`
+      : message;
 
     const result: PlannerResult = await generateTripPlan({
-      message,
+      message: effectiveMessage,
       city: targetCity,
       days: finalDays,
       people,
       budget,
-      interests,
+      interests: combinedInterests.length > 0 ? combinedInterests : undefined,
       enableCritic,
       weights: effectiveWeights,
     });
@@ -421,28 +402,39 @@ export const generateStream = async (req: Request, res: Response) => {
       return res.end();
     }
 
-    // Trọng số ưu tiên: User Personal Weights (nếu có) -> System Baseline Weights
+    // Trọng số ưu tiên & sở thích cá nhân: User Preferences (nếu có) -> System Baseline
     let userWeightsStream: any = null;
+    let userPaceStream: string | null = null;
+    let userDefaultInterestsStream: string[] = [];
     if (req.user?.id) {
       const dbUser = await prisma.user.findUnique({
         where: { id: req.user.id },
         select: { preferences: true },
       });
       if (dbUser?.preferences && typeof dbUser.preferences === "object") {
-        userWeightsStream = (dbUser.preferences as any).weights;
+        const pref = dbUser.preferences as any;
+        userWeightsStream = pref.weights;
+        if (pref.pace) userPaceStream = pref.pace;
+        if (Array.isArray(pref.defaultInterests) && pref.defaultInterests.length > 0) {
+          userDefaultInterestsStream = pref.defaultInterests;
+        }
       }
     }
     const effectiveWeightsStream = userWeightsStream || settings.weights;
+    const combinedInterestsStream = Array.from(new Set([...(interests || []), ...userDefaultInterestsStream]));
+    const effectiveMessageStream = userPaceStream && !message.toLowerCase().includes("nhịp") && !message.toLowerCase().includes("thư thả") && !message.toLowerCase().includes("chill")
+      ? `${message} (Ưu tiên nhịp điệu ${userPaceStream === "relaxed" ? "thư thả, nhẹ nhàng" : userPaceStream === "fast" ? "sôi động, trải nghiệm nhiều" : "cân bằng vừa phải"})`
+      : message;
 
     // Chạy pipeline với progress callback
     const result = await generateTripPlanWithProgress(
       {
-        message,
+        message: effectiveMessageStream,
         city: targetCity,
         days: finalDays,
         people,
         budget,
-        interests,
+        interests: combinedInterestsStream.length > 0 ? combinedInterestsStream : undefined,
         enableCritic,
         weights: effectiveWeightsStream,
       },
@@ -614,16 +606,9 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         }
       }
 
-      const normMsg = (message || "").trim().toLowerCase();
-      const isAgreement =
-        confirmed === true ||
-        /^(đúng|đồng ý|dong y|xác nhận|xac nhan|ok|oke|chấp nhận|chap nhan|áp dụng|ap dung|yes|y|chuẩn|chuan|được|duoc|thực hiện|thuc hien|tiến hành|tien hanh|ừ|uh|có|co)$/i.test(normMsg) ||
-        /^(đồng ý|xác nhận|áp dụng|thực hiện|tiến hành)/i.test(normMsg);
-
-      const isPureRejection =
-        confirmed === false ||
-        /^(hủy|huy|thôi|thoi|không|khong|hủy bỏ|huy bo|dừng|dung|bỏ qua|bo qua|giữ nguyên|giu nguyen|no|n|cancel)$/i.test(normMsg) ||
-        /^(hủy|không áp dụng|thôi không)$/i.test(normMsg);
+      // Xác nhận là tín hiệu UI có cấu trúc, không suy diễn từ các từ như "y"/"ok".
+      const isAgreement = confirmed === true;
+      const isPureRejection = confirmed === false;
 
       // A. Nếu có pendingAction đang chờ xác nhận:
       if (pendingAction && typeof pendingAction === "object" && pendingAction.action) {
@@ -685,93 +670,14 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         : history;
       let action = await classifyEditIntent(effectiveMessage, intentHistory, itinerarySnapshot);
 
-      // Cập nhật targetDay nếu người dùng nêu rõ số ngày muốn xóa (VD: "bỏ ngày 3", "xóa ngày 2")
-      const removeSpecificDayMatch = normalized(message || "").match(/(?:bo|bot|xoa|huy)\s+ngay\s*(\d{1,2})/);
-      if (removeSpecificDayMatch) {
-        const specDay = parseInt(removeSpecificDayMatch[1], 10);
-        const currentDays = trip.itineraryDays.length || trip.days;
-        action = {
-          action: "ADJUST_DAYS",
-          newDays: Math.max(1, currentDays - 1),
-          targetDay: specDay,
-          confidence: 1,
-        };
-      }
-
-      // Các scalar mà người dùng đã nêu rõ là dữ liệu có cấu trúc (Direct fallback)
-      const directPeople = peopleFrom(message || "");
-      const directBudget = parseVnd(message || "");
-      const userRequestedEdit = hasExplicitEditRequest(message || "");
-      const msgNorm = normalized(message || "");
-
-      if (userRequestedEdit && directPeople && /\b(?:nguoi|khach)\b/i.test(msgNorm)) {
-        if (isAdditivePeopleRequest(message || "")) {
-          action = { action: "ADJUST_PEOPLE", newPeople: trip.people + directPeople, confidence: 1 };
-        } else {
-          action = { action: "ADJUST_PEOPLE", newPeople: directPeople, confidence: 1 };
-        }
-      } else if (userRequestedEdit && directBudget && /(?:ngan sach|budget|han muc|chi phi)/i.test(msgNorm)) {
-        action = { action: "ADJUST_BUDGET", newBudgetVnd: directBudget, confidence: 1 };
-      }
-
-      // Xử lý thêm ngày nếu LLM không bắt
-      if (userRequestedEdit && !removeSpecificDayMatch && /\b(?:ngay|dem)\b/i.test(msgNorm) && !/\b(?:nguoi|khach)\b/i.test(msgNorm)) {
-        const currentDays = trip.itineraryDays.length || trip.days;
-        if (isAdditiveDaysRequest(message || "")) {
-          const addDays = daysFromDuration(message || "") || 1;
-          action = { action: "ADJUST_DAYS", newDays: currentDays + addDays, confidence: 1 };
-        } else if (isRemoveDaysRequest(message || "") && action.action !== "ADJUST_DAYS") {
-          const removeDays = daysFromDuration(message || "") || 1;
-          action = { action: "ADJUST_DAYS", newDays: Math.max(1, currentDays - removeDays), confidence: 1 };
-        } else if (/(?:doi|chuyen|thanh|sang)\s+\d+\s*ngay/.test(msgNorm)) {
-          const days = daysFromDuration(message || "");
-          if (days) action = { action: "ADJUST_DAYS", newDays: days, confidence: 1 };
-        }
-      }
-
-      // Nếu LLM cũng trả ADJUST_PEOPLE additive nhưng không tính cộng → sửa lại
-      if (action.action === "ADJUST_PEOPLE" && isAdditivePeopleRequest(message || "") && directPeople) {
-        // LLM có thể đã tính đúng (newPeople > directPeople) hoặc sai (newPeople === directPeople)
-        if (action.newPeople === directPeople && directPeople < trip.people) {
-          action.newPeople = trip.people + directPeople;
-        }
-      }
-
-      const hasPending = !!pendingAction?.action;
-      const isPendingFollowUp = hasPending && /(?:thay|doi|thoi|a thoi|re hon|dat|mac|khac|bot|giam|khong lay|mon khac|quan khac)/i.test(normalized(message || ""));
-
-      // Khi người dùng phản hồi tiếp nối hoặc LLM đánh dấu usePendingTarget
-      if ((action.usePendingTarget || isPendingFollowUp) && pendingAction?.targetItemId) {
+      // LLM quyết định liệu đây có phải lời tiếp nối đề xuất cũ. Backend chỉ
+      // ghép lại ID nội bộ sau khi mô hình đã quyết định như vậy.
+      if (action.usePendingTarget && pendingAction?.targetItemId) {
         action.targetItemId = pendingAction.targetItemId;
         action.target = pendingAction.target;
         action.targetCategory = pendingAction.targetCategory;
         action.dayIndex = pendingAction.dayIndex;
         action.usePendingTarget = true;
-      }
-      // Câu hỏi có thể được LLM suy luận/trả lời, nhưng không được cấp quyền
-      // thực hiện một mutation nếu người dùng chưa yêu cầu chỉnh sửa trực tiếp.
-      const mutatesItinerary = ["ADD", "REMOVE", "REPLACE", "ADJUST_TIME", "ADJUST_PEOPLE", "ADJUST_DAYS", "ADJUST_BUDGET", "REOPTIMIZE_ROUTE"].includes(action.action);
-      if (mutatesItinerary && !hasExplicitEditRequest(message || "")) {
-        const response = await chatWithContext(message, history, { itineraryId });
-        return res.json({
-          data: { response, intent: { action: "NONE" }, applied: false, requiresConfirmation: false, pendingAction: null, timestamp: new Date().toISOString() },
-        });
-      }
-      // LLM có thể trả JSON đúng cú pháp nhưng nêu một địa điểm không liên quan.
-      // Không có bằng chứng trong câu người dùng (hoặc tham chiếu pending rõ ràng)
-      // thì dừng để hỏi lại, tuyệt đối không chọn đại từ cơ sở dữ liệu.
-      const requiresEntityGrounding = ["ADD", "REMOVE", "REPLACE", "ADJUST_TIME"].includes(action.action);
-      if (requiresEntityGrounding && !action.usePendingTarget && !hasUserGrounding(message || "", hasPending, action.target, action.replacement)) {
-        return res.json({
-          data: {
-            response: "Mình chưa xác định chắc hoạt động/địa điểm bạn muốn chỉnh. Bạn nêu rõ tên điểm đến hoặc trả lời theo đề xuất ngay trước đó giúp mình nhé.",
-            intent: { action: "NONE", clarificationQuestion: "Cần làm rõ hoạt động cần chỉnh." },
-            applied: false,
-            requiresConfirmation: false,
-            pendingAction: null,
-            timestamp: new Date().toISOString(),
-          },
-        });
       }
       if (action.action !== "NONE") {
         // Tạo câu hỏi xác nhận kèm bản xem trước (Preview)
@@ -803,7 +709,8 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
       }
 
       // AI chủ động hỏi lại khi không đủ chắc chắn; không rơi sang gợi ý/tự sửa.
-      if (action.action === "NONE" && action.clarificationQuestion) {
+      // NẾU là câu hỏi thuần túy (hỏi giá, cái nào đắt nhất, bao xa...), TUYỆT ĐỐI KHÔNG hỏi ngược mà chuyển sang chatWithContext trả lời trực tiếp.
+      if (action.action === "NONE" && action.clarificationQuestion && !isPureQuestionOrInquiry(message, action.reason)) {
         return res.json({
           data: {
             response: action.clarificationQuestion,
@@ -816,27 +723,7 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         });
       }
 
-      // action === NONE: nếu câu nói dở dang chỉ có mốc thời gian -> chủ động hỏi làm rõ
-      if (isIncompleteTemporalMessage(effectiveMessage)) {
-        const norm = effectiveMessage.toLowerCase();
-        const timeText = /cuoi/.test(norm)
-          ? "đêm ngày cuối"
-          : /dau/.test(norm)
-          ? "ngày đầu"
-          : (norm.match(/ngay\s*\d/i) ? norm.match(/ngay\s*\d/i)![0] : "thời điểm này");
-        return res.json({
-          data: {
-            response: `Bạn muốn sắp xếp hoạt động gì vào ${timeText}? Bạn có thể cho mình biết cụ thể nhé (ví dụ: muốn đi dạo chợ đêm mua quà, ghé quán cafe view đẹp, hay ăn món gì đặc sản?).`,
-            intent: action,
-            applied: false,
-            requiresConfirmation: false,
-            pendingAction: null,
-            timestamp: new Date().toISOString(),
-          },
-        });
-      }
-
-      // action === NONE → rơi xuống chat thường với ngữ cảnh lịch trình
+      // action === NONE → LLM trả lời/hỏi lại theo đúng ngữ cảnh hội thoại.
       const response = await chatWithContext(message, history, { itineraryId });
       return res.json({
         data: {

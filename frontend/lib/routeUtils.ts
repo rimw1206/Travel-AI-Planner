@@ -269,6 +269,19 @@ export function parseTimeToMinutes(timeStr?: string | null): number | null {
   return hours * 60 + minutes;
 }
 
+export function parseTimeInterval(timeStr?: string | null): { startMin: number; endMin: number } | null {
+  if (!timeStr) return null;
+  const cleaned = timeStr.trim().toLowerCase();
+  const parts = cleaned.split(/[-–—to]/).map((p) => p.trim());
+  const startMin = parseTimeToMinutes(parts[0]);
+  if (startMin == null) return null;
+  let endMin = parts.length > 1 ? parseTimeToMinutes(parts[1]) : null;
+  if (endMin == null || endMin <= startMin) {
+    endMin = startMin + 60;
+  }
+  return { startMin, endMin };
+}
+
 export function formatMinutesToTime(minutes: number): string {
   const norm = ((minutes % 1440) + 1440) % 1440;
   const h = Math.floor(norm / 60);

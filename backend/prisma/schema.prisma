@@ -45,6 +45,13 @@ enum ModerationStatus {
   REJECTED
 }
 
+enum NotificationType {
+  POST_LIKE
+  POST_COMMENT
+  COMMENT_REPLY
+  COMMENT_LIKE
+}
+
 // ---------- Models ----------
 
 model User {
@@ -65,6 +72,9 @@ model User {
   postLikes           PostLike[]
   helpfulVotes        ReviewHelpful[]
   comments            Comment[]
+  commentLikes        CommentLike[]
+  notifications       Notification[]    @relation("UserNotifications")
+  triggeredNotifications Notification[] @relation("NotificationActor")
 }
 
 model Place {
@@ -185,8 +195,9 @@ model Post {
   featured  Boolean  @default(false)    // bài nổi bật trên trang cộng đồng
   createdAt DateTime @default(now())
 
-  likedBy   PostLike[]
-  comments  Comment[]
+  likedBy       PostLike[]
+  comments      Comment[]
+  notifications Notification[]
 
   @@index([city])
 }
@@ -215,17 +226,56 @@ model ReviewHelpful {
   @@unique([reviewId, userId])
 }
 
-// Bình luận bài viết cộng đồng — thay cho cột bộ đếm giả trước đây
+// Bình luận bài viết cộng đồng — hỗ trợ phân cấp (trả lời) & lượt thích
 model Comment {
-  id        String   @id @default(cuid())
-  postId    String
-  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  content   String
-  createdAt DateTime @default(now())
+  id            String         @id @default(cuid())
+  postId        String
+  post          Post           @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parentId      String?
+  parent        Comment?       @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies       Comment[]      @relation("CommentReplies")
+  content       String
+  createdAt     DateTime       @default(now())
+
+  likes         CommentLike[]
+  notifications Notification[]
 
   @@index([postId])
+  @@index([parentId])
+}
+
+// Lượt thích bình luận (mỗi user thích 1 lần)
+model CommentLike {
+  id        String   @id @default(cuid())
+  commentId String
+  comment   Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([commentId, userId])
+}
+
+// Thông báo hệ thống cho tương tác xã hội (thích, bình luận, trả lời)
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String           // Người nhận thông báo
+  user      User             @relation("UserNotifications", fields: [userId], references: [id], onDelete: Cascade)
+  actorId   String           // Người thực hiện hành động
+  actor     User             @relation("NotificationActor", fields: [actorId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  postId    String?
+  post      Post?            @relation(fields: [postId], references: [id], onDelete: Cascade)
+  commentId String?
+  comment   Comment?         @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  content   String?          // Trích dẫn nội dung hoặc ghi chú ngắn
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  @@index([userId, isRead])
+  @@index([userId, createdAt])
 }
 
 // Cấu hình hệ thống (ngân sách, trọng số xếp hạng, tham số mặc định)

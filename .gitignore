@@ -10,6 +10,7 @@ build/
 *.log
 .DS_Store
 /backend/prisma/dev.db
+backend/coordinate-audit*.json
 detail.md
 /.impeccable/
 /DESIGN.md

@@ -22,8 +22,9 @@ import {
 } from "../../components/Icons";
 import { formatVND, formatDateVN } from "../../lib/format";
 import { getCityImage } from "../../lib/cityImages";
+import CreateTripModal from "../../components/CreateTripModal";
 
-type Status = "planned" | "draft";
+type TripFilter = "all" | "detailed" | "draft" | "public";
 
 interface Trip {
   id: string;
@@ -34,7 +35,7 @@ interface Trip {
   people: number;
   budget: number;
   date: string;
-  status: Status;
+  activityCount: number;
   isPublic: boolean;
   shareSlug: string | null;
   coverImage: string;
@@ -51,6 +52,9 @@ const CATEGORY_TAG: Record<string, { label: string; chip: string; icon: string }
 };
 
 function mapTrip(t: ApiTrip): Trip {
+  const activityCount =
+    t.itineraryDays?.reduce((acc, d) => acc + (d.items?.length || 0), 0) || 0;
+
   return {
     id: t.id,
     title: t.title,
@@ -60,7 +64,7 @@ function mapTrip(t: ApiTrip): Trip {
     people: t.people || 1,
     budget: t.totalBudgetVnd ?? 0,
     date: t.createdAt ? t.createdAt.slice(0, 10) : "",
-    status: t.totalBudgetVnd ? "planned" : "draft",
+    activityCount,
     isPublic: Boolean(t.isPublic),
     shareSlug: t.shareSlug ?? null,
     coverImage: getCityImage(t.city),
@@ -74,8 +78,9 @@ export default function MyTripsPage() {
   const [fetching, setFetching] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<Status | "all">("all");
+  const [statusFilter, setStatusFilter] = useState<TripFilter>("all");
   const [selectedTrip, setSelectedTrip] = useState<Trip | null>(null);
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   useEffect(() => {
     if (authLoading || !user) {
@@ -97,6 +102,19 @@ export default function MyTripsPage() {
     return () => ctrl.abort();
   }, [user, authLoading]);
 
+  // Đếm số lượng theo trạng thái thực tế
+  const counts = useMemo(() => {
+    let detailed = 0;
+    let draft = 0;
+    let pub = 0;
+    trips.forEach((t) => {
+      if (t.activityCount > 0) detailed++;
+      else draft++;
+      if (t.isPublic) pub++;
+    });
+    return { all: trips.length, detailed, draft, public: pub };
+  }, [trips]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return trips.filter((t) => {
@@ -104,8 +122,13 @@ export default function MyTripsPage() {
         !q ||
         t.title.toLowerCase().includes(q) ||
         t.destination.toLowerCase().includes(q);
-      const matchS = statusFilter === "all" || t.status === statusFilter;
-      return matchQ && matchS;
+
+      let matchFilter = true;
+      if (statusFilter === "detailed") matchFilter = t.activityCount > 0;
+      else if (statusFilter === "draft") matchFilter = t.activityCount === 0;
+      else if (statusFilter === "public") matchFilter = t.isPublic;
+
+      return matchQ && matchFilter;
     });
   }, [trips, query, statusFilter]);
 
@@ -222,16 +245,16 @@ export default function MyTripsPage() {
       <SiteHeader active="/my-trips" />
 
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 flex-1 w-full">
-        {/* Header trang & Thống kê tổng quan */}
-        <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
+        {/* Header trang */}
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <div className="mb-2">
+            <div className="mb-1.5">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700 shadow-2xs">
                 <IconSparkles size={12} className="text-brand-600" />
                 Nhật ký hành trình
               </span>
             </div>
-            <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl [text-wrap:balance]">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl [text-wrap:balance]">
               Chuyến đi của tôi
             </h1>
             <p className="mt-1 text-sm text-slate-600">
@@ -239,52 +262,22 @@ export default function MyTripsPage() {
             </p>
           </div>
 
-          {/* Công cụ tìm kiếm + bộ lọc */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="relative">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">
-                <IconSearch size={15} />
-              </span>
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Tìm theo tên hoặc điểm đến…"
-                aria-label="Tìm chuyến đi"
-                className="field !w-full !pl-9 sm:!w-64 !py-2 text-xs sm:text-sm"
-              />
-            </div>
-
-            <div
-              role="group"
-              aria-label="Lọc theo trạng thái"
-              className="flex rounded-xl border border-slate-200 bg-slate-100 p-1"
+          {/* Nút hành động */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsCreateModalOpen(true)}
+              className="btn btn-primary !py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-xs"
             >
-              {(
-                [
-                  ["all", "Tất cả"],
-                  ["planned", "Đã chốt"],
-                  ["draft", "Bản nháp"],
-                ] as Array<[Status | "all", string]>
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  onClick={() => setStatusFilter(value)}
-                  aria-pressed={statusFilter === value}
-                  className={`rounded-lg px-3 py-1 text-xs font-semibold transition-all ${
-                    statusFilter === value
-                      ? "bg-white text-brand-700 shadow-2xs"
-                      : "text-slate-500 hover:text-slate-700"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <Link href="/" className="btn btn-primary !py-2 text-xs sm:text-sm inline-flex items-center gap-1.5">
               <IconPlus size={15} />
-              Tạo mới
+              Tự tạo lịch trình
+            </button>
+            <Link
+              href="/"
+              className="btn btn-secondary !py-2 text-xs sm:text-sm inline-flex items-center gap-1.5"
+            >
+              <IconSparkles size={15} />
+              Lập bằng AI
             </Link>
           </div>
         </div>
@@ -330,6 +323,75 @@ export default function MyTripsPage() {
             </div>
           </div>
         )}
+
+        {/* Thanh công cụ: Bộ lọc trạng thái & Tìm kiếm */}
+        <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200/80 pb-4">
+          {/* Bộ lọc tab trạng thái */}
+          <div
+            role="tablist"
+            aria-label="Lọc theo trạng thái"
+            className="flex items-center gap-1 overflow-x-auto rounded-xl bg-slate-200/80 p-1 no-scrollbar shrink-0"
+          >
+            {(
+              [
+                ["all", "Tất cả", counts.all],
+                ["detailed", "Có lịch", counts.detailed],
+                ["draft", "Chờ lên lịch", counts.draft],
+                ["public", "Đã chia sẻ", counts.public],
+              ] as Array<[TripFilter, string, number]>
+            ).map(([value, label, count]) => {
+              const active = statusFilter === value;
+              return (
+                <button
+                  key={value}
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setStatusFilter(value)}
+                  className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                    active
+                      ? "bg-white text-slate-900 shadow-2xs font-bold"
+                      : "text-slate-600 hover:text-slate-900 hover:bg-white/40"
+                  }`}
+                >
+                  <span>{label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                      active
+                        ? "bg-brand-100 text-brand-700"
+                        : "bg-slate-300/80 text-slate-700"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Ô tìm kiếm */}
+          <div className="relative w-full sm:w-72 shrink-0">
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
+              <IconSearch size={15} />
+            </span>
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Tìm theo tên hoặc điểm đến…"
+              aria-label="Tìm chuyến đi"
+              className="field !w-full !pl-9 !py-1.5 text-xs sm:text-sm !bg-white border-slate-200 shadow-2xs"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 text-xs"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
 
         {/* Lỗi tải dữ liệu */}
         {fetchError && (
@@ -398,6 +460,12 @@ export default function MyTripsPage() {
           onShare={handleShare}
         />
       )}
+
+      {/* Modal tự tạo lịch trình mới thủ công */}
+      <CreateTripModal
+        isOpen={isCreateModalOpen}
+        onClose={() => setIsCreateModalOpen(false)}
+      />
     </div>
   );
 }
@@ -413,7 +481,6 @@ function TripCard({
   onDelete: (id: string) => void;
   onShare: (trip: Trip) => void;
 }) {
-  const isPlanned = trip.status === "planned";
   const activityCount =
     trip.raw.itineraryDays?.reduce((acc, d) => acc + (d.items?.length || 0), 0) || 0;
 
@@ -435,15 +502,29 @@ function TripCard({
 
           {/* Badge trạng thái & Nút share trên ảnh */}
           <div className="absolute top-3 inset-x-3 flex items-start justify-between gap-2">
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold backdrop-blur-md shadow-xs ${
-                isPlanned
-                  ? "bg-emerald-500/90 text-white"
-                  : "bg-amber-500/90 text-white"
-              }`}
-            >
-              {isPlanned ? "Đã lên kế hoạch" : "Bản nháp"}
-            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold backdrop-blur-md shadow-xs ${
+                  trip.activityCount > 0
+                    ? "bg-emerald-600/95 text-white"
+                    : "bg-amber-600/95 text-white"
+                }`}
+              >
+                {trip.activityCount > 0
+                  ? `${trip.activityCount} hoạt động`
+                  : "Chờ lên lịch"}
+              </span>
+
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium backdrop-blur-md shadow-xs ${
+                  trip.isPublic
+                    ? "bg-sky-500/95 text-white"
+                    : "bg-black/45 text-slate-200"
+                }`}
+              >
+                {trip.isPublic ? "🌐 Công khai" : "🔒 Riêng tư"}
+              </span>
+            </div>
 
             <button
               type="button"

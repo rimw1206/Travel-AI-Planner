@@ -1,12 +1,13 @@
 import { useState, useEffect, useMemo } from "react";
 import type { Activity, DayPlan, ActivityType, Place, RouteSegment } from "../lib/types";
-import { recalculateActivityTimes } from "../lib/routeUtils";
+import { recalculateActivityTimes, parseTimeInterval } from "../lib/routeUtils";
 import { formatVND } from "../lib/format";
 import { apiFetch } from "../lib/auth";
 import {
   activityIcon,
   IconClock,
   IconPin,
+  IconMap,
   IconEdit,
   IconTrash,
   IconPlus,
@@ -17,6 +18,7 @@ import {
   IconChevronDown,
 } from "./Icons";
 import TimeRangeSelect from "./TimeRangeSelect";
+import MapLocationPickerModal from "./MapLocationPickerModal";
 
 export type { Activity, DayPlan };
 
@@ -62,7 +64,7 @@ export const TYPE_STYLE: Record<
     text: "text-sky-700",
   },
   ACTIVITY: {
-    label: "Hoạt động",
+    label: "Hoạt động / Cá nhân",
     dot: "bg-emerald-500",
     chip: "bg-emerald-50 text-emerald-700 border-emerald-200",
     text: "text-emerald-700",
@@ -798,6 +800,9 @@ function ActivityRow({
   const [editType, setEditType] = useState<ActivityType>(item.type || "ACTIVITY");
   const [editCost, setEditCost] = useState<number>(item.costVnd || 0);
   const [editDescription, setEditDescription] = useState(item.description || "");
+  const [editLat, setEditLat] = useState<number | null>(item.latitude ?? null);
+  const [editLng, setEditLng] = useState<number | null>(item.longitude ?? null);
+  const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
 
   const style = TYPE_STYLE[item.type] ?? DEFAULT_TYPE_STYLE;
   const Icon = activityIcon[item.type] ?? IconPin;
@@ -846,6 +851,67 @@ function ActivityRow({
     });
   }, [days, item, dayIndex, activityIndex, places]);
 
+  // Kiểm tra trùng lặp hoặc phủ thời gian (Time Overlap) giữa các hoạt động trong cùng một ngày
+  const overlappingActivities = useMemo(() => {
+    if (isHotelActivity(item, places)) return [];
+    const currentInterval = parseTimeInterval(item.time);
+    if (!currentInterval) return [];
+    const targetDay = days?.find((d) => d.dayIndex === dayIndex);
+    if (!targetDay || !targetDay.items) return [];
+
+    const overlaps: Array<{ title: string; time: string; fullCover: boolean }> = [];
+    targetDay.items.forEach((other, otherIdx) => {
+      if (otherIdx === activityIndex) return;
+      if (isHotelActivity(other, places)) return;
+      const otherInterval = parseTimeInterval(other.time);
+      if (!otherInterval) return;
+
+      // Điều kiện chồng lấn: max(startA, startB) < min(endA, endB)
+      if (
+        Math.max(currentInterval.startMin, otherInterval.startMin) <
+        Math.min(currentInterval.endMin, otherInterval.endMin)
+      ) {
+        const fullCover =
+          (currentInterval.startMin <= otherInterval.startMin && currentInterval.endMin >= otherInterval.endMin) ||
+          (otherInterval.startMin <= currentInterval.startMin && otherInterval.endMin >= currentInterval.endMin);
+        overlaps.push({
+          title: other.title,
+          time: other.time,
+          fullCover,
+        });
+      }
+    });
+    return overlaps;
+  }, [days, dayIndex, activityIndex, item.time, item.type, places]);
+
+  const editOverlappingActivities = useMemo(() => {
+    if (!isEditing || editType === "HOTEL") return [];
+    const currentInterval = parseTimeInterval(editTime);
+    if (!currentInterval) return [];
+    const targetDay = days?.find((d) => d.dayIndex === dayIndex);
+    if (!targetDay || !targetDay.items) return [];
+
+    const overlaps: Array<{ title: string; time: string; fullCover: boolean }> = [];
+    targetDay.items.forEach((other, otherIdx) => {
+      if (otherIdx === activityIndex) return;
+      if (isHotelActivity(other, places)) return;
+      const otherInterval = parseTimeInterval(other.time);
+      if (!otherInterval) return;
+
+      if (
+        Math.max(currentInterval.startMin, otherInterval.startMin) <
+        Math.min(currentInterval.endMin, otherInterval.endMin)
+      ) {
+        overlaps.push({
+          title: other.title,
+          time: other.time,
+          fullCover: currentInterval.startMin <= otherInterval.startMin && currentInterval.endMin >= otherInterval.endMin,
+        });
+      }
+    });
+    return overlaps;
+  }, [isEditing, editType, editTime, days, dayIndex, activityIndex, places]);
+
   const handleSelectPlace = (place: Place | null) => {
     if (!place) {
       setSelectedPlaceId(null);
@@ -856,6 +922,10 @@ function ActivityRow({
     setEditType(place.category);
     setEditCost(place.avgPriceVnd || 0);
     setEditDescription(place.address || place.description || "");
+    if (typeof place.latitude === "number" && typeof place.longitude === "number") {
+      setEditLat(place.latitude);
+      setEditLng(place.longitude);
+    }
   };
 
   const handleSave = () => {
@@ -882,8 +952,8 @@ function ActivityRow({
         type: editType,
         costVnd: Number(editCost) || 0,
         description: editDescription.trim() || undefined,
-        latitude: selectedPlace?.latitude ?? item.latitude,
-        longitude: selectedPlace?.longitude ?? item.longitude,
+        latitude: editLat !== null ? editLat : (selectedPlace?.latitude ?? item.latitude ?? null),
+        longitude: editLng !== null ? editLng : (selectedPlace?.longitude ?? item.longitude ?? null),
         avgDuration: (selectedPlace as any)?.avgDuration ?? item.avgDuration,
         openingHours: (selectedPlace as any)?.openingHours ?? item.openingHours,
       });
@@ -929,6 +999,12 @@ function ActivityRow({
                 value={editTime}
                 onChange={(val) => setEditTime(val)}
               />
+              {editOverlappingActivities.length > 0 && (
+                <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-700">
+                  <IconAlert size={12} className="text-amber-600 shrink-0" />
+                  <span>Trùng khung giờ với: {editOverlappingActivities.map((o) => `"${o.title}" (${o.time})`).join(", ")}</span>
+                </p>
+              )}
             </div>
 
             <div>
@@ -940,17 +1016,52 @@ function ActivityRow({
                 onChange={(e) => setEditType(e.target.value as ActivityType)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-brand-500 focus:outline-none"
               >
-                <option value="RESTAURANT">Ăn uống (Ẩm thực)</option>
-                <option value="ATTRACTION">Tham quan (Điểm check-in)</option>
-                <option value="ACTIVITY">Hoạt động / Giải trí</option>
-                <option value="HOTEL">Nơi lưu trú</option>
-                <option value="TRANSPORT">Di chuyển</option>
+                <option value="RESTAURANT">🍜 Ăn uống (Ẩm thực, Quán nước)</option>
+                <option value="ATTRACTION">🏛️ Tham quan (Điểm check-in, Di tích)</option>
+                <option value="ACTIVITY">☕ Nghỉ ngơi / Hoạt động cá nhân (Tự do, dạo phố, ngủ trưa...)</option>
+                <option value="HOTEL">🏨 Nơi lưu trú (Khách sạn, Homestay)</option>
+                <option value="TRANSPORT">🚗 Di chuyển (Đón xe, tàu bay...)</option>
               </select>
+            </div>
+
+            {/* Gợi ý hoạt động cá nhân & nghỉ ngơi */}
+            <div className="sm:col-span-2">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[11px] font-semibold text-slate-500">
+                  💡 Gợi ý nhanh hoạt động cá nhân / nghỉ ngơi:
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { name: "Nghỉ ngơi tại phòng", type: "ACTIVITY", cost: 0 },
+                  { name: "Tắm biển tự do", type: "ACTIVITY", cost: 0 },
+                  { name: "Cà phê & thư giãn", type: "ACTIVITY", cost: 40000 },
+                  { name: "Dạo phố & ngắm hoàng hôn", type: "ACTIVITY", cost: 0 },
+                  { name: "Chuẩn bị hành lý & check-out", type: "ACTIVITY", cost: 0 },
+                  { name: "Gặp bạn bè / việc cá nhân", type: "ACTIVITY", cost: 0 },
+                ].map((sug) => (
+                  <button
+                    key={sug.name}
+                    type="button"
+                    onClick={() => {
+                      setEditTitle(sug.name);
+                      setEditType("ACTIVITY");
+                      setEditCost(sug.cost);
+                      setSelectedPlaceId(null);
+                      setEditLat(null);
+                      setEditLng(null);
+                    }}
+                    className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] text-slate-600 hover:border-brand-400 hover:bg-brand-50 hover:text-brand-700 transition-colors"
+                  >
+                    + {sug.name}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="sm:col-span-2">
               <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                Tên địa điểm
+                Tên địa điểm / Hoạt động
               </label>
               <input
                 type="text"
@@ -965,13 +1076,53 @@ function ActivityRow({
                     }
                   }
                 }}
-                placeholder="VD: Quán Cơm Niêu Ba Miền, Chợ Cồn..."
+                placeholder="VD: Quán Cơm Niêu Ba Miền, Nghỉ trưa tại phòng, Tắm biển tự do..."
                 className={`w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:outline-none transition-colors ${
                   duplicateMatches.length > 0
                     ? "border-amber-400 focus:border-amber-500 ring-1 ring-amber-300"
                     : "border-slate-300 focus:border-brand-500"
                 }`}
               />
+            </div>
+
+            {/* Chọn vị trí trực tiếp trên Maps */}
+            <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                  <IconMap size={13} className="text-brand-600" /> Vị trí tọa độ trên bản đồ (Tùy chọn)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setIsMapPickerOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-brand-300 bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-100 transition-colors shadow-2xs"
+                >
+                  <IconPin size={13} className="text-brand-600" />
+                  {editLat && editLng ? "Đổi vị trí trên bản đồ" : "Chọn vị trí trực tiếp trên Maps"}
+                </button>
+              </div>
+
+              {editLat && editLng ? (
+                <div className="flex items-center justify-between rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-xs text-emerald-800">
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <IconCheck size={13} className="text-emerald-600" />
+                    Tọa độ GPS: <span className="font-mono font-bold">{editLat.toFixed(6)}, {editLng.toFixed(6)}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditLat(null);
+                      setEditLng(null);
+                    }}
+                    className="text-[11px] font-semibold text-slate-500 hover:text-red-600 underline ml-2"
+                  >
+                    Xóa tọa độ
+                  </button>
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Nếu địa điểm là quán lạ hoặc chưa có trong CSDL, bạn có thể bấm <strong>&ldquo;Chọn vị trí trực tiếp trên Maps&rdquo;</strong> để ghim vị trí. Nếu chỉ là hoạt động nghỉ ngơi cá nhân, bạn có thể bỏ qua phần tọa độ này.
+                </p>
+              )}
             </div>
 
             <div className="sm:col-span-2">
@@ -1074,6 +1225,22 @@ function ActivityRow({
               Lưu thay đổi
             </button>
           </div>
+
+          <MapLocationPickerModal
+            isOpen={isMapPickerOpen}
+            onClose={() => setIsMapPickerOpen(false)}
+            city={city}
+            initialLat={editLat}
+            initialLng={editLng}
+            initialName={editTitle}
+            onSelectLocation={(loc) => {
+              setEditLat(loc.latitude);
+              setEditLng(loc.longitude);
+              if (!editTitle.trim() && loc.address) {
+                setEditTitle(loc.address);
+              }
+            }}
+          />
         </div>
       </li>
     );
@@ -1151,6 +1318,14 @@ function ActivityRow({
                 ⚠️ Trùng Ngày {Array.from(new Set(existingDuplicates.map((d) => d.dayIndex))).join(", ")}
               </span>
             )}
+            {overlappingActivities.length > 0 && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 shrink-0"
+                title={`Trùng khung giờ với: ${overlappingActivities.map((o) => `"${o.title}" (${o.time})`).join(", ")}`}
+              >
+                ⚠️ Trùng giờ với {overlappingActivities.map((o) => o.title).join(", ")}
+              </span>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -1184,6 +1359,8 @@ function ActivityRow({
                       setEditType(item.type || "ACTIVITY");
                       setEditCost(item.costVnd || 0);
                       setEditDescription(item.description || "");
+                      setEditLat(item.latitude ?? null);
+                      setEditLng(item.longitude ?? null);
                       setIsEditing(true);
                     }}
                     title="Chỉnh sửa địa điểm, giờ hoặc giá"
@@ -1206,6 +1383,16 @@ function ActivityRow({
           </div>
         </div>
 
+        {/* Tọa độ GPS (nếu có) */}
+        {item.latitude && item.longitude && (
+          <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
+            <IconPin size={11} className="text-brand-500 shrink-0" />
+            <span className="font-mono text-slate-500">{Number(item.latitude).toFixed(4)}, {Number(item.longitude).toFixed(4)}</span>
+            <span className="text-slate-300">•</span>
+            <span className="text-emerald-700 font-medium">Đã ghim vị trí bản đồ</span>
+          </div>
+        )}
+
         {/* Mô tả */}
         {item.description && (
           <p className="mt-2 text-[13px] leading-relaxed text-slate-600">
@@ -1226,6 +1413,18 @@ function ActivityRow({
           <div className="mt-1.5 flex items-start gap-2 rounded-lg bg-amber-50/80 border border-amber-200/80 px-3 py-2 text-xs text-amber-950">
             <span className="font-semibold text-amber-700 shrink-0">✨ Mẹo từ AI:</span>
             <span className="leading-relaxed">{item.experienceTip}</span>
+          </div>
+        )}
+
+        {/* Cảnh báo trùng lặp khung giờ (Overlap) */}
+        {overlappingActivities.length > 0 && (
+          <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs text-amber-900">
+            <IconAlert size={14} className="text-amber-600 shrink-0 mt-0.5" />
+            <div className="leading-snug">
+              <strong>Lưu ý khung giờ:</strong> Hoạt động này đang bị trùng khung giờ với{" "}
+              <strong>{overlappingActivities.map((o) => `"${o.title}" (${o.time})`).join(", ")}</strong>.
+              Bạn có thể bấm biểu tượng bút sửa để điều chỉnh lại giờ nếu muốn tách biệt 2 hoạt động.
+            </div>
           </div>
         )}
 
@@ -1308,6 +1507,9 @@ function AddActivityForm({
   const [type, setType] = useState<ActivityType>("ATTRACTION");
   const [costVnd, setCostVnd] = useState<number>(0);
   const [description, setDescription] = useState("");
+  const [customLat, setCustomLat] = useState<number | null>(null);
+  const [customLng, setCustomLng] = useState<number | null>(null);
+  const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
 
   // Set các placeId đã được dùng trong toàn bộ lịch trình (loại trừ nơi lưu trú)
   const usedPlaceIds = useMemo(() => {
@@ -1345,6 +1547,10 @@ function AddActivityForm({
     setType(place.category);
     setCostVnd(place.avgPriceVnd || 0);
     setDescription(place.address || place.description || "");
+    if (typeof place.latitude === "number" && typeof place.longitude === "number") {
+      setCustomLat(place.latitude);
+      setCustomLng(place.longitude);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -1371,8 +1577,8 @@ function AddActivityForm({
       type,
       costVnd: Number(costVnd) || 0,
       description: description.trim() || undefined,
-      latitude: selectedPlace?.latitude ?? null,
-      longitude: selectedPlace?.longitude ?? null,
+      latitude: customLat !== null ? customLat : (selectedPlace?.latitude ?? null),
+      longitude: customLng !== null ? customLng : (selectedPlace?.longitude ?? null),
     });
   };
 
@@ -1411,16 +1617,52 @@ function AddActivityForm({
             onChange={(e) => setType(e.target.value as ActivityType)}
             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-brand-500 focus:outline-none"
           >
-            <option value="ATTRACTION">Tham quan (Điểm check-in)</option>
-            <option value="RESTAURANT">Ăn uống (Ẩm thực)</option>
-            <option value="ACTIVITY">Hoạt động / Trải nghiệm</option>
-            <option value="HOTEL">Lưu trú</option>
+            <option value="ATTRACTION">🏛️ Tham quan (Điểm check-in, Di tích)</option>
+            <option value="RESTAURANT">🍜 Ăn uống (Ẩm thực, Quán nước)</option>
+            <option value="ACTIVITY">☕ Nghỉ ngơi / Hoạt động cá nhân (Tự do, dạo phố, ngủ trưa...)</option>
+            <option value="HOTEL">🏨 Nơi lưu trú (Khách sạn, Homestay)</option>
+            <option value="TRANSPORT">🚗 Di chuyển (Đón xe, tàu bay...)</option>
           </select>
+        </div>
+
+        {/* Gợi ý hoạt động cá nhân & nghỉ ngơi */}
+        <div className="sm:col-span-2">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[11px] font-semibold text-slate-500">
+              💡 Gợi ý nhanh hoạt động cá nhân / nghỉ ngơi:
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { name: "Nghỉ ngơi tại phòng", type: "ACTIVITY", cost: 0 },
+              { name: "Tắm biển tự do", type: "ACTIVITY", cost: 0 },
+              { name: "Cà phê & thư giãn", type: "ACTIVITY", cost: 40000 },
+              { name: "Dạo phố & ngắm hoàng hôn", type: "ACTIVITY", cost: 0 },
+              { name: "Chuẩn bị hành lý & check-out", type: "ACTIVITY", cost: 0 },
+              { name: "Gặp bạn bè / việc cá nhân", type: "ACTIVITY", cost: 0 },
+            ].map((sug) => (
+              <button
+                key={sug.name}
+                type="button"
+                onClick={() => {
+                  setTitle(sug.name);
+                  setType("ACTIVITY");
+                  setCostVnd(sug.cost);
+                  setSelectedPlaceId(null);
+                  setCustomLat(null);
+                  setCustomLng(null);
+                }}
+                className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] text-slate-600 hover:border-brand-400 hover:bg-brand-50 hover:text-brand-700 transition-colors"
+              >
+                + {sug.name}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="sm:col-span-2">
           <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-            Tên địa điểm / Quán
+            Tên địa điểm / Quán / Hoạt động
           </label>
           <input
             type="text"
@@ -1436,13 +1678,53 @@ function AddActivityForm({
                 }
               }
             }}
-            placeholder="VD: Chợ Đêm Helio, Cà phê ngắm hoàng hôn..."
+            placeholder="VD: Quán Cơm Niêu Ba Miền, Nghỉ trưa tại phòng, Tắm biển tự do..."
             className={`w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:outline-none transition-colors ${
               duplicateMatches.length > 0
                 ? "border-amber-400 focus:border-amber-500 ring-1 ring-amber-300"
                 : "border-slate-300 focus:border-brand-500"
             }`}
           />
+        </div>
+
+        {/* Chọn vị trí trực tiếp trên Maps */}
+        <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+          <div className="flex items-center justify-between">
+            <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+              <IconMap size={13} className="text-brand-600" /> Vị trí tọa độ trên bản đồ (Tùy chọn)
+            </label>
+            <button
+              type="button"
+              onClick={() => setIsMapPickerOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-brand-300 bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-100 transition-colors shadow-2xs"
+            >
+              <IconPin size={13} className="text-brand-600" />
+              {customLat && customLng ? "Đổi vị trí trên bản đồ" : "Chọn vị trí trực tiếp trên Maps"}
+            </button>
+          </div>
+
+          {customLat && customLng ? (
+            <div className="flex items-center justify-between rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-xs text-emerald-800">
+              <span className="flex items-center gap-1.5 font-medium">
+                <IconCheck size={13} className="text-emerald-600" />
+                Tọa độ GPS: <span className="font-mono font-bold">{customLat.toFixed(6)}, {customLng.toFixed(6)}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomLat(null);
+                  setCustomLng(null);
+                }}
+                className="text-[11px] font-semibold text-slate-500 hover:text-red-600 underline ml-2"
+              >
+                Xóa tọa độ
+              </button>
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              Nếu địa điểm là quán lạ hoặc chưa có trong CSDL, bạn có thể bấm <strong>&ldquo;Chọn vị trí trực tiếp trên Maps&rdquo;</strong> để ghim vị trí. Nếu chỉ là hoạt động nghỉ ngơi cá nhân, bạn có thể bỏ qua phần tọa độ này.
+            </p>
+          )}
         </div>
 
         <div className="sm:col-span-2">
@@ -1544,6 +1826,22 @@ function AddActivityForm({
           + Thêm vào lịch trình
         </button>
       </div>
+
+      <MapLocationPickerModal
+        isOpen={isMapPickerOpen}
+        onClose={() => setIsMapPickerOpen(false)}
+        city={city}
+        initialLat={customLat}
+        initialLng={customLng}
+        initialName={title}
+        onSelectLocation={(loc) => {
+          setCustomLat(loc.latitude);
+          setCustomLng(loc.longitude);
+          if (!title.trim() && loc.address) {
+            setTitle(loc.address);
+          }
+        }}
+      />
     </form>
   );
 }

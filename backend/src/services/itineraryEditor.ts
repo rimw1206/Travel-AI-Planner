@@ -1,12 +1,12 @@
 /**
  * Itinerary Editor — Phân loại & thực thi ý định chỉnh sửa lịch trình từ NL.
  *
- * - classifyEditIntent: LLM phân loại (fallback rule-based khi LLM offline)
+ * - classifyEditIntent: LLM phân loại và trích xuất ý định.
  *   → EditAction { ADD | REMOVE | REPLACE | REOPTIMIZE_ROUTE | ADJUST_BUDGET }
  * - applyItineraryEdit: thực thi DETERMINISTIC trên DB (không dùng LLM) —
  *   closed-world: chỉ chọn Place cùng thành phố, không bịa địa điểm.
  *
- * Không đổi place assignment của pipeline gốc; mọi thay đổi ghi thẳng vào
+ * Không dùng regex để suy đoán ý người dùng. Mọi thay đổi ghi thẳng vào
  * Itinerary/ItineraryDay/ItineraryItem rồi trả trip đã cập nhật để UI đồng bộ.
  */
 import { prisma } from "../db/prismaClient";
@@ -22,6 +22,7 @@ export type EditActionType =
   | "ADJUST_DAYS"
   | "REOPTIMIZE_ROUTE"
   | "ADJUST_BUDGET"
+  | "COMPOSITE"
   | "NONE";
 
 export type PlaceCategory = "HOTEL" | "RESTAURANT" | "ATTRACTION" | "ACTIVITY";
@@ -64,6 +65,8 @@ export interface EditAction {
   replacementPlaceId?: string;
   /** Chế độ chọn mục tiêu: "specific" (cụ thể) | "any_compatible" (tự chọn linh hoạt) | "user_select" */
   targetSelectionMode?: "specific" | "any_compatible" | "user_select";
+  /** Bỏ qua cảnh báo trùng lặp khi người dùng kiên quyết muốn thêm (VD: "vẫn muốn thêm", "cứ thêm đi"). */
+  allowDuplicate?: boolean;
   /** Diễn giải ngắn gọn lý do Agent đề xuất điều chỉnh */
   reason?: string;
   /** Câu hỏi bắt buộc khi AI chưa đủ chắc chắn để tạo thay đổi. */
@@ -96,289 +99,61 @@ export function normalized(text: string): string {
   return s;
 }
 
-/** "2 triệu" / "500k" / "3000000" → VND; không thấy số → null. */
-export function parseVnd(message: string): number | null {
-  const norm = normalized(message);
-  const raw = norm.replace(/\./g, "");
-  let m = raw.match(/(\d+(?:,\d+)?)\s*(trieu|tr|t)\b/);
-  if (m) return Math.round(parseFloat(m[1].replace(",", ".")) * 1_000_000);
-  m = raw.match(/(\d+(?:,\d+)?)\s*(k|nghin|ngan)\b/);
-  if (m) return Math.round(parseFloat(m[1].replace(",", ".")) * 1_000);
-  m = raw.match(/\b(\d{4,9})\b/);
-  if (m) return parseInt(m[1], 10);
-  return null;
-}
+/** Kiểm tra câu nói có phải là câu hỏi / thắc mắc thông tin thuần túy (không phải lệnh sửa lịch trình). */
+export function isPureQuestionOrInquiry(msg: string, reason?: string): boolean {
+  const norm = normalized(msg);
 
-/** Mutations phải được người dùng yêu cầu trực tiếp; câu hỏi không được tự sửa lịch. */
-export function hasExplicitEditRequest(message: string): boolean {
-  const norm = normalized(message);
-  // "cái nào đắt nhất", "quán nào rẻ nhất" là câu hỏi tìm thông tin, không phải lệnh sửa đổi
-  if (/(?:cai\s+nao|quan\s+nao|diem\s+nao|hoat\s+dong\s+nao).*(?:dat|mac|re|cao\s+nhat)/i.test(norm)) {
-    // Chỉ là lệnh sửa nếu có từ hành động rõ ràng như "xóa cái đắt nhất", "bớt cái đắt nhất"
-    if (!/\b(?:bo|bot|xoa|huy|thay|doi)\b/.test(norm)) return false;
+  // Câu có chứa lệnh điều chỉnh lịch trình cụ thể (số người, số ngày, ngân sách, đổi món)
+  const hasExplicitCommand =
+    /\b(them|bot|xoa|huy|doi|thay|the|chuyen sang)\s+(\d+|quan|mon|ngay|nguoi|khach san|diem)\b/.test(norm) ||
+    /\b(them\s+\d+\s*(nguoi|ngay|tr|trieu|k|vnd))\b/.test(norm) ||
+    /\b(bot\s+\d+\s*(nguoi|ngay|tr|trieu|k|vnd))\b/.test(norm);
+
+  // Nếu là câu hỏi nguyên nhân ("sao lại bớt", "tại sao bị cắt ngày", "sao lại xóa"), vẫn là question!
+  const isQuestioningReason = /\b(sao lai|tai sao|vi sao|sao luc dau|sao bi|bi cat|bi xoa)\b/.test(norm);
+  if (hasExplicitCommand && !isQuestioningReason) {
+    return false;
   }
-  const hasAction = /\b(?:them|add|bo|bot|xoa|huy|thay|doi|chuyen|dieu chinh|dat|giam|tang|toi uu|sap xep)\b/.test(norm);
-  if (/^(?:cai|hoat dong|dia diem|quan).*(?:nao|nhat)\b/.test(norm) && !hasAction) return false;
-  return hasAction;
-}
 
-export function peopleFrom(message: string): number | undefined {
-  const m = normalized(message).match(/\b(\d{1,2})\s*(?:nguoi|khach)\b/);
-  const value = m ? Number(m[1]) : NaN;
-  return Number.isInteger(value) && value > 0 && value <= 100 ? value : undefined;
-}
-
-/** Phân biệt "thêm 1 người nữa" (cộng thêm) vs "đổi thành 3 người" (tuyệt đối). */
-export function isAdditivePeopleRequest(message: string): boolean {
-  const norm = normalized(message);
-  return /\bthem\s+\d+\s*(?:nguoi|khach)\b/.test(norm);
-}
-
-/** Trích xuất số ngày từ yêu cầu thay đổi thời lượng: "3 ngày 2 đêm" → 3, "thêm 1 ngày" → 1. */
-export function daysFromDuration(message: string): number | undefined {
-  const norm = normalized(message);
-  // "3 ngày 2 đêm" hoặc "đổi thành 3 ngày"
-  const m = norm.match(/\b(\d{1,2})\s*(?:ngay|dem)\s*(?:\d{1,2}\s*(?:dem|ngay))?/);
-  const value = m ? Number(m[1]) : NaN;
-  return Number.isInteger(value) && value > 0 && value <= 30 ? value : undefined;
-}
-
-/** Phân biệt "thêm 1 ngày nữa" (cộng thêm) vs "đổi thành 3 ngày" (tuyệt đối). */
-export function isAdditiveDaysRequest(message: string): boolean {
-  const norm = normalized(message);
-  return /\bthem\s+\d+\s*(?:ngay|dem)\b/.test(norm);
-}
-
-/** Phát hiện yêu cầu bớt ngày: "bớt ngày cuối", "bỏ ngày cuối", "giảm 1 ngày". */
-export function isRemoveDaysRequest(message: string): boolean {
-  const norm = normalized(message);
-  return /(?:bot|bo|xoa|giam|huy)\s+(?:\d+\s*)?(?:ngay|dem)/.test(norm) ||
-         /(?:bot|giam)\s+\d+\s*(?:ngay|dem)/.test(norm);
-}
-
-/** Đọc "21h đến 22h", "21:00-22:00" thành một khoảng giờ chuẩn. */
-function timeRangeFrom(message: string): string | undefined {
-  const norm = normalized(message);
-  const m = norm.match(/\b(\d{1,2})(?::(\d{2})|h(\d{2})?)?\s*(?:-|–|den|toi)\s*(\d{1,2})(?::(\d{2})|h(\d{2})?)?\b/);
-  if (!m) return undefined;
-  const [sh, sm, eh, em] = [Number(m[1]), Number(m[2] || m[3] || 0), Number(m[4]), Number(m[5] || m[6] || 0)];
-  if (sh > 23 || eh > 23 || sm > 59 || em > 59) return undefined;
-  const pad = (v: number) => String(v).padStart(2, "0");
-  return `${pad(sh)}:${pad(sm)} - ${pad(eh)}:${pad(em)}`;
-}
-
-function timeTargetFrom(message: string): string {
-  const trailingTarget = message.match(/\b(?:cho|cua)\s+(.+)$/i)?.[1]?.trim();
-  // Chỉ coi là "cho <địa điểm>" khi cụm này đứng SAU khoảng giờ.
-  if (trailingTarget && /\d{1,2}(?:\s*[:h]\s*\d{0,2})?\s*(?:-|–|den|toi)\s*\d{1,2}.*\b(?:cho|cua)\b/i.test(message)) {
-    return trailingTarget.replace(/\b(?:ngày|ngay)\s*\d+|\b(?:ngày|ngay|đêm|dem|hôm|hom)\s*(?:cuối|cuoi)\b/gi, "").replace(/\s+/g, " ").trim();
-  }
-  return message
-    .replace(/\b(?:doi|chuyen|dieu\s*chinh|sua|set)\s+(?:gio|thoi\s*gian)\s*/i, "")
-    // Phần sau "thành" là giờ mới, không phải tên hoạt động.
-    .replace(/\b(?:thành|thanh|sang|vào|vao|lúc|luc)\b[\s\S]*$/i, "")
-    .replace(/\b(?:ngay\s*\d+|ngay\s*cuoi|dem\s*cuoi|hom\s*cuoi)\b/gi, "")
-    .replace(/^\s*cho\s+/i, "")
-    .replace(/\s+/g, " ").trim();
-}
-
-/**
- * Kiểm tra câu nói có phải là câu hỏi thông tin, xin lời khuyên / tư vấn
- * hay hỏi về tính năng hệ thống (không phải là lệnh chỉnh sửa lịch trình).
- */
-export function isQuestionOrConsultation(message: string): boolean {
-  const norm = normalized(message);
-
-  // 0. Câu hỏi tìm hiểu chi phí / cực trị (Superlative & Cost Queries)
-  // VD: "cái nào đắt nhất", "quán nào đắt nhất", "cái nào rẻ nhất", "điểm nào tốn tiền nhất" -> Thuần túy là câu hỏi, KHÔNG ĐƯỢC sửa lịch
-  if (/(?:cai\s+nao|quan\s+nao|diem\s+nao|hoat\s+dong\s+nao|cho\s+nao).*(?:dat\s+nhat|mac\s+nhat|re\s+nhat|cao\s+nhat|ton\s+nhat|nhieu\s+tien\s+nhat|it\s+tien\s+nhat)/i.test(norm) ||
-      /^(?:cai\s+nao|quan\s+nao)\s+(?:dat|mac|re|ton\s+kem)(?:\s+nhat)?$/i.test(norm)) {
+  // 1. Bắt đầu bằng các từ để hỏi:
+  if (/^(cai nao|quan nao|diem nao|cho nao|mon nao|hoat dong nao|noi nao|o dau|sao|tai sao|vi sao|sao lai|sao luc dau|co phai|co nen|the nao|ra sao|la sao|bao nhieu|gia bao nhieu|bao xa|khi nao|may gio)\b/.test(norm)) {
     return true;
   }
 
-  // 1. Câu hỏi xin lời khuyên / đánh giá tính hợp lý (Consultative Advice)
-  // VD: "có hợp lý không nhỉ", "có nên đi chợ đêm không", "nên đi đâu", "ăn gì ngon"
-  if (/(?:co\s+hop\s+ly\s+khong|hop\s+ly\s+khong|co\s+nen\b|nen\s+di\b|nen\s+an\b|nen\s+o\b|on\s+khong|co\s+on\s+khong|co\s+phu\s+hop\s+khong|phu\s+hop\s+khong)/i.test(norm)) {
+  // 2. Chứa từ khóa hỏi thông tin, chi phí, so sánh:
+  if (/\b(dat nhat|mac nhat|re nhat|cao nhat|thap nhat|noi tieng|la sao|the nao|ra sao|bao xa|co gi|gia bao nhieu|ton bao nhieu|bao nhieu tien|chi phi|tai sao|sao lai|sao bi|bi cat ngay|bi cat)\b/.test(norm)) {
     return true;
   }
 
-  // 2. Câu hỏi thông tin / kiến thức / địa lý / thời tiết / giá cả (Informational Query)
-  // VD: "đà lạt ở miền nào vậy", "thời tiết đà lạt thế nào", "mấy giờ chợ đêm mở cửa", "giá vé bao nhiêu"
-  if (/(?:o\s+mien\s+nao|mien\s+nao\s+vay|mien\s+nao\b|o\s+dau\s+vay|o\s+dau\b|thoi\s+tiet|khi\s+hau|may\s+gio|bao\s+nhieu\s+tien|gia\s+ve|gia\s+ca|bao\s+xa|cach\s+bao\s+xa|la\s+gi|la\s+ai|the\s+nao|ra\s+sao|tai\s+sao|vi\s+sao|khac\s+gi|so\s+sanh|thac\s+mac)\b/i.test(norm)) {
+  // 3. Kết thúc bằng dấu hỏi hoặc từ nghi vấn:
+  if (norm.endsWith("?") || /\b(ha|nhi|sao|chu|vay)\b$/.test(norm)) {
     return true;
   }
 
-  // 3. Câu hỏi về khả năng / tính năng hệ thống (Feature / Capability Inquiry)
-  // VD: "đổi hết toàn bộ lịch trình thành đà nẵng được không", "có đổi sang đà nẵng được không", "làm sao để..."
-  if (/(?:duoc\s+khong|co\s+duoc\s+khong|duoc\s+chu|co\s+the\s+khong|lam\s+sao\s+de|co\s+chuc\s+nang|co\s+ho\s+tro)\b/i.test(norm)) {
-    if (!/^(?:duoc|duoc nhe|duoc roi|ok|dong y)$/i.test(norm)) {
-      return true;
-    }
-  }
-
-  // 4. Câu hỏi xin gợi ý chung chung (Open-ended inquiry)
-  // VD: "có gì vui không", "có gì ngon", "gợi ý vài quán", "cho mình hỏi", "tư vấn giúp"
-  if (/(?:co\s+gi\s+vui|co\s+gi\s+ngon|co\s+gi\s+dep|cho\s+minh\s+hoi|tu\s+van\s+giup|cho\s+loi\s+khuyen|xin\s+y\s+kien)/i.test(norm)) {
-    return true;
-  }
-
-  // 5. Câu chào hỏi / cảm ơn đơn thuần
-  if (/^(?:chao|xin chao|hello|hi|alo|cam on|thanks|thank you|ok ban|hay qua|tuyet voi)[.!?,]?$/i.test(norm)) {
+  // 4. Lý do của LLM phản ánh khách chỉ đang hỏi/tìm hiểu:
+  if (reason && /\b(muon biet|hoi|thac mac|tim hieu|so sanh|tra cuu|giai thich)\b/i.test(normalized(reason))) {
     return true;
   }
 
   return false;
 }
 
-/** Kiểm tra câu nói chỉ chứa mốc thời gian / từ đệm lấp lửng mà chưa có địa điểm hoặc hành động cụ thể */
-export function isIncompleteTemporalMessage(message: string): boolean {
-  const norm = normalized(message);
-  // Nếu có từ chỉ địa điểm/hoạt động cụ thể thì không phải câu cụt
-  if (/(?:cho dem|cho\b|cafe|ca phe|khach san|hotel|homestay|resort|quan|lau|nuong|banh|bun|pho|com|chua|thac|ho xuan huong|quang truong|bao tang|dinh|doi|lang biang|vuon hoa|ga da lat)/.test(norm)) {
-    return false;
+/** Kiểm tra xem chuỗi tìm kiếm có phải là danh mục / thuật ngữ chung (không phải tên riêng địa điểm). */
+export function isGenericCategoryOrTerm(term: string): boolean {
+  if (!term) return true;
+  const norm = normalized(term);
+  const genericTerms = [
+    "ca phe", "cafe", "coffee", "tra sua", "quan an", "an trua", "an toi", "an sang",
+    "nha hang", "am thuc", "hai san", "dac san", "mon khac", "quan khac", "cho khac",
+    "diem khac", "bat ky", "cho nao", "cho dem", "check in", "ngam canh", "dao choi",
+    "do uong", "chay", "an chay", "lau", "nuong", "pho", "bun", "com", "an vat",
+    "di ca phe", "uong ca phe", "di an", "mon gi do", "quan nuoc", "tra", "khac", "diem hen"
+  ];
+  if (genericTerms.some((g) => norm === g || norm.startsWith(g + " ") || norm.endsWith(" " + g))) {
+    return true;
   }
-  if (/(?:thay|doi|xoa|bo|bot|them|add|replace|remove|sang|thanh|bang)\b/.test(norm)) {
-    return false;
-  }
-  const stripped = norm
-    .replace(/\b(chac|chac la|tinh|du dinh|se|co the|nhi|nhe|ha|a|oi|da|vang|u|uh|thi|sao|nhu the nao|di|den|toi|mua|an|uong)\b/g, " ")
-    .replace(/\b(ngay\s*\d{1,2}|ngay\s*cuoi|hom\s*cuoi|ngay\s*ve|dem\s*cuoi|toi\s*cuoi|ngay\s*dau|hom\s*dau|dem\s*dau|buoi\s*sang|buoi\s*trua|buoi\s*chieu|buoi\s*toi|dem|toi|sang|trua|chieu|ngay|hom)\b/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  return stripped.length <= 2;
-}
-
-/** Số ngày/ngày trong lời nhắn: "ngày 2" → 2, "ngày cuối" / "đêm cuối" → maxDays, "ngày đầu" → 1. */
-function dayIndexFrom(message: string, maxDays: number = 3): number | undefined {
-  const norm = normalized(message);
-  const m = norm.match(/ngay\s*(\d{1,2})/);
-  if (m) {
-    const n = parseInt(m[1], 10);
-    return n >= 1 ? n : undefined;
-  }
-  if (/(ngay\s*cuoi|hom\s*cuoi|ngay\s*ve|dem\s*cuoi|toi\s*cuoi|sau\s*cung)/.test(norm)) {
-    return maxDays;
-  }
-  if (/(ngay\s*dau|hom\s*dau|dem\s*dau|toi\s*dau|dau\s*tien)/.test(norm)) {
-    return 1;
-  }
-  return undefined;
-}
-
-/** Rule-based fallback — chạy được khi LLM offline (Colab tắt, không có Gemini) hoặc LLM bị ảo giác. */
-export function classifyByRules(message: string, maxDays: number = 3): EditAction {
-  const norm = normalized(message);
-  const dayIndex = dayIndexFrom(message, maxDays);
-
-  // Phát hiện yêu cầu thay đổi số ngày: "thêm 1 ngày", "đổi thành 3 ngày 2 đêm", "bớt ngày cuối"
-  if (isAdditiveDaysRequest(message)) {
-    const addDays = daysFromDuration(message) || 1;
-    return { action: "ADJUST_DAYS", newDays: maxDays + addDays };
-  }
-  if (isRemoveDaysRequest(message)) {
-    const removeDays = daysFromDuration(message) || 1;
-    return { action: "ADJUST_DAYS", newDays: Math.max(1, maxDays - removeDays) };
-  }
-  if (/(?:doi|chuyen|thanh|sang)\s+\d+\s*ngay/.test(norm) && !/\d+\s*nguoi/.test(norm)) {
-    const days = daysFromDuration(message);
-    if (days) return { action: "ADJUST_DAYS", newDays: days };
-  }
-
-  // Phát hiện yêu cầu thay đổi số người: "thêm 1 người nữa", "đổi thành 3 người"
-  if (isAdditivePeopleRequest(message)) {
-    const addPeople = peopleFrom(message) || 1;
-    // Không biết số hiện tại ở đây → controller sẽ tính lại
-    return { action: "ADJUST_PEOPLE", newPeople: addPeople };
-  }
-
-  const timeRange = timeRangeFrom(message);
-  if (timeRange && /(?:doi|chuyen|dieu chinh|sua|set)\s+(?:gio|thoi gian)?|(?:gio|thoi gian).*(?:thanh|sang|vao|luc)/.test(norm)) {
-    return { action: "ADJUST_TIME", target: timeTargetFrom(message) || "hoạt động này", dayIndex, newTimeRange: timeRange };
-  }
-
-  if (/(ngan sach|budget|gioi han chi phi)/.test(norm)) {
-    const vnd = parseVnd(message);
-    if (vnd) return { action: "ADJUST_BUDGET", newBudgetVnd: vnd, dayIndex };
-  }
-  if (/(sap xep|toi uu|lo trinh|tuan thu theo dia ly|khoang cach|thoi gian di chuyen)/.test(norm)) {
-    return { action: "REOPTIMIZE_ROUTE", dayIndex };
-  }
-  const replace = norm.match(/(?:doi|thay|replace)\s+(.+?)\s+(?:thanh|sang|bang|by)\s+(.+)/);
-  if (replace) {
-    const rawTarget = replace[1].trim();
-    const isWildcard = /dai|bat ky|bat cu|cai nao|cho nao|nao do|cung duoc|tuy y/.test(rawTarget);
-    return {
-      action: "REPLACE",
-      target: isWildcard ? "bất kỳ" : rawTarget,
-      replacement: replace[2].trim().replace(/\s+(?:di|nao|nhe|gium|giup)$/, ""),
-      dayIndex,
-      targetSelectionMode: isWildcard ? "any_compatible" : "specific",
-    };
-  }
-  const hotelChange = norm.match(/(?:doi|thay|replace)\s+(?:qua\s+)?(khach san|hotel|homestay|resort|nha nghi)(?:\s+(?:khac|nao re hon|cao cap hon|dep hon))?/);
-  if (hotelChange) {
-    return {
-      action: "REPLACE",
-      target: "khách sạn",
-      replacement: "khách sạn",
-      dayIndex,
-      targetSelectionMode: "any_compatible",
-    };
-  }
-  if (/\b(bot|bo|xoa|huy|remove|delete|loai bo)\b/.test(norm)) {
-    return { action: "REMOVE", target: stripActionWords(message), dayIndex };
-  }
-  if (/\b(them|add|ghe them|goi y|荐)\b/.test(norm)) {
-    return { action: "ADD", target: stripActionWords(message), dayIndex };
-  }
-
-  // Phát hiện ý định đi tham quan/trải nghiệm cụ thể dù không có từ "đổi" hay "thêm"
-  // VD: "chắc đêm ngày cuối đi chợ đêm mua ít quà lưu niệm nhỉ", "tối đi dạo hồ xuân hương", "tính đi chợ đêm mà"
-  if (/cho dem|cho\b|ho xuan huong|quang truong|thac|chua|vuon hoa|ga da lat|lang biang|dinh|bao tang|cafe|ca phe/.test(norm)) {
-    const isDesireToGo = /(?:di|ghe|tham quan|dao|choi|den|toi|tinh|muon|chac|uoc|thich)\b/.test(norm);
-    if (isDesireToGo && !norm.includes("khong di") && !norm.includes("khong phai")) {
-      let placeTarget = "chợ đêm";
-      if (norm.includes("cho dem")) placeTarget = "chợ đêm";
-      else if (norm.includes("ho xuan huong")) placeTarget = "Hồ Xuân Hương";
-      else if (norm.includes("quang truong")) placeTarget = "Quảng trường Lâm Viên";
-      else if (norm.includes("ga da lat")) placeTarget = "Ga Đà Lạt";
-      else if (norm.includes("lang biang")) placeTarget = "Lang Biang";
-      else if (norm.includes("thac")) placeTarget = "thác";
-      else if (norm.includes("vuon hoa")) placeTarget = "vườn hoa";
-      else if (norm.includes("cafe") || norm.includes("ca phe")) placeTarget = "quán cafe";
-
-      const timeSlot: TimeSlot | undefined = /(dem|toi|night|dinner)/.test(norm)
-        ? "NIGHT"
-        : /(trua|lunch)/.test(norm)
-        ? "NOON"
-        : /(sang|morning)/.test(norm)
-        ? "MORNING"
-        : /(chieu|afternoon)/.test(norm)
-        ? "AFTERNOON"
-        : undefined;
-
-      const effectiveCat = (/cho dem|cho\b|ho xuan huong|quang truong|thac|chua|vuon hoa|ga da lat|lang biang|dinh|bao tang/.test(placeTarget))
-        ? "ATTRACTION"
-        : (/chay|cafe|ca phe|lau|nuong|quan|an|mon/.test(placeTarget))
-        ? "RESTAURANT"
-        : undefined;
-
-      return {
-        action: "REPLACE",
-        target: "bất kỳ",
-        targetCategory: effectiveCat,
-        replacement: placeTarget,
-        replacementCategory: effectiveCat,
-        dayIndex: dayIndex ?? maxDays,
-        timeSlot,
-        targetSelectionMode: "any_compatible",
-        reason: `Đề xuất xếp "${placeTarget}" vào lịch trình Ngày ${dayIndex ?? maxDays} theo nguyện vọng của bạn.`,
-      };
-    }
-  }
-
-  return { action: "NONE" };
+  const stripped = norm.replace(/\b(di|uong|an|quan|tiem|mon|cho|diem|thanh|sang|khac|bat ky|nao|chua|co|muon|ngay|dem)\b/g, "").trim();
+  return stripped.length < 3;
 }
 
 /** LLM phân loại với nhận thức đầy đủ Database Schema và Snapshot lịch trình (Augmented Tool-Calling Parser). */
@@ -390,6 +165,25 @@ export async function classifyEditIntent(
   const maxDaysMatch = itinerarySnapshot?.match(/THỜI LƯỢNG:\s*(\d+)\s*ngày/i);
   const maxDays = maxDaysMatch ? parseInt(maxDaysMatch[1], 10) : 3;
 
+  // ── Heuristic nhanh: "bỏ/xóa ngày X" ──────────────────────────────────────
+  // Bắt trước LLM để tránh lỗi tính toán (LLM hay đặt newDays = currentDays thay vì currentDays-1)
+  const normMsg = normalized(message);
+  const removeSpecificDayMatch = normMsg.match(
+    /(?:bo|xoa|huy|cat|remove|delete)\s+(?:ngay|day)\s*(\d+)/i
+  );
+  if (removeSpecificDayMatch) {
+    const targetDay = parseInt(removeSpecificDayMatch[1], 10);
+    if (targetDay >= 1 && targetDay <= maxDays && maxDays > 1) {
+      return {
+        action: "ADJUST_DAYS",
+        newDays: maxDays - 1,
+        targetDay,
+        confidence: 0.98,
+        reason: `Heuristic: xóa Ngày ${targetDay} khỏi lịch trình ${maxDays} ngày`,
+      };
+    }
+  }
+
   try {
     const pendingContext = history.find((h) => h.role === "system")?.content;
     const recent = history
@@ -399,83 +193,88 @@ export async function classifyEditIntent(
     const prompt = `Bạn là Trợ lý AI Chuyên gia Thiết kế Lịch trình Du lịch (Autonomous Itinerary Designer).
 Nhiệm vụ: Phân tích yêu cầu của du khách từ bản tóm tắt lịch trình. Chỉ trả về tên hoạt động và ngày; máy chủ sẽ tự đối chiếu mã nội bộ.
 
-QUY TẮC AN TOÀN QUAN TRỌNG:
-- Hiểu viết tắt, không dấu và lỗi gõ nhỏ từ ngữ cảnh (vd "dme" có thể là "đêm"), nhưng KHÔNG tự đoán khi có từ hai hoạt động/ngày khớp.
-- Nếu không xác định chắc chắn hoạt động, ngày, hoặc ý định: trả "general_chat", confidence < 0.75 và một clarificationQuestion ngắn. Không chọn đại hoạt động.
-- Chỉ trích xuất nhu cầu mà khách đã nói; không bịa địa điểm, ngân sách hay thay thế.
-- Câu hỏi, thắc mắc và so sánh chỉ dùng "general_chat", không tạo thay đổi lịch trình.
-- Nếu lịch sử có "ĐỀ XUẤT ĐANG CHỜ" và khách nói tiếp bằng đại từ/rút gọn, đặt usePendingTarget=true. Câu hỏi mới không được dùng đề xuất chờ.
+QUY TẮC AN TOÀN TỐI THƯỢNG:
+1. CÂU HỎI & TRA CỨU:
+   - Nếu câu nói của du khách là CÂU HỎI, THẮC MẮC, HỎI KIẾN THỨC, HỎI VỀ CHI PHÍ HOẶC SO SÁNH GIÁ (VD: "cái nào đắt nhất", "quán nào rẻ nhất", "sun world đắt nhất chứ", "bà nà đắt nhất à", "nổi tiếng vì cái gì", "khoảng cách bao xa", "là sao", "thế nào", "tại sao"):
+     -> BẮT BUỘC trả về tool "general_chat" với "action": "NONE", confidence: 1.0.
+     -> TUYỆT ĐỐI KHÔNG ĐƯỢC gọi "propose_replace", "propose_remove" hay "propose_add".
+2. CHỈ GỌI CÁC TOOL THAY ĐỔI khi du khách có ý định rõ ràng muốn chỉnh sửa (có từ ngữ hành động: đổi, thay, thế, chuyển, bỏ, xóa, thêm, ghé, tăng, bớt, đặt lại).
+3. ĐIỀU CHỈNH NHIỀU THÔNG SỐ (Số người, số ngày, ngân sách):
+   - Nếu du khách yêu cầu thay đổi cả số người VÀ số ngày (VD: "thêm 1 người và 1 ngày", "đổi thành 4 người và 3 ngày"):
+     -> BẮT BUỘC gọi tool "propose_adjust_trip" và điền cả newPeople và newDays.
+4. TÍNH TOÁN THEO SNAPSHOT:
+   - "thêm 1 người" -> newPeople = SỐ NGƯỜI HIỆN TẠI + 1.
+   - "thêm 1 ngày" -> newDays = THỜI LƯỢNG HIỆN TẠI + 1.
+   - "thêm 1tr vào ngân sách" -> newBudgetVnd = HẠN MỨC NGÂN SÁCH HIỆN TẠI + 1000000.
+   - Luôn trả về giá trị CUỐI CÙNG sau khi tính toán.
 
-VÍ DỤ PHÂN BIỆT (hãy áp dụng theo nghĩa, không sao chép địa danh):
-- "Cái hoạt động nào đắt nhất?" -> general_chat (đây là câu hỏi, không xóa/thay gì).
+- VÍ DỤ PHÂN BIỆT:
+- "cai nao mac nhat" hoặc "cái nào mắc nhất" hoặc "cai nao dat nhat" -> general_chat (câu hỏi thông tin/chi phí, TUYỆT ĐỐI KHÔNG bớt ngày hay thay hoạt động).
+- "sao lúc đầu hỏi lại bị cắt ngày vạy" hoặc "là sao" hoặc "tại sao" -> general_chat (hỏi đáp/thắc mắc, TUYỆT ĐỐI KHÔNG bớt ngày).
+- "sun world đắt nhất chứ" -> general_chat (câu hỏi xác nhận thông tin, TUYỆT ĐỐI KHÔNG gọi propose_replace).
+- "nổi tiếng vì cái gì" -> general_chat.
+- "thêm 1 người bớt 1 ngày" hoặc "thêm 1 người và 1 ngày" -> propose_adjust_trip với newPeople và newDays tương ứng.
 - "Bớt cái đắt nhất đi" -> propose_remove với targetName là hoạt động đắt nhất trong lịch trình (tra cứu snapshot).
-- "Thêm Chợ Đêm vào tối ngày cuối" -> propose_add với query "Chợ Đêm", ngày cuối, không phải propose_replace.
+- "Thêm Chợ Đêm vào tối ngày cuối" -> propose_add với query "Chợ Đêm", ngày cuối.
 - "Đổi lịch cho 3 người" -> propose_adjust_people với newPeople=3.
-- "Thêm 1 người nữa" -> propose_adjust_people với newPeople = SỐ NGƯỜI HIỆN TẠI + 1 (tra cứu snapshot).
+- "Thêm 1 người nữa" -> propose_adjust_people với newPeople = SỐ NGƯỜI HIỆN TẠI + 1.
 - "Đặt ngân sách thành 9 triệu" -> propose_adjust_budget với newBudgetVnd=9000000.
-- "Thêm 1 ngày nữa" -> propose_change_duration với newDays = SỐ NGÀY HIỆN TẠI + 1 (tra cứu snapshot).
-- "Đổi thành 3 ngày 2 đêm" -> propose_change_duration với newDays=3.
-- "Bớt ngày cuối đi" -> propose_change_duration với newDays = SỐ NGÀY HIỆN TẠI - 1 (tra cứu snapshot).
+- "Thêm 1tr vào ngân sách" -> propose_adjust_budget với newBudgetVnd = HẠN MỨC HIỆN TẠI + 1000000.
+- "Thêm 1 ngày nữa" -> propose_change_duration với newDays = THỜI LƯỢNG HIỆN TẠI + 1.
+- "Bỏ ngày 3" -> propose_change_duration với targetDay=3, newDays = THỜI LƯỢNG HIỆN TẠI - 1.
+- "Vẫn muốn thêm" hoặc "cứ thêm đi" -> propose_add với allowDuplicate=true.
 
 ═══ BỘ CÔNG CỤ (TOOLS) BẠN CÓ QUYỀN GỌI ═══
-1. propose_replace:
-   Dùng khi người dùng muốn đổi/thay một hoạt động, hoặc khi người dùng nêu nguyện vọng muốn đi/ăn/ghé điểm cụ thể trong một buổi/ngày.
-   - targetName: Tên hoạt động bị thay.
-   - dayIndex: Ngày chứa hoạt động (1, 2, ...).
-   - searchCriteria:
-     + category: "HOTEL" | "RESTAURANT" | "ATTRACTION" | "ACTIVITY". (LƯU Ý: Nếu thay quán ăn thì category BẮT BUỘC là RESTAURANT, tuyệt đối không lấy ATTRACTION).
-     + query: Điểm đến hoặc món ăn mới mong muốn (trích xuất CHÍNH XÁC từ lời du khách, tuyệt đối không tự bịa).
-     + excludeKeywords: Mảng từ khóa CẦN LOẠI TRỪ (nếu khách chê ngán hoặc không muốn ăn).
-     + preferredKeywords: Mảng từ khóa ưu tiên (trích xuất từ lời du khách nếu có).
-     + timeSlot: "MORNING" | "NOON" | "AFTERNOON" | "EVENING" | "NIGHT".
-   - scope: "ALL_TRIP" (nếu đổi khách sạn cho cả chuyến) hoặc "SINGLE_SLOT".
-   - reason: Giải thích ngắn gọn lý do chọn phương án này dựa trên yêu cầu của du khách.
+1. general_chat:
+   Dùng khi tin nhắn là CÂU HỎI ("cái nào đắt nhất", "sun world đắt nhất chứ"), TƯ VẤN DU LỊCH, HỎI CHI PHÍ, HOẶC CÂU NÓI DỞ DANG CHƯA CÓ YÊU CẦU THAY ĐỔI.
 
-2. propose_add:
-   Dùng khi người dùng muốn thêm một địa điểm/hoạt động mới vào lịch trình (hoặc khi khung giờ đó chưa có hoạt động nào).
-   - dayIndex: Ngày muốn thêm vào (1, 2, ...).
-   - searchCriteria:
-     + category: "HOTEL" | "RESTAURANT" | "ATTRACTION" | "ACTIVITY".
-     + query: Tên điểm đến hoặc trải nghiệm muốn thêm (trích xuất từ lời khách).
-     + preferredKeywords: Mảng từ khóa hỗ trợ.
-     + timeSlot: "MORNING" | "NOON" | "AFTERNOON" | "EVENING" | "NIGHT".
+2. propose_adjust_trip:
+   Dùng khi du khách muốn điều chỉnh một hoặc NHIỀU thông số cùng lúc (số người, số ngày, hạn mức ngân sách), đặc biệt câu có cả "người" VÀ "ngày" (VD: "thêm 1 người và 1 ngày").
+   - newPeople: SỐ NGƯỜI MỚI.
+   - newDays: SỐ NGÀY MỚI.
+   - targetDay: Ngày cụ thể muốn xóa (nếu có).
+   - newBudgetVnd: HẠN MỨC NGÂN SÁCH MỚI (nếu có).
    - reason: Giải thích ngắn gọn.
 
-3. propose_remove:
+3. propose_replace:
+   Dùng khi người dùng muốn đổi/thay một hoạt động cụ thể (phải có từ: đổi, thay, thế, chuyển sang).
+   - targetName: Tên hoạt động bị thay.
+   - dayIndex: Ngày chứa hoạt động (1, 2, ...).
+   - searchCriteria: category, query, excludeKeywords, preferredKeywords, timeSlot.
+   - scope: "ALL_TRIP" | "SINGLE_SLOT".
+   - reason: Giải thích ngắn gọn.
+
+4. propose_add:
+   Dùng khi người dùng muốn thêm một địa điểm/hoạt động mới vào lịch trình (phải có từ: thêm, add, ghé thêm).
+   - dayIndex: Ngày muốn thêm vào.
+   - searchCriteria: category, query, preferredKeywords, timeSlot.
+   - allowDuplicate: boolean (khi khách kiên quyết thêm).
+   - reason: Giải thích.
+
+5. propose_remove:
    Dùng khi người dùng muốn bỏ bớt/xóa một hoạt động khỏi lịch trình.
    - targetName: Tên hoạt động.
    - dayIndex: Ngày chứa hoạt động.
    - reason: Lý do.
 
-4. propose_reoptimize_route:
+6. propose_reoptimize_route:
    Dùng khi người dùng muốn sắp xếp lại thứ tự các điểm theo cung đường ngắn nhất.
-   - dayIndex: Số ngày (hoặc bỏ trống nếu tối ưu toàn chuyến).
+   - dayIndex: Số ngày (hoặc bỏ trống nếu toàn chuyến).
 
-5. propose_adjust_time:
-   Dùng khi chỉ đổi giờ của một hoạt động, không đổi địa điểm.
-   - targetName, dayIndex và newTimeRange (đúng dạng "HH:mm - HH:mm") là bắt buộc nếu đủ chắc chắn.
+7. propose_adjust_time:
+   Dùng khi chỉ đổi giờ của một hoạt động.
+   - targetName, dayIndex, newTimeRange ("HH:mm - HH:mm").
 
-6. propose_adjust_budget:
-   CHỈ DÙNG KHI người dùng NÓI RÕ RÀNG muốn thay đổi HẠN MỨC NGÂN SÁCH hoặc số tiền tối đa (ví dụ nói rõ các từ: "ngân sách", "hạn mức", "triệu", "vnd").
-   ⚠️ TUYỆT ĐỐI KHÔNG dùng tool này khi người dùng nói về mua sắm, quà lưu niệm, hay ăn uống vặt.
+8. propose_adjust_budget:
+   CHỈ DÙNG KHI người dùng NÓI RÕ RÀNG muốn thay đổi HẠN MỨC NGÂN SÁCH (từ "ngân sách", "hạn mức", "triệu").
 
-7. propose_adjust_people:
-   Dùng khi người dùng yêu cầu đổi số người đi.
-   ⚠️ PHÂN BIỆT: "thêm 1 người nữa" = CỘNG THÊM (nếu hiện tại 2 người → newPeople = 3). "đổi thành 1 người" = TUYỆT ĐỐI (newPeople = 1).
+9. propose_adjust_people:
+   Dùng khi người dùng CHỈ yêu cầu đổi số người đi.
 
-8. propose_change_duration:
-   Dùng khi người dùng muốn thêm hoặc bớt ngày trong chuyến đi, hoặc muốn xóa một ngày cụ thể (vd: "bỏ ngày 3").
-   - newDays: SỐ NGÀY MỚI SAU KHI THAY ĐỔI.
-   - targetDay: (Tùy chọn) Số thứ tự ngày cụ thể muốn xóa (ví dụ "bỏ ngày 3" -> targetDay: 3, newDays = hiện tại - 1).
-   ⚠️ PHÂN BIỆT:
-   + "thêm 1 ngày nữa" = CỘNG THÊM (nếu hiện tại 3 ngày -> newDays = 4).
-   + "đổi thành 3 ngày 2 đêm" = TUYỆT ĐỐI (newDays = 3).
-   + "bớt ngày cuối" / "bỏ 1 ngày" = BỚT (newDays = hiện tại - 1).
-   + "bỏ ngày 3" / "xóa ngày 2" = BỚT NGÀY CỤ THỂ (targetDay = 3, newDays = hiện tại - 1).
-   ⚠️ TUYỆT ĐỐI KHÔNG NHẦM "ngày" (duration) với "người" (people). "3 ngày" = thời lượng, "3 người" = số lượng du khách.
-
-9. general_chat:
-   Dùng khi tin nhắn chỉ là hỏi thăm, tư vấn du lịch, HỎI THÔNG TIN VỀ CHI PHÍ ("cái nào đắt nhất", "quán nào rẻ nhất"), HOẶC KHI CÂU NÓI DỞ DANG CHƯA ĐỦ Ý.
+10. propose_change_duration:
+    Dùng khi người dùng CHỈ yêu cầu thêm/bớt số ngày trong chuyến đi.
+    - newDays: SỐ NGÀY MỚI.
+    - targetDay: Ngày cụ thể muốn xóa (nếu có).
 
 ═══ NGUYÊN TẮC GIẢI MÃ Ý ĐỊNH VÀ THỜI GIAN ═══
 - TRUY VẤN VỊ TRÍ & CHI PHÍ TƯƠNG ĐỐI:
@@ -508,7 +307,7 @@ Câu nói của du khách: "${message}"
 
 CHỈ trả về JSON biểu diễn lệnh Tool Call:
 {
-  "tool": "propose_replace" | "propose_add" | "propose_remove" | "propose_reoptimize_route" | "propose_adjust_time" | "propose_adjust_budget" | "propose_adjust_people" | "propose_change_duration" | "general_chat",
+  "tool": "propose_adjust_trip" | "propose_replace" | "propose_add" | "propose_remove" | "propose_reoptimize_route" | "propose_adjust_time" | "propose_adjust_budget" | "propose_adjust_people" | "propose_change_duration" | "general_chat",
   "targetItemId"?: string,
   "targetName"?: string,
   "dayIndex"?: number,
@@ -525,6 +324,7 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
   "newTimeRange"?: string,
   "newPeople"?: number,
   "newDays"?: number,
+  "allowDuplicate"?: boolean,
   "confidence": number,
   "clarificationQuestion"?: string,
   "usePendingTarget"?: boolean,
@@ -537,17 +337,45 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
     const allowedCats: PlaceCategory[] = ["HOTEL", "RESTAURANT", "ATTRACTION", "ACTIVITY"];
 
     if (typeof raw?.confidence === "number" && raw.confidence < 0.75) {
+      if (!isPureQuestionOrInquiry(message, raw?.reason)) {
+        return {
+          action: "NONE",
+          confidence: raw.confidence,
+          clarificationQuestion: typeof raw.clarificationQuestion === "string"
+            ? raw.clarificationQuestion
+            : "Mình chưa chắc bạn muốn chỉnh hoạt động nào. Bạn nói rõ tên hoạt động và ngày giúp mình nhé.",
+        };
+      }
       return {
         action: "NONE",
-        confidence: raw.confidence,
-        clarificationQuestion: typeof raw.clarificationQuestion === "string"
-          ? raw.clarificationQuestion
-          : "Mình chưa chắc bạn muốn chỉnh hoạt động nào. Bạn nói rõ tên hoạt động và ngày giúp mình nhé.",
+        confidence: 1.0,
       };
     }
 
     // 1. Phân giải Tool Call từ Agent hiện đại
     if (raw && typeof raw.tool === "string") {
+      // Chốt chặn câu hỏi & thắc mắc thông tin: Nếu người dùng đang hỏi, TUYỆT ĐỐI không gọi bất kỳ tool sửa lịch trình nào
+      if (isPureQuestionOrInquiry(message, raw.reason) && raw.tool !== "general_chat") {
+        return {
+          action: "NONE",
+          confidence: 1.0,
+        };
+      }
+
+      // Xử lý composite adjustment khi có nhiều thông số thay đổi cùng lúc (VD: số người + số ngày)
+      const hasBothPeopleAndDays = typeof raw.newPeople === "number" && typeof raw.newDays === "number";
+      if (raw.tool === "propose_adjust_trip" || hasBothPeopleAndDays) {
+        return {
+          action: "COMPOSITE",
+          newPeople: typeof raw.newPeople === "number" ? raw.newPeople : undefined,
+          newDays: typeof raw.newDays === "number" ? raw.newDays : undefined,
+          targetDay: typeof raw.targetDay === "number" ? raw.targetDay : undefined,
+          newBudgetVnd: typeof raw.newBudgetVnd === "number" ? raw.newBudgetVnd : undefined,
+          confidence: typeof raw.confidence === "number" ? raw.confidence : undefined,
+          reason: typeof raw.reason === "string" ? raw.reason : undefined,
+        };
+      }
+
       if (raw.tool === "propose_replace") {
         const cat = allowedCats.includes(raw.searchCriteria?.category) ? raw.searchCriteria.category : undefined;
         return {
@@ -559,7 +387,7 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
           replacementCategory: cat,
           replacementTags: Array.isArray(raw.searchCriteria?.preferredKeywords) ? raw.searchCriteria.preferredKeywords.map(String) : undefined,
           excludeKeywords: Array.isArray(raw.searchCriteria?.excludeKeywords) ? raw.searchCriteria.excludeKeywords.map(String) : undefined,
-          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message, maxDays),
+          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : undefined,
           timeSlot: ["MORNING", "NOON", "AFTERNOON", "EVENING", "NIGHT"].includes(raw.searchCriteria?.timeSlot) ? raw.searchCriteria.timeSlot : undefined,
           scope: ["ALL_TRIP", "SINGLE_DAY", "SINGLE_SLOT"].includes(raw.scope) ? raw.scope : undefined,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
@@ -575,8 +403,9 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
           replacementCategory: cat,
           replacementTags: Array.isArray(raw.searchCriteria?.preferredKeywords) ? raw.searchCriteria.preferredKeywords.map(String) : undefined,
           excludeKeywords: Array.isArray(raw.searchCriteria?.excludeKeywords) ? raw.searchCriteria.excludeKeywords.map(String) : undefined,
-          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message, maxDays),
+          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : undefined,
           timeSlot: ["MORNING", "NOON", "AFTERNOON", "EVENING", "NIGHT"].includes(raw.searchCriteria?.timeSlot) ? raw.searchCriteria.timeSlot : undefined,
+          allowDuplicate: raw.allowDuplicate === true,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
           usePendingTarget: raw.usePendingTarget === true,
         };
@@ -586,7 +415,7 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
           action: "REMOVE",
           targetItemId: typeof raw.targetItemId === "string" ? raw.targetItemId : undefined,
           target: raw.targetName || raw.target || stripActionWords(message),
-          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message, maxDays),
+          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : undefined,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
           usePendingTarget: raw.usePendingTarget === true,
         };
@@ -594,7 +423,7 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
       if (raw.tool === "propose_reoptimize_route") {
         return {
           action: "REOPTIMIZE_ROUTE",
-          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message, maxDays),
+          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : undefined,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
           usePendingTarget: raw.usePendingTarget === true,
         };
@@ -604,42 +433,50 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
           action: "ADJUST_TIME",
           targetItemId: typeof raw.targetItemId === "string" ? raw.targetItemId : undefined,
           target: typeof raw.targetName === "string" ? raw.targetName : undefined,
-          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message, maxDays),
-          newTimeRange: timeRangeFrom(message) || (typeof raw.newTimeRange === "string" ? raw.newTimeRange : undefined),
+          dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : undefined,
+          newTimeRange: typeof raw.newTimeRange === "string" ? raw.newTimeRange : undefined,
           confidence: typeof raw.confidence === "number" ? raw.confidence : undefined,
           usePendingTarget: raw.usePendingTarget === true,
         };
       }
       if (raw.tool === "propose_adjust_people") {
-        // Nếu là "thêm X người" (additive), ưu tiên LLM trả newPeople đã tính cộng
-        const directPeople = peopleFrom(message);
-        const additive = isAdditivePeopleRequest(message);
+        if (typeof raw.newDays === "number") {
+          return {
+            action: "COMPOSITE",
+            newPeople: raw.newPeople,
+            newDays: raw.newDays,
+            confidence: typeof raw.confidence === "number" ? raw.confidence : undefined,
+          };
+        }
         return {
           action: "ADJUST_PEOPLE",
-          newPeople: additive
-            ? (typeof raw.newPeople === "number" ? raw.newPeople : directPeople)
-            : (directPeople || (typeof raw.newPeople === "number" ? raw.newPeople : undefined)),
+          newPeople: typeof raw.newPeople === "number" ? raw.newPeople : undefined,
           confidence: typeof raw.confidence === "number" ? raw.confidence : undefined,
         };
       }
       if (raw.tool === "propose_change_duration") {
+        if (typeof raw.newPeople === "number") {
+          return {
+            action: "COMPOSITE",
+            newPeople: raw.newPeople,
+            newDays: raw.newDays,
+            targetDay: typeof raw.targetDay === "number" ? raw.targetDay : undefined,
+            confidence: typeof raw.confidence === "number" ? raw.confidence : undefined,
+            reason: typeof raw.reason === "string" ? raw.reason : undefined,
+          };
+        }
         return {
           action: "ADJUST_DAYS",
-          newDays: typeof raw.newDays === "number" ? raw.newDays : daysFromDuration(message),
+          newDays: typeof raw.newDays === "number" ? raw.newDays : undefined,
           targetDay: typeof raw.targetDay === "number" ? raw.targetDay : undefined,
           confidence: typeof raw.confidence === "number" ? raw.confidence : undefined,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
         };
       }
       if (raw.tool === "propose_adjust_budget") {
-        const hasBudgetKeywords = /(ngan sach|budget|han muc|gioi han chi phi|chi phi toi da|giam tien|tang tien|trieu|vnd|\btr\b|\bk\b)/.test(normalized(message));
-        if (!hasBudgetKeywords) {
-          console.warn(`[ItineraryEditor] Guard blocked hallucinated propose_adjust_budget for message: "${message}"`);
-          return classifyByRules(message, maxDays);
-        }
         return {
           action: "ADJUST_BUDGET",
-          newBudgetVnd: parseVnd(message) || undefined,
+          newBudgetVnd: typeof raw.newBudgetVnd === "number" ? raw.newBudgetVnd : undefined,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
           usePendingTarget: raw.usePendingTarget === true,
         };
@@ -647,53 +484,46 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
       if (raw.tool === "general_chat") {
         return {
           action: "NONE",
-          confidence: typeof raw.confidence === "number" ? raw.confidence : undefined,
-          clarificationQuestion: typeof raw.clarificationQuestion === "string" ? raw.clarificationQuestion : undefined,
+          confidence: typeof raw.confidence === "number" ? raw.confidence : 1.0,
+          clarificationQuestion: isPureQuestionOrInquiry(message, raw?.reason) ? undefined : (typeof raw.clarificationQuestion === "string" ? raw.clarificationQuestion : undefined),
           usePendingTarget: raw.usePendingTarget === true,
         };
       }
     }
 
     // 2. Fallback cấu trúc Action nếu LLM trả về format cũ
-    const allowed: EditActionType[] = ["ADD", "REMOVE", "REPLACE", "ADJUST_TIME", "ADJUST_PEOPLE", "ADJUST_DAYS", "REOPTIMIZE_ROUTE", "ADJUST_BUDGET", "NONE"];
+    if (isPureQuestionOrInquiry(message, raw?.reason)) {
+      return { action: "NONE", confidence: 1.0 };
+    }
+    const allowed: EditActionType[] = ["ADD", "REMOVE", "REPLACE", "ADJUST_TIME", "ADJUST_PEOPLE", "ADJUST_DAYS", "REOPTIMIZE_ROUTE", "ADJUST_BUDGET", "COMPOSITE", "NONE"];
     if (raw && allowed.includes(raw.action)) {
-      if (raw.action === "ADJUST_BUDGET") {
-        const hasBudgetKeywords = /(ngan sach|budget|han muc|gioi han chi phi|chi phi toi da|giam tien|tang tien|trieu|vnd|\btr\b|\bk\b)/.test(normalized(message));
-        if (!hasBudgetKeywords) {
-          return classifyByRules(message, maxDays);
-        }
-      }
-      const isWildcard =
-        raw.targetSelectionMode === "any_compatible" ||
-        /dai|bat ky|bat cu|cai nao|cho nao|nao do|cung duoc|tuy y/.test(normalized(raw.target || message));
       return {
         action: raw.action,
         targetItemId: typeof raw.targetItemId === "string" ? raw.targetItemId : undefined,
-        target: isWildcard ? "bất kỳ" : (typeof raw.target === "string" ? raw.target : undefined),
+        target: typeof raw.target === "string" ? raw.target : undefined,
         targetCategory: allowedCats.includes(raw.targetCategory) ? raw.targetCategory : undefined,
         replacement: typeof raw.replacement === "string" ? raw.replacement : undefined,
         replacementCategory: allowedCats.includes(raw.replacementCategory) ? raw.replacementCategory : undefined,
         replacementTags: Array.isArray(raw.replacementTags) ? raw.replacementTags.map(String) : undefined,
         excludeKeywords: Array.isArray(raw.excludeKeywords) ? raw.excludeKeywords.map(String) : undefined,
-        dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : dayIndexFrom(message, maxDays),
+        dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : undefined,
         timeSlot: ["MORNING", "NOON", "AFTERNOON", "EVENING", "NIGHT"].includes(raw.timeSlot) ? raw.timeSlot : undefined,
         scope: ["ALL_TRIP", "SINGLE_DAY", "SINGLE_SLOT"].includes(raw.scope) ? raw.scope : undefined,
-        newBudgetVnd: parseVnd(message) || undefined,
-        newTimeRange: timeRangeFrom(message) || (typeof raw.newTimeRange === "string" ? raw.newTimeRange : undefined),
-        newPeople: peopleFrom(message) || (typeof raw.newPeople === "number" ? raw.newPeople : undefined),
-        newDays: daysFromDuration(message) || (typeof raw.newDays === "number" ? raw.newDays : undefined),
+        newBudgetVnd: typeof raw.newBudgetVnd === "number" ? raw.newBudgetVnd : undefined,
+        newTimeRange: typeof raw.newTimeRange === "string" ? raw.newTimeRange : undefined,
+        newPeople: typeof raw.newPeople === "number" ? raw.newPeople : undefined,
+        newDays: typeof raw.newDays === "number" ? raw.newDays : undefined,
         targetDay: typeof raw.targetDay === "number" ? raw.targetDay : undefined,
-        targetSelectionMode: isWildcard ? "any_compatible" : (raw.targetSelectionMode || "specific"),
+        targetSelectionMode: ["specific", "any_compatible", "user_select"].includes(raw.targetSelectionMode) ? raw.targetSelectionMode : undefined,
         reason: typeof raw.reason === "string" ? raw.reason : undefined,
         confidence: typeof raw.confidence === "number" ? raw.confidence : undefined,
         usePendingTarget: raw.usePendingTarget === true,
       };
     }
   } catch {
-    /* LLM offline → rule-based */
+    return { action: "NONE", clarificationQuestion: "Mình chưa thể phân tích yêu cầu lúc này. Bạn thử lại sau ít phút nhé." };
   }
-  // Quy tắc chỉ là phương án dự phòng khi LLM không trả được kết quả hợp lệ.
-  return classifyByRules(message, maxDays);
+  return { action: "NONE" };
 }
 
 /** Bỏ các từ chỉ hành động/chỉ số ngày còn lại trong target. */
@@ -720,20 +550,6 @@ function scoreMatch(haystackTokens: string[], targetNorm: string): number {
 const GENERIC_REPLACE_WORDS = new Set([
   "khac", "quan", "diem", "mon", "bat", "ky", "nua", "nao", "dia", "di", "them"
 ]);
-
-/** Nhận diện category theo từ khóa trong câu (dùng chung cho ADD/REPLACE). */
-const CATEGORY_HINTS: Array<{ re: RegExp; category: string | string[] }> = [
-  { re: /chay|quan chay|an chay|com chay|am thuc chay|thuan chay|rau cu/, category: "RESTAURANT" },
-  { re: /an uong|quan an|nha hang|an trua|an toi|am thuc|bun|mi|banh|com|lau|nuong|bua (sang|trua|toi)/, category: "RESTAURANT" },
-  { re: /cafe|ca phe|quan nuoc|do uong|tra sua/, category: "RESTAURANT" },
-  { re: /khach san|luu tru|homestay|resort|hotel|villa/, category: "HOTEL" },
-  { re: /tham quan|check.?in|diem tham|lang danh|bao tang|chua|bien|cho dem|cho\b|night market/, category: ["ATTRACTION", "ACTIVITY"] },
-  { re: /trai nghiem|game|spa|tour|cheo|cam trai|săn may/, category: ["ACTIVITY", "ATTRACTION"] },
-];
-function categoryHint(text: string): string | string[] | undefined {
-  const n = normalized(text);
-  return CATEGORY_HINTS.find((h) => h.re.test(n))?.category;
-}
 
 /** Kiểm tra 2 địa điểm có cùng món ăn đặc trưng hoặc cùng thương hiệu/chi nhánh không */
 function isSameDishOrBrand(candName: string, candidateName: string): boolean {
@@ -819,10 +635,9 @@ export function formatItinerarySnapshot(trip: any): string {
   if (!trip || !trip.itineraryDays?.length) return "(Chưa có dữ liệu lịch trình)";
   const lines: string[] = [];
   lines.push(`THÀNH PHỐ: ${trip.city || "Đà Lạt"} | THỜI LƯỢNG: ${trip.days || trip.itineraryDays.length} ngày | SỐ NGƯỜI: ${trip.people || 2} người`);
-  if (trip.budgetCapVnd || trip.totalBudgetVnd) {
-    const b = trip.budgetCapVnd || trip.totalBudgetVnd;
-    lines.push(`HẠN MỨC NGÂN SÁCH: ${b.toLocaleString()}đ`);
-  }
+  const currentCap = trip.budgetCapVnd || trip.totalBudgetVnd;
+  const totalCost = trip.itineraryDays.reduce((s: number, d: any) => s + (d.estimatedCostVnd || 0), 0);
+  lines.push(`HẠN MỨC NGÂN SÁCH HIỆN TẠI: ${currentCap ? currentCap.toLocaleString() + "đ" : "chưa đặt"} | TỔNG CHI PHÍ ƯỚC TÍNH: ${totalCost.toLocaleString()}đ`);
 
   for (const day of trip.itineraryDays) {
     lines.push(`\n[NGÀY ${day.dayIndex}]`);
@@ -929,8 +744,31 @@ export async function applyItineraryEdit(
   );
 
   switch (action.action) {
+    case "COMPOSITE": {
+      const parts: string[] = [];
+      if (action.newPeople && action.newPeople > 0) {
+        await prisma.itinerary.update({ where: { id: tripId }, data: { people: action.newPeople } });
+        parts.push(`đổi số người thành ${action.newPeople} người`);
+      }
+      if (action.newBudgetVnd && action.newBudgetVnd > 0) {
+        await prisma.itinerary.update({ where: { id: tripId }, data: { budgetCapVnd: action.newBudgetVnd } });
+        parts.push(`hạn mức ngân sách ${action.newBudgetVnd.toLocaleString()}đ`);
+      }
+      if (action.newDays && action.newDays > 0 && action.newDays !== trip.itineraryDays.length) {
+        const daysResult = await applyItineraryEdit(tripId, { ...action, action: "ADJUST_DAYS" }, originalMessage);
+        if (daysResult.ok) {
+          parts.push(daysResult.message.replace(/^Đã\s+/i, ""));
+        }
+      }
+      return {
+        ok: true,
+        message: parts.length > 0 ? `Đã cập nhật: ${parts.join("; ")}.` : "Đã cập nhật các thay đổi.",
+        applied: action,
+      };
+    }
+
     case "ADJUST_PEOPLE": {
-      const people = action.newPeople ?? peopleFrom(originalMessage);
+      const people = action.newPeople;
       if (!people) return { ok: false, message: "Mình chưa đọc được số người mới. Ví dụ: \"đổi thành 3 người\".", applied: null };
       await prisma.itinerary.update({ where: { id: tripId }, data: { people } });
       return { ok: true, message: `Đã đổi số người tham gia thành ${people} người. Bạn có thể yêu cầu mình tính lại ngân sách theo số người mới.`, applied: { ...action, newPeople: people } };
@@ -945,8 +783,15 @@ export async function applyItineraryEdit(
       const maxExistingIdx = Math.max(...trip.itineraryDays.map((d) => d.dayIndex), 0);
 
       if (newDays > currentDays) {
-        // THÊM NGÀY: Tạo ItineraryDay mới + điền hoạt động tham khảo từ DB
+        // THÊM NGÀY: Tạo ItineraryDay mới + điền hoạt động tham khảo từ DB (tránh trùng lặp tên & thương hiệu)
         const usedPlaceIds = new Set(allItems.map((i) => i.placeId).filter(Boolean));
+        const usedPlaceNames = new Set(
+          allItems
+            .filter((i) => (i.category || i.place?.category) !== "HOTEL" && !i.includedInPackage)
+            .map((i) => normalized(i.title || i.place?.name || ""))
+            .filter(Boolean)
+        );
+
         for (let i = currentDays + 1; i <= newDays; i++) {
           const dayIdx = maxExistingIdx + (i - currentDays);
           const newDay = await prisma.itineraryDay.create({
@@ -965,7 +810,7 @@ export async function applyItineraryEdit(
           let order = 0;
           let dayCost = 0;
           for (const slot of slots) {
-            const place = await prisma.place.findFirst({
+            const places = await prisma.place.findMany({
               where: {
                 city: trip.city,
                 category: slot.category,
@@ -973,7 +818,15 @@ export async function applyItineraryEdit(
                 ...(slot.category === "RESTAURANT" ? { avgPriceVnd: { lte: 200000 } } : { avgPriceVnd: { lte: 300000 } }),
               },
               orderBy: [{ rating: "desc" }, { avgPriceVnd: "asc" }],
+              take: 10,
             });
+
+            // Chọn điểm chưa bị trùng tên/món với các điểm đã có trong lịch trình
+            const place = places.find((p) => {
+              const pNorm = normalized(p.name);
+              return !usedPlaceNames.has(pNorm) && !Array.from(usedPlaceNames).some((un) => un.includes(pNorm) || pNorm.includes(un));
+            }) || places[0];
+
             if (place) {
               await prisma.itineraryItem.create({
                 data: {
@@ -982,9 +835,13 @@ export async function applyItineraryEdit(
                   order: order++,
                   startTime: slot.startTime,
                   estimatedCostVnd: place.avgPriceVnd,
+                  title: place.name,
+                  category: place.category,
+                  description: place.address || null,
                 },
               });
               usedPlaceIds.add(place.id);
+              usedPlaceNames.add(normalized(place.name));
               dayCost += place.avgPriceVnd || 0;
             }
           }
@@ -1068,7 +925,7 @@ export async function applyItineraryEdit(
     }
 
     case "ADJUST_TIME": {
-      const newTimeRange = action.newTimeRange || timeRangeFrom(originalMessage);
+      const newTimeRange = action.newTimeRange;
       if (!newTimeRange) {
         return { ok: false, message: "Mình chưa đọc được khung giờ mới. Ví dụ: \"21h đến 22h\".", applied: null };
       }
@@ -1080,11 +937,43 @@ export async function applyItineraryEdit(
         return { ok: false, message: `Mình không tìm thấy hoạt động "${action.target || originalMessage}" để đổi giờ.`, applied: null };
       }
       await prisma.itineraryItem.update({ where: { id: cand.id }, data: { startTime: newTimeRange } });
-      return { ok: true, message: `Đã đổi giờ "${itemName(cand)}" thành ${newTimeRange} (Ngày ${cand.dayIndex}).`, applied: { ...action, newTimeRange } };
+
+      // ── Re-sort thứ tự (order) theo startTime trong cùng ngày ───────────────
+      // Đảm bảo timeline và bản đồ phản ánh đúng thứ tự thời gian sau khi đổi giờ
+      const dayItems = await prisma.itineraryItem.findMany({
+        where: { itineraryDayId: cand.dayId },
+        orderBy: { order: "asc" },
+      });
+      // Parse giờ bắt đầu: "HH:mm - HH:mm" → lấy phần đầu
+      const parseHour = (t: string | null): number => {
+        if (!t) return 99;
+        const hm = t.split("-")[0].trim();
+        const [h, m] = hm.split(":").map(Number);
+        return isNaN(h) ? 99 : h * 60 + (m || 0);
+      };
+      // Giữ khách sạn (hotel_stay / HOTEL) luôn ở cuối
+      const hotelItems = dayItems.filter(
+        (it) => it.category === "HOTEL" || (it.startTime && parseHour(it.startTime) >= 22 * 60)
+      );
+      const activityItems = dayItems.filter(
+        (it) => !hotelItems.includes(it)
+      );
+      activityItems.sort((a, b) => parseHour(a.startTime) - parseHour(b.startTime));
+      const reordered = [...activityItems, ...hotelItems];
+      const needsUpdate = reordered.some((it, idx) => it.order !== idx);
+      if (needsUpdate) {
+        await prisma.$transaction(
+          reordered.map((it, idx) =>
+            prisma.itineraryItem.update({ where: { id: it.id }, data: { order: idx } })
+          )
+        );
+      }
+
+      return { ok: true, message: `Đã đổi giờ "${itemName(cand)}" thành ${newTimeRange} (Ngày ${cand.dayIndex})${needsUpdate ? " và sắp xếp lại thứ tự trên timeline" : ""}.`, applied: { ...action, newTimeRange } };
     }
 
     case "ADJUST_BUDGET": {
-      const vnd = action.newBudgetVnd ?? parseVnd(originalMessage);
+      const vnd = action.newBudgetVnd;
       if (!vnd || vnd <= 0) {
         return {
           ok: false,
@@ -1164,7 +1053,7 @@ export async function applyItineraryEdit(
         allItems,
         target,
         action.dayIndex,
-        action.targetCategory || categoryHint(originalMessage),
+        action.targetCategory,
         undefined,
         undefined,
         action.targetCategory,
@@ -1220,7 +1109,7 @@ export async function applyItineraryEdit(
       }
 
       const target = action.target || "";
-      const effectiveHint = action.targetCategory || action.replacementCategory || (categoryHint(action.replacement || "") ?? categoryHint(originalMessage));
+      const effectiveHint = action.targetCategory || action.replacementCategory;
       const cand = pickBestItem(
         allItems,
         target,
@@ -1249,7 +1138,7 @@ export async function applyItineraryEdit(
       }
 
       // Kiểm tra xem địa điểm thay thế người dùng yêu cầu có trùng với các địa điểm đang có trong lịch trình không (loại trừ nơi lưu trú)
-      if (action.replacement) {
+      if (action.replacement && !action.allowDuplicate) {
         const replNorm = normalized(action.replacement);
         const existingDup = allItems.find((it) => {
           if (it.id === cand.id) return false;
@@ -1287,7 +1176,7 @@ export async function applyItineraryEdit(
         /khach san|hotel|homestay|resort|nha nghi/.test(normalized(target));
       const hint = isHotel
         ? "HOTEL"
-        : (action.replacementCategory || (categoryHint(action.replacement || "") ?? (categoryHint(originalMessage) ?? (isGenericRequest ? ownCategory : undefined))));
+        : (action.replacementCategory || (isGenericRequest ? ownCategory : undefined));
       const explicitHint = !isGenericRequest && hint ? hint : undefined;
       const targetCategory = action.replacementCategory || (isHotel ? "HOTEL" : (explicitHint ? (explicitHint as any) : (isCandRestaurant ? "RESTAURANT" : (action.targetCategory || (hint as any)))));
       const targetTags = action.replacementTags || [];
@@ -1333,12 +1222,15 @@ export async function applyItineraryEdit(
         eligibleCandidates = candidates;
       }
 
-      // Nếu quán cũ là Cà phê và người dùng chỉ yêu cầu đổi generic ("cái khác", "rẻ hơn"),
-      // thì ưu tiên cao nhất là tìm quán cà phê / trà khác, tránh nhảy sang lẩu/nướng
-      if (isCandCafe && (isGenericRequest || /re hon|cai khac|quan khac/.test(replNorm))) {
+      const origNorm = normalized(originalMessage);
+      // Nếu quán cũ là Cà phê hoặc người dùng yêu cầu rõ "quán cà phê khác", "đổi cafe":
+      // thì ưu tiên tuyệt đối tìm quán cà phê / trà / ngắm cảnh, KHÔNG BAO GIỜ đổi sang quán ăn, lẩu nướng hay rooftop bar
+      const wantsCafe = isCandCafe || /cafe|ca phe|tra sua|quan nuoc/.test(replNorm) || /cafe|ca phe/.test(origNorm);
+      if (wantsCafe) {
         const cafeCandidates = eligibleCandidates.filter((p) => {
           const pn = normalized(p.name);
-          return pn.includes("cafe") || pn.includes("ca phe") || p.tags?.some((t) => /cafe|ca phe|tra/.test(normalized(t)));
+          const hasCafeTag = p.tags?.some((t) => /cafe|ca phe|tra|coffee/i.test(normalized(t)));
+          return (pn.includes("cafe") || pn.includes("ca phe") || pn.includes("coffee") || hasCafeTag) && !pn.includes("bar") && !pn.includes("pub") && !pn.includes("nhau");
         });
         if (cafeCandidates.length > 0) {
           eligibleCandidates = cafeCandidates;
@@ -1347,7 +1239,6 @@ export async function applyItineraryEdit(
 
       // 2. Loại bỏ các địa điểm người dùng chê/ngán/không muốn ăn trong câu nói
       // VD: "gà lá é ngán lắm", "không phải gà lá é", "đừng ăn lẩu nữa"
-      const origNorm = normalized(originalMessage);
       const mNegative = origNorm.match(/(?:khong phai|cho khong phai|chu khong phai|ngan|chan|dung an|khong an|khong muon an)\s+([a-z0-9\s]+?)(?:ay|nua|lam|nhe|di|co|[.,!?]|$)/i);
       if (mNegative) {
         const negKeyword = mNegative[1].trim();
@@ -1489,7 +1380,7 @@ export async function applyItineraryEdit(
       }
 
       // Kiểm tra xem địa điểm muốn thêm có trùng với các địa điểm đang có trong lịch trình không (loại trừ nơi lưu trú)
-      if (target) {
+      if (target && !action.allowDuplicate) {
         const targetNorm = normalized(target);
         const existingDup = allItems.find((it) => {
           if (it.category === "HOTEL" || it.place?.category === "HOTEL" || it.includedInPackage) {
@@ -1507,10 +1398,12 @@ export async function applyItineraryEdit(
         }
       }
 
-      const usedIds = new Set(allItems.map((i) => i.placeId).filter(Boolean));
+      const usedIds = action.allowDuplicate
+        ? new Set<string>()
+        : new Set(allItems.map((i) => i.placeId).filter(Boolean));
       const targetNorm = normalized(target);
       const tokens = targetNorm.split(/\s+/).filter((t) => t.length >= 3);
-      const targetCategory = action.replacementCategory || (categoryHint(action.target || "") as PlaceCategory | undefined) || (categoryHint(originalMessage) as PlaceCategory | undefined);
+      const targetCategory = action.replacementCategory;
       const targetTags = action.replacementTags || [];
       let candidates = await prisma.place.findMany({
         where: {
@@ -1617,6 +1510,68 @@ export async function applyItineraryEdit(
       };
     }
 
+    case "ADJUST_TIME": {
+      const newTimeRange = action.newTimeRange;
+      if (!newTimeRange) {
+        return { ok: false, message: "Mình chưa đọc được khung giờ mới. Ví dụ: \"21h đến 22h\".", applied: null };
+      }
+      const cand = pickBestItem(
+        allItems,
+        action.target || "",
+        action.dayIndex,
+        action.targetCategory,
+        undefined,
+        undefined,
+        action.targetCategory,
+        action.timeSlot,
+        action.targetItemId
+      );
+      if (!cand) {
+        return {
+          ok: false,
+          message: `Mình không tìm thấy hoạt động "${action.target || originalMessage}" để đổi giờ.`,
+          applied: null,
+        };
+      }
+      await prisma.itineraryItem.update({
+        where: { id: cand.id },
+        data: { startTime: newTimeRange },
+      });
+
+      // Tự động sắp xếp lại thứ tự (order) theo startTime trong cùng ngày
+      const dayItems = await prisma.itineraryItem.findMany({
+        where: { itineraryDayId: cand.dayId },
+      });
+      dayItems.sort((a, b) => {
+        const parseMin = (str?: string | null) => {
+          if (!str) return null;
+          const cleaned = str.trim().toLowerCase();
+          const firstPart = cleaned.split(/[-–—to]/)[0].trim();
+          const m = firstPart.match(/^(\d{1,2})[:h](\d{2})?$/);
+          if (!m) return null;
+          return parseInt(m[1], 10) * 60 + (m[2] ? parseInt(m[2], 10) : 0);
+        };
+        const tA = parseMin(a.startTime);
+        const tB = parseMin(b.startTime);
+        if (tA == null && tB == null) return 0;
+        if (tA == null) return 1;
+        if (tB == null) return -1;
+        return tA - tB;
+      });
+      for (let idx = 0; idx < dayItems.length; idx++) {
+        await prisma.itineraryItem.update({
+          where: { id: dayItems[idx].id },
+          data: { order: idx },
+        });
+      }
+
+      return {
+        ok: true,
+        message: `Đã đổi giờ "${itemName(cand)}" thành ${newTimeRange} (Ngày ${cand.dayIndex}) và cập nhật lại thứ tự lịch trình.`,
+        applied: action,
+      };
+    }
+
     default:
       return { ok: true, message: "", applied: null };
   }
@@ -1656,8 +1611,53 @@ export async function previewItineraryEdit(
   );
 
   switch (action.action) {
+    case "COMPOSITE": {
+      const parts: string[] = [];
+      const summaries: string[] = [];
+      const newPeople = action.newPeople;
+      const newDays = action.newDays;
+      const newBudget = action.newBudgetVnd;
+      const currentDays = trip.itineraryDays.length;
+
+      if (newPeople && newPeople !== trip.people) {
+        parts.push(`đổi số người tham gia từ **${trip.people}** thành **${newPeople} người**`);
+        summaries.push(`Số người: ${newPeople}`);
+      }
+      if (newDays && newDays !== currentDays) {
+        if (newDays > currentDays) {
+          const added = newDays - currentDays;
+          parts.push(`thêm **${added} ngày** vào lịch trình (${currentDays} → ${newDays} ngày)`);
+          summaries.push(`Thêm ${added} ngày`);
+        } else {
+          const removed = currentDays - newDays;
+          parts.push(`bớt **${removed} ngày** (${currentDays} → ${newDays} ngày)`);
+          summaries.push(`Bớt ${removed} ngày`);
+        }
+      }
+      if (newBudget && newBudget > 0) {
+        parts.push(`điều chỉnh hạn mức ngân sách thành **${newBudget.toLocaleString()}đ**`);
+        summaries.push(`Ngân sách: ${newBudget.toLocaleString()}đ`);
+      }
+
+      if (parts.length === 0) {
+        return {
+          canApply: false,
+          message: "Các thông số bạn yêu cầu đều trùng khớp với thông số hiện tại của lịch trình.",
+          summary: "Không có thay đổi",
+          action,
+        };
+      }
+
+      return {
+        canApply: true,
+        message: `Tôi dự kiến ${parts.join(" và ")}. Các ngày mới (nếu có) sẽ được tự động điền hoạt động tham khảo. Bạn có xác nhận áp dụng không?`,
+        summary: summaries.join(", "),
+        action,
+      };
+    }
+
     case "ADJUST_PEOPLE": {
-      const people = action.newPeople ?? peopleFrom(originalMessage);
+      const people = action.newPeople;
       if (!people) return { canApply: false, message: "Mình chưa đọc được số người mới. Ví dụ: \"đổi thành 3 người\".", summary: "Số người không hợp lệ", action };
       return {
         canApply: true,
@@ -1704,7 +1704,7 @@ export async function previewItineraryEdit(
     }
 
     case "ADJUST_TIME": {
-      const newTimeRange = action.newTimeRange || timeRangeFrom(originalMessage);
+      const newTimeRange = action.newTimeRange;
       if (!newTimeRange) {
         return { canApply: false, message: "Mình chưa đọc được khung giờ mới. Ví dụ: \"21h đến 22h\".", summary: "Khung giờ không hợp lệ", action };
       }
@@ -1724,7 +1724,7 @@ export async function previewItineraryEdit(
     }
 
     case "ADJUST_BUDGET": {
-      const vnd = action.newBudgetVnd ?? parseVnd(originalMessage);
+      const vnd = action.newBudgetVnd;
       if (!vnd || vnd <= 0) {
         return {
           canApply: false,
@@ -1757,7 +1757,7 @@ export async function previewItineraryEdit(
         allItems,
         target,
         action.dayIndex,
-        action.targetCategory || categoryHint(originalMessage),
+        action.targetCategory,
         undefined,
         undefined,
         action.targetCategory,
@@ -1817,7 +1817,7 @@ export async function previewItineraryEdit(
       }
 
       const target = action.target || "";
-      const effectiveHint = action.targetCategory || action.replacementCategory || (categoryHint(action.replacement || "") ?? categoryHint(originalMessage));
+      const effectiveHint = action.targetCategory || action.replacementCategory;
       const cand = pickBestItem(
         allItems,
         target,
@@ -1853,8 +1853,8 @@ export async function previewItineraryEdit(
         };
       }
 
-      // Kiểm tra xem địa điểm thay thế người dùng yêu cầu có trùng với các địa điểm đang có trong lịch trình không (loại trừ nơi lưu trú)
-      if (action.replacement) {
+      // Kiểm tra xem địa điểm thay thế người dùng yêu cầu có trùng với các địa điểm đang có trong lịch trình không (chỉ áp dụng khi yêu cầu tên địa điểm cụ thể, không áp dụng cho danh mục chung như cà phê, quán ăn)
+      if (action.replacement && !action.allowDuplicate && !isGenericCategoryOrTerm(action.replacement)) {
         const replNorm = normalized(action.replacement);
         const existingDup = allItems.find((it) => {
           if (it.id === cand.id) return false;
@@ -1862,7 +1862,7 @@ export async function previewItineraryEdit(
             return false;
           }
           const nameNorm = normalized(itemName(it));
-          return nameNorm === replNorm || (replNorm.length >= 5 && (nameNorm.includes(replNorm) || replNorm.includes(nameNorm)));
+          return nameNorm === replNorm || (replNorm.length >= 8 && nameNorm.includes(replNorm));
         });
         if (existingDup) {
           return {
@@ -1892,7 +1892,7 @@ export async function previewItineraryEdit(
         /khach san|hotel|homestay|resort|nha nghi/.test(normalized(target));
       const hint = isHotel
         ? "HOTEL"
-        : (action.replacementCategory || (categoryHint(action.replacement || "") ?? (categoryHint(originalMessage) ?? (isGenericRequest ? ownCategory : undefined))));
+        : (action.replacementCategory || (isGenericRequest ? ownCategory : undefined));
       const explicitHint = !isGenericRequest && hint ? hint : undefined;
       const targetCategory = action.replacementCategory || (isHotel ? "HOTEL" : (explicitHint ? (explicitHint as any) : (isCandRestaurant ? "RESTAURANT" : (action.targetCategory || (hint as any)))));
       const targetTags = action.replacementTags || [];
@@ -1938,12 +1938,15 @@ export async function previewItineraryEdit(
         eligibleCandidates = candidates;
       }
 
-      // Nếu quán cũ là Cà phê và người dùng chỉ yêu cầu đổi generic ("cái khác", "rẻ hơn"),
-      // thì ưu tiên cao nhất là tìm quán cà phê / trà khác, tránh nhảy sang lẩu/nướng
-      if (isCandCafe && (isGenericRequest || /re hon|cai khac|quan khac/.test(replNorm))) {
+      const origNorm = normalized(originalMessage);
+      // Nếu quán cũ là Cà phê hoặc người dùng yêu cầu rõ "quán cà phê khác", "đổi cafe":
+      // thì ưu tiên tuyệt đối tìm quán cà phê / trà / ngắm cảnh, KHÔNG BAO GIỜ đổi sang quán ăn, lẩu nướng hay rooftop bar
+      const wantsCafe = isCandCafe || /cafe|ca phe|tra sua|quan nuoc/.test(replNorm) || /cafe|ca phe/.test(origNorm);
+      if (wantsCafe) {
         const cafeCandidates = eligibleCandidates.filter((p) => {
           const pn = normalized(p.name);
-          return pn.includes("cafe") || pn.includes("ca phe") || p.tags?.some((t) => /cafe|ca phe|tra/.test(normalized(t)));
+          const hasCafeTag = p.tags?.some((t) => /cafe|ca phe|tra|coffee/i.test(normalized(t)));
+          return (pn.includes("cafe") || pn.includes("ca phe") || pn.includes("coffee") || hasCafeTag) && !pn.includes("bar") && !pn.includes("pub") && !pn.includes("nhau");
         });
         if (cafeCandidates.length > 0) {
           eligibleCandidates = cafeCandidates;
@@ -1952,7 +1955,6 @@ export async function previewItineraryEdit(
 
       // 2. Loại bỏ các địa điểm người dùng chê/ngán/không muốn ăn trong câu nói
       // VD: "gà lá é ngán lắm", "không phải gà lá é", "đừng ăn lẩu nữa"
-      const origNorm = normalized(originalMessage);
       const mNegative = origNorm.match(/(?:khong phai|cho khong phai|chu khong phai|ngan|chan|dung an|khong an|khong muon an)\s+([a-z0-9\s]+?)(?:ay|nua|lam|nhe|di|co|[.,!?]|$)/i);
       if (mNegative) {
         const negKeyword = mNegative[1].trim();
@@ -2090,15 +2092,15 @@ export async function previewItineraryEdit(
         };
       }
 
-      // Kiểm tra trùng lặp với các địa điểm đang có trong lịch trình (loại trừ nơi lưu trú)
-      if (target) {
+      // Kiểm tra trùng lặp với các địa điểm đang có trong lịch trình (chỉ áp dụng khi yêu cầu tên địa điểm cụ thể, không áp dụng cho danh mục chung như cà phê, quán ăn)
+      if (target && !action.allowDuplicate && !isGenericCategoryOrTerm(target)) {
         const targetNorm = normalized(target);
         const existingDup = allItems.find((it) => {
           if (it.category === "HOTEL" || it.place?.category === "HOTEL" || it.includedInPackage) {
             return false;
           }
           const nameNorm = normalized(itemName(it));
-          return nameNorm === targetNorm || (targetNorm.length >= 5 && (nameNorm.includes(targetNorm) || targetNorm.includes(nameNorm)));
+          return nameNorm === targetNorm || (targetNorm.length >= 8 && nameNorm.includes(targetNorm));
         });
         if (existingDup) {
           return {
@@ -2109,10 +2111,12 @@ export async function previewItineraryEdit(
           };
         }
       }
-      const usedIds = new Set(allItems.map((i) => i.placeId).filter(Boolean));
+      const usedIds = action.allowDuplicate
+        ? new Set<string>()
+        : new Set(allItems.map((i) => i.placeId).filter(Boolean));
       const targetNorm = normalized(target);
       const tokens = targetNorm.split(/\s+/).filter((t) => t.length >= 3);
-      const targetCategory = action.replacementCategory || (categoryHint(action.target || "") as PlaceCategory | undefined) || (categoryHint(originalMessage) as PlaceCategory | undefined);
+      const targetCategory = action.replacementCategory;
       const targetTags = action.replacementTags || [];
       let candidates = await prisma.place.findMany({
         where: {

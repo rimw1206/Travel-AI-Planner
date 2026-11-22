@@ -10,6 +10,7 @@ import { postRoutes } from "./routes/postRoutes";
 import { adminRoutes } from "./routes/adminRoutes";
 import { uploadRoutes } from "./routes/uploadRoutes";
 import { userRoutes } from "./routes/userRoutes";
+import { notificationRoutes } from "./routes/notificationRoutes";
 import path from "path";
 
 export const app = express();
@@ -27,6 +28,7 @@ app.use("/api/planner", plannerRoutes);
 app.use("/api/trips", tripRoutes);
 app.use("/api", reviewRoutes); // /api/places/:placeId/reviews, /api/reviews/:id/helpful
 app.use("/api", postRoutes); // /api/posts
+app.use("/api/notifications", notificationRoutes);
 app.use("/api/admin", adminRoutes); // moderation (requireAdmin)
 app.use("/api", uploadRoutes); // /api/upload/image, /api/upload/images
 // Serve static uploaded images: GET /uploads/:filename

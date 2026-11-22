@@ -1,0 +1,156 @@
+import nodemailer, { type Transporter } from "nodemailer";
+
+const SMTP_HOST = process.env.SMTP_HOST || "smtp.gmail.com";
+const SMTP_PORT = parseInt(process.env.SMTP_PORT || "587", 10);
+const SMTP_SECURE = process.env.SMTP_SECURE === "true" || SMTP_PORT === 465;
+const SMTP_USER = process.env.SMTP_USER || "";
+const SMTP_PASS = process.env.SMTP_PASS || "";
+const SMTP_FROM = process.env.SMTP_FROM || (SMTP_USER ? `"Travel AI Planner" <${SMTP_USER}>` : '"Travel AI Planner" <no-reply@travelai.com>');
+const FRONTEND_URL = (process.env.FRONTEND_URL || "http://localhost:3000").replace(/\/+$/, "");
+
+let transporter: Transporter | null = null;
+
+export function isEmailConfigured(): boolean {
+  return Boolean(SMTP_USER && SMTP_PASS);
+}
+
+function getTransporter(): Transporter | null {
+  if (!isEmailConfigured()) return null;
+  if (!transporter) {
+    transporter = nodemailer.createTransport({
+      host: SMTP_HOST,
+      port: SMTP_PORT,
+      secure: SMTP_SECURE,
+      auth: {
+        user: SMTP_USER,
+        pass: SMTP_PASS,
+      },
+    });
+  }
+  return transporter;
+}
+
+export async function sendVerificationEmail(
+  toEmail: string,
+  name: string | null,
+  otp: string,
+  token: string
+): Promise<{ success: boolean; message: string; devLink?: string }> {
+  const verifyLink = `${FRONTEND_URL}/verify-email?token=${token}&email=${encodeURIComponent(toEmail)}`;
+  const displayName = name || toEmail.split("@")[0];
+
+  const htmlContent = `
+  <!DOCTYPE html>
+  <html lang="vi">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Xác thực tài khoản Travel AI Planner</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 20px; color: #1e293b; }
+      .container { max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.06); border: 1px solid #e2e8f0; }
+      .header { background: linear-gradient(135deg, #0284c7 0%, #2563eb 50%, #4f46e5 100%); padding: 36px 30px; text-align: center; color: #ffffff; }
+      .header h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px; }
+      .header p { margin: 8px 0 0; opacity: 0.9; font-size: 14px; }
+      .body { padding: 36px 30px; }
+      .greeting { font-size: 16px; font-weight: 600; margin-bottom: 14px; color: #0f172a; }
+      .desc { font-size: 14px; line-height: 1.6; color: #475569; margin-bottom: 24px; }
+      .button-box { text-align: center; margin: 30px 0; }
+      .btn { display: inline-block; background: #2563eb; color: #ffffff !important; font-weight: 700; font-size: 15px; padding: 14px 32px; border-radius: 12px; text-decoration: none; box-shadow: 0 4px 12px rgba(37,99,235,0.3); transition: background 0.2s; }
+      .otp-box { background: #f1f5f9; border-radius: 12px; padding: 18px; text-align: center; margin: 24px 0; border: 1px dashed #cbd5e1; }
+      .otp-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #64748b; margin-bottom: 8px; }
+      .otp-code { font-size: 32px; font-weight: 800; letter-spacing: 6px; color: #1e3a8a; font-family: monospace; }
+      .note { font-size: 12px; color: #94a3b8; line-height: 1.5; margin-top: 24px; border-top: 1px solid #f1f5f9; pt: 16px; padding-top: 16px; }
+      .footer { background: #f8fafc; padding: 20px 30px; text-align: center; font-size: 12px; color: #94a3b8; border-top: 1px solid #e2e8f0; }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <h1>✈️ Travel AI Planner</h1>
+        <p>Trợ lý thiết kế lịch trình du lịch thông minh</p>
+      </div>
+      <div class="body">
+        <div class="greeting">Xin chào ${displayName},</div>
+        <p class="desc">
+          Cảm ơn bạn đã tham gia cộng đồng <strong>Travel AI Planner</strong>. Để kích hoạt đầy đủ các tính năng như đăng bài chia sẻ, đánh giá địa điểm và bình luận trải nghiệm du lịch, vui lòng xác thực địa chỉ email của bạn.
+        </p>
+        
+        <div class="button-box">
+          <a href="${verifyLink}" target="_blank" class="btn">
+            ✅ Xác thực tài khoản ngay
+          </a>
+        </div>
+
+        <div class="otp-box">
+          <div class="otp-title">Hoặc nhập mã xác nhận 6 số sau</div>
+          <div class="otp-code">${otp}</div>
+        </div>
+
+        <p class="desc" style="font-size: 13px; margin-bottom: 0;">
+          Liên kết và mã xác thực có hiệu lực trong vòng <strong>24 giờ</strong>. Nếu bạn không yêu cầu đăng ký tài khoản này, vui lòng bỏ qua email.
+        </p>
+
+        <div class="note">
+          Nếu nút bấm bên trên không hoạt động, bạn có thể dán liên kết sau vào trình duyệt:<br>
+          <a href="${verifyLink}" style="color: #2563eb; word-break: break-all;">${verifyLink}</a>
+        </div>
+      </div>
+      <div class="footer">
+        © ${new Date().getFullYear()} Travel AI Planner. Bảo lưu mọi quyền.
+      </div>
+    </div>
+  </body>
+  </html>
+  `;
+
+  const textContent = `
+Xin chào ${displayName},
+
+Cảm ơn bạn đã tham gia Travel AI Planner.
+Vui lòng nhấp vào liên kết sau để xác thực tài khoản:
+${verifyLink}
+
+Hoặc nhập mã OTP 6 số: ${otp}
+Mã này có hiệu lực trong 24 giờ.
+
+Trân trọng,
+Đội ngũ Travel AI Planner
+  `.trim();
+
+  const mailer = getTransporter();
+
+  if (!mailer) {
+    console.log(`[EMAIL-MOCK] SMTP chưa được cấu hình. Link xác thực cho ${toEmail}:`);
+    console.log(`[EMAIL-MOCK] 👉 ${verifyLink}`);
+    console.log(`[EMAIL-MOCK] 👉 OTP: ${otp}`);
+    return {
+      success: true,
+      message: "Mã xác thực đã được tạo (SMTP chưa cấu hình, xem link trong console backend).",
+      devLink: verifyLink,
+    };
+  }
+
+  try {
+    const info = await mailer.sendMail({
+      from: SMTP_FROM,
+      to: toEmail,
+      subject: "✈️ [Travel AI Planner] Xác thực tài khoản của bạn",
+      text: textContent,
+      html: htmlContent,
+    });
+    console.log(`[EMAIL] Đã gửi mail xác thực tới ${toEmail} (MessageId: ${info.messageId})`);
+    return {
+      success: true,
+      message: `Email xác thực đã được gửi tới ${toEmail}. Vui lòng kiểm tra hộp thư đến (hoặc thư rác).`,
+      devLink: verifyLink,
+    };
+  } catch (error: any) {
+    console.error(`[EMAIL ERROR] Không thể gửi email tới ${toEmail}:`, error);
+    return {
+      success: false,
+      message: `Lỗi gửi email: ${error.message}`,
+      devLink: verifyLink,
+    };
+  }
+}

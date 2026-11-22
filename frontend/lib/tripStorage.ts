@@ -33,6 +33,12 @@ export function getGuestToken(): string | null {
   return localStorage.getItem(GUEST_TOKEN_KEY);
 }
 
+/** Lưu guest token */
+export function saveGuestToken(token: string): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(GUEST_TOKEN_KEY, token);
+}
+
 /**
  * Xóa sạch toàn bộ tiến trình lịch trình tạm thời trong localStorage.
  * Được gọi khi đăng xuất, khi hết hạn hoặc khi người dùng bắt đầu chuyến đi mới.

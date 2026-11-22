@@ -272,6 +272,7 @@ export interface PlaceReview {
 /** Khớp model `Post` (prisma/schema.prisma) — comments đếm từ bảng Comment thật */
 export interface CommunityPost {
   id: string;
+  userId?: string;
   title: string;
   content?: string;
   excerpt: string;
@@ -293,8 +294,38 @@ export interface CommunityPost {
 /** Bình luận bài viết — GET/POST /api/posts/:id/comments */
 export interface PostComment {
   id: string;
+  userId?: string;
+  parentId?: string | null;
   content: string;
   authorName: string;
+  createdAt: string;
+  likes?: number;
+  likedByMe?: boolean;
+  replyCount?: number;
+  replies?: PostComment[];
+}
+
+export type NotificationType = "POST_LIKE" | "POST_COMMENT" | "COMMENT_REPLY" | "COMMENT_LIKE";
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  actorId: string;
+  actor: {
+    id: string;
+    name: string | null;
+    email: string;
+    displayName: string;
+  };
+  type: NotificationType;
+  postId?: string | null;
+  post?: {
+    id: string;
+    title: string;
+  } | null;
+  commentId?: string | null;
+  content?: string | null;
+  isRead: boolean;
   createdAt: string;
 }
 

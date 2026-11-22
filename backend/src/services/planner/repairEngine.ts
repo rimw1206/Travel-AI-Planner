@@ -301,8 +301,8 @@ export function resolvePlaceFromAssignment(
   assignment: LLMSlotAssignment,
   allPool: Place[]
 ): Place | undefined {
-  const rawId = (assignment.placeId || "").trim();
-  const rawNote = (assignment.note || "").trim();
+  const rawId = (assignment.placeId || (assignment as any).place || (assignment as any).name || (assignment as any).id || "").trim();
+  const rawNote = (assignment.note || (assignment as any).title || (assignment as any).description || (assignment as any).activity || "").trim();
   if (!rawId && !rawNote) return undefined;
 
   // 1. Exact ID match (case-sensitive or insensitive)
@@ -403,15 +403,27 @@ export function validateAndRepair(
   let criticCaught = 0;
   let backendFilled = 0;
 function normalizeSlotKey(slot: string): string {
+  if (!slot) return "";
   const s = (slot || "").toLowerCase().trim();
-  if (s === "breakfast" || s === "sang" || s === "buoi_sang") return "breakfast";
-  if (s === "morning" || s === "morning_activity" || s === "sang_choi" || s === "morningactivity") return "morning_activity";
-  if (s === "lunch" || s === "trua" || s === "an_trua") return "lunch";
-  if (s === "afternoon_snack" || s === "snack" || s === "xe" || s === "an_xe" || s === "afternoonsnack") return "afternoon_snack";
-  if (s === "afternoon" || s === "afternoon_activity" || s === "chieu" || s === "chieu_choi" || s === "afternoonactivity") return "afternoon_activity";
-  if (s === "dinner" || s === "toi" || s === "an_toi") return "dinner";
-  if (s === "evening" || s === "evening_activity" || s === "toi_choi" || s === "dem" || s === "eveningactivity") return "evening_activity";
-  return s;
+  const norm = normalized(s).replace(/[_\s-]+/g, " ").trim();
+
+  if (norm.includes("sang") && (norm.includes("an") || norm.includes("bua") || norm.includes("breakfast") || norm.includes("cafe") || norm.includes("ca phe"))) return "breakfast";
+  if (norm === "breakfast" || norm === "an sang" || norm === "bua sang" || norm === "sang") return "breakfast";
+
+  if (norm.includes("trua") || norm === "lunch" || norm.includes("an trua") || norm.includes("bua trua")) return "lunch";
+
+  if (norm.includes("xe") || norm.includes("snack") || norm.includes("an chieu") || norm.includes("chieu xe") || norm.includes("afternoon snack")) return "afternoon_snack";
+
+  if (norm.includes("toi") && (norm.includes("an") || norm.includes("bua") || norm.includes("dinner"))) return "dinner";
+  if (norm === "dinner" || norm === "an toi" || norm === "bua toi") return "dinner";
+
+  if (norm.includes("dem") || norm.includes("evening") || norm.includes("night") || norm.includes("toi choi") || norm === "toi") return "evening_activity";
+
+  if (norm.includes("chieu") || norm.includes("afternoon")) return "afternoon_activity";
+
+  if (norm.includes("sang") || norm.includes("morning")) return "morning_activity";
+
+  return norm;
 }
 
   let skippedSlots = 0;
@@ -445,12 +457,33 @@ function normalizeSlotKey(slot: string): string {
       ? (rawDay as any).slots
       : [];
 
-    for (const slotDef of template.slots) {
-      const assignment = rawAssignments.find(
+    for (let slotIdx = 0; slotIdx < template.slots.length; slotIdx++) {
+      const slotDef = template.slots[slotIdx];
+      let assignment = rawAssignments.find(
         (a: any) =>
           a.slot === slotDef.slot ||
           normalizeSlotKey(a.slot) === normalizeSlotKey(slotDef.slot)
       );
+
+      // Nếu không khớp theo slot name, thử khớp theo khung giờ (VD: a.time "08:00")
+      if (!assignment && (slotDef.time || (slotDef as any).startTime)) {
+        const slotTimeStr = slotDef.time || (slotDef as any).startTime || "";
+        const slotHour = parseInt(slotTimeStr.split(":")[0], 10);
+        if (!isNaN(slotHour)) {
+          assignment = rawAssignments.find((a: any) => {
+            const aTime = a.time || a.startTime;
+            if (!aTime) return false;
+            const aHour = parseInt(String(aTime).split(":")[0], 10);
+            return !isNaN(aHour) && Math.abs(aHour - slotHour) <= 1;
+          });
+        }
+      }
+
+      // Fallback theo vị trí index nếu số lượng slot tương đương
+      if (!assignment && rawAssignments[slotIdx]) {
+        assignment = rawAssignments[slotIdx];
+      }
+
       let place: Place | undefined;
       let filledBy: "llm" | "backend_fallback" = "llm";
       let note = "";
@@ -464,7 +497,14 @@ function normalizeSlotKey(slot: string): string {
       );
 
       // === Phase 1: Validate LLM Selection ===
-      if (assignment && (assignment.placeId || assignment.note)) {
+      const hasAssignmentTarget = assignment && (
+        assignment.placeId ||
+        assignment.note ||
+        (assignment as any).place ||
+        (assignment as any).name ||
+        (assignment as any).title
+      );
+      if (hasAssignmentTarget) {
         plannerAttempted++;
         plannerTotal++;
         if (criticFlag) {
