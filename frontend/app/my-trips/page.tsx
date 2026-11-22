@@ -325,17 +325,17 @@ export default function MyTripsPage() {
         )}
 
         {/* Thanh công cụ: Bộ lọc trạng thái & Tìm kiếm */}
-        <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200/80 pb-4">
+        <div className="mt-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-200/80 pb-4">
           {/* Bộ lọc tab trạng thái */}
           <div
             role="tablist"
             aria-label="Lọc theo trạng thái"
-            className="flex items-center gap-1 overflow-x-auto rounded-xl bg-slate-200/80 p-1 no-scrollbar shrink-0"
+            className="inline-flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-slate-100/90 p-1.5 no-scrollbar shadow-2xs max-w-full"
           >
             {(
               [
                 ["all", "Tất cả", counts.all],
-                ["detailed", "Có lịch", counts.detailed],
+                ["detailed", "Có lịch trình", counts.detailed],
                 ["draft", "Chờ lên lịch", counts.draft],
                 ["public", "Đã chia sẻ", counts.public],
               ] as Array<[TripFilter, string, number]>
@@ -347,18 +347,24 @@ export default function MyTripsPage() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setStatusFilter(value)}
-                  className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                  className={`flex items-center gap-2 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
                     active
-                      ? "bg-white text-slate-900 shadow-2xs font-bold"
-                      : "text-slate-600 hover:text-slate-900 hover:bg-white/40"
+                      ? "bg-white text-slate-900 shadow-xs ring-1 ring-slate-900/5 font-bold"
+                      : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
                   }`}
                 >
                   <span>{label}</span>
                   <span
-                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums transition-colors ${
                       active
-                        ? "bg-brand-100 text-brand-700"
-                        : "bg-slate-300/80 text-slate-700"
+                        ? value === "detailed"
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200/60"
+                          : value === "draft"
+                          ? "bg-amber-50 text-amber-700 border border-amber-200/60"
+                          : value === "public"
+                          ? "bg-sky-50 text-sky-700 border border-sky-200/60"
+                          : "bg-brand-50 text-brand-700 border border-brand-200/60"
+                        : "bg-slate-200/80 text-slate-600"
                     }`}
                   >
                     {count}
@@ -369,7 +375,7 @@ export default function MyTripsPage() {
           </div>
 
           {/* Ô tìm kiếm */}
-          <div className="relative w-full sm:w-72 shrink-0">
+          <div className="relative w-full md:w-80 shrink-0">
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
               <IconSearch size={15} />
             </span>
@@ -379,7 +385,7 @@ export default function MyTripsPage() {
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Tìm theo tên hoặc điểm đến…"
               aria-label="Tìm chuyến đi"
-              className="field !w-full !pl-9 !py-1.5 text-xs sm:text-sm !bg-white border-slate-200 shadow-2xs"
+              className="field !w-full !pl-9 !py-2 text-xs sm:text-sm !bg-white border-slate-200 shadow-2xs rounded-xl"
             />
             {query && (
               <button
