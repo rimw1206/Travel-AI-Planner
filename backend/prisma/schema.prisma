@@ -278,17 +278,6 @@ model Notification {
   @@index([userId, createdAt])
 }
 
-model CommentLike {
-  id        String   @id @default(cuid())
-  commentId String
-  comment   Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now())
-
-  @@unique([commentId, userId])
-}
-
 // Cấu hình hệ thống (ngân sách, trọng số xếp hạng, tham số mặc định)
 model SystemSetting {
   key       String   @id

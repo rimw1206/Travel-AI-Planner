@@ -338,8 +338,6 @@ export interface PostComment {
   likes: number;
   likedByMe?: boolean;
   createdAt: string;
-  likes?: number;
-  likedByMe?: boolean;
   replyCount?: number;
   replies?: PostComment[];
 }
