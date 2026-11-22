@@ -40,6 +40,7 @@ export interface ExtractedIntent {
   days: number;
   people: number;
   budget: "low" | "medium" | "high";
+  targetBudgetVnd?: number | null;
   interests: string[];
   mealPreferences: {
     breakfast: string[];
@@ -87,6 +88,42 @@ export interface ActivityScheduleIssue {
   allocatedDuration?: number;
   openingHours?: string;
   scheduledTime?: string;
+}
+
+export type ScheduleFeasibilityIssueType =
+  | "distance"
+  | "travel_time"
+  | "long_leg"
+  | "opening_hours"
+  | "schedule_packed"
+  | "insufficient_duration"
+  | "context_mismatch"
+  | "hotel_placement"
+  | "day_overload"
+  | "day_underload"
+  | "duplicate";
+
+export interface ScheduleFeasibilityIssue {
+  type: ScheduleFeasibilityIssueType;
+  severity: "warning" | "error";
+  title: string;
+  message: string;
+}
+
+export interface PendingScheduleChange {
+  type: "intra-day" | "cross-day";
+  activityTitle: string;
+  dayIndex: number;
+  fromDayIndex?: number;
+  toDayIndex?: number;
+  fromIndex: number;
+  toIndex: number;
+  oldDistanceKm: number;
+  newDistanceKm: number;
+  oldTravelMinutes: number;
+  newTravelMinutes: number;
+  timedItems?: Activity[];
+  issues: ScheduleFeasibilityIssue[];
 }
 
 export type VehicleMode = "car" | "bike" | "walking" | "bus";
@@ -298,6 +335,8 @@ export interface PostComment {
   parentId?: string | null;
   content: string;
   authorName: string;
+  likes: number;
+  likedByMe?: boolean;
   createdAt: string;
   likes?: number;
   likedByMe?: boolean;

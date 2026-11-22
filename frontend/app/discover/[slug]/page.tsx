@@ -25,6 +25,8 @@ import {
   IconCompass,
   IconCheck,
   IconSparkles,
+  IconAlert,
+  IconUser,
 } from "../../../components/Icons";
 import { formatVND } from "../../../lib/format";
 import { apiFetch, useAuth } from "../../../lib/auth";
@@ -73,6 +75,7 @@ export default function PlaceDetailPage({
   const [placeError, setPlaceError] = useState<string | null>(null);
   const [related, setRelated] = useState<Place[]>([]);
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
+  const [myReviews, setMyReviews] = useState<ReviewItem[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(true);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [formRating, setFormRating] = useState(5);
@@ -107,16 +110,21 @@ export default function PlaceDetailPage({
     return () => ctrl.abort();
   }, [slug]);
 
-  // Bước 2: tải đánh giá đã duyệt của địa điểm
+  // Bước 2: tải đánh giá đã duyệt của địa điểm & danh sách đánh giá của chính người dùng
   useEffect(() => {
     if (!place) return;
     const ctrl = new AbortController();
     setReviewsLoading(true);
     setReviewsError(null);
-    apiFetch<{ data: ReviewItem[] }>(`/places/${place.id}/reviews`, {
-      signal: ctrl.signal,
-    })
-      .then((res) => setReviews(res.data ?? []))
+    apiFetch<{
+      data: ReviewItem[];
+      myReviews?: ReviewItem[];
+      myReview?: ReviewItem | null;
+    }>(`/places/${place.id}/reviews`, { signal: ctrl.signal })
+      .then((res) => {
+        setReviews(res.data ?? []);
+        setMyReviews(res.myReviews ?? (res.myReview ? [res.myReview] : []));
+      })
       .catch((err) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setReviewsError(
@@ -127,7 +135,7 @@ export default function PlaceDetailPage({
         if (!ctrl.signal.aborted) setReviewsLoading(false);
       });
     return () => ctrl.abort();
-  }, [place]);
+  }, [place, user]);
 
   // Bước 3: các địa điểm cùng thành phố cho khối gợi ý
   useEffect(() => {
@@ -156,21 +164,40 @@ export default function PlaceDetailPage({
     setSubmitting(true);
     setFormState(null);
     try {
-      await apiFetch(`/places/${place.id}/reviews`, {
-        method: "POST",
-        json: {
-          rating: formRating,
-          comment: formComment.trim() || undefined,
+      const res = await apiFetch<{ data?: ReviewItem; message?: string }>(
+        `/places/${place.id}/reviews`,
+        {
+          method: "POST",
+          json: {
+            rating: formRating,
+            comment: formComment.trim() || undefined,
+          },
         },
-      });
+      );
+      if (res.data) {
+        setMyReviews((prev) => [
+          res.data!,
+          ...prev.filter((r) => r.id !== res.data!.id),
+        ]);
+      }
       setFormState({
         type: "success",
-        text: "Đã gửi đánh giá thành công! Đánh giá của bạn đã được xuất bản công khai.",
+        text:
+          res.message ||
+          "Đã gửi đánh giá thành công! Đánh giá của bạn đang ở trạng thái chờ duyệt và sẽ hiển thị công khai sau khi được quản trị viên phê duyệt.",
       });
       setFormComment("");
-      // Tải lại danh sách đánh giá sau khi đăng
-      apiFetch<{ data: ReviewItem[] }>(`/places/${place.id}/reviews`)
-        .then((res) => setReviews(res.data ?? []))
+      setFormRating(5);
+      // Tải lại danh sách đánh giá từ backend
+      apiFetch<{
+        data: ReviewItem[];
+        myReviews?: ReviewItem[];
+        myReview?: ReviewItem | null;
+      }>(`/places/${place.id}/reviews`)
+        .then((r) => {
+          setReviews(r.data ?? []);
+          setMyReviews(r.myReviews ?? (r.myReview ? [r.myReview] : []));
+        })
         .catch(() => {});
     } catch (err) {
       setFormState({
@@ -393,82 +420,165 @@ export default function PlaceDetailPage({
                 )}
               </div>
 
-              {/* Viết đánh giá */}
+              {/* Đánh giá của tôi & Viết đánh giá */}
               <div className="border-t border-slate-100 bg-slate-50/50 px-5 py-4">
                 {user && user.isEmailVerified ? (
-                  <form onSubmit={handleSubmitReview} className="space-y-3">
-                    <p className="text-sm font-semibold text-slate-900">
-                      Viết đánh giá của bạn
-                    </p>
+                  <div className="space-y-4">
+                    {/* Danh sách các đánh giá đã gửi của người dùng cho địa điểm này */}
+                    {myReviews.length > 0 && (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <p className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                            <IconUser size={15} className="text-brand-600" />
+                            Đánh giá của bạn ({myReviews.length})
+                          </p>
+                          {myReviews.some((r) => r.status === "pending") && (
+                            <span className="text-xs text-amber-700 font-medium">
+                              Có {myReviews.filter((r) => r.status === "pending").length} đánh giá đang chờ duyệt
+                            </span>
+                          )}
+                        </div>
 
-                    <div
-                      role="radiogroup"
-                      aria-label="Chấm điểm sao"
-                      className="flex items-center gap-1"
-                    >
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          role="radio"
-                          aria-checked={formRating === n}
-                          aria-label={`${n} sao`}
-                          onClick={() => setFormRating(n)}
-                          className="rounded p-0.5 transition-transform hover:scale-110"
-                        >
-                          <IconStarFilled
-                            size={22}
-                            className={
-                              n <= formRating
-                                ? "text-amber-400"
-                                : "text-slate-300"
-                            }
-                          />
-                        </button>
-                      ))}
-                      <span className="ml-2 text-xs font-medium tabular-nums text-slate-500">
-                        {formRating}/5
-                      </span>
-                    </div>
+                        <div className="space-y-2.5">
+                          {myReviews.map((rev) => (
+                            <div
+                              key={rev.id}
+                              className={`rounded-xl border p-3.5 space-y-2 text-xs transition-colors ${
+                                rev.status === "pending"
+                                  ? "border-amber-200 bg-amber-50/80 text-amber-950"
+                                  : rev.status === "approved"
+                                    ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                                    : "border-rose-200 bg-rose-50/70 text-rose-950"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <StarRating value={rev.rating} size={12} />
+                                  <span className="font-semibold tabular-nums">
+                                    {rev.rating}/5
+                                  </span>
+                                  <time className="text-[11px] text-slate-500">
+                                    {new Intl.DateTimeFormat("vi-VN", {
+                                      day: "2-digit",
+                                      month: "2-digit",
+                                      year: "numeric",
+                                    }).format(new Date(rev.createdAt))}
+                                  </time>
+                                </div>
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                    rev.status === "pending"
+                                      ? "bg-amber-100 border-amber-300 text-amber-800"
+                                      : rev.status === "approved"
+                                        ? "bg-emerald-100 border-emerald-300 text-emerald-800"
+                                        : "bg-rose-100 border-rose-300 text-rose-800"
+                                  }`}
+                                >
+                                  {rev.status === "pending"
+                                    ? "Chờ duyệt"
+                                    : rev.status === "approved"
+                                      ? "Đã duyệt"
+                                      : "Từ chối"}
+                                </span>
+                              </div>
 
-                    <textarea
-                      name="comment"
-                      value={formComment}
-                      onChange={(e) => setFormComment(e.target.value)}
-                      rows={3}
-                      maxLength={1000}
-                      placeholder="Chia sẻ trải nghiệm của bạn (không bắt buộc)…"
-                      aria-label="Nội dung đánh giá"
-                      className="field !h-auto resize-y"
-                    />
+                              {rev.comment && (
+                                <p className="leading-relaxed bg-white/90 p-2.5 rounded-lg border border-slate-200/60 text-slate-800">
+                                  {rev.comment}
+                                </p>
+                              )}
 
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 text-xs text-emerald-700 font-medium">
-                        <IconCheck size={13} className="text-emerald-600" />
-                        Tài khoản đã xác thực — đánh giá sẽ hiển thị ngay lập tức.
-                      </span>
-                      <button
-                        type="submit"
-                        disabled={submitting}
-                        className="btn btn-primary !py-2 !px-4 text-[13px]"
-                      >
-                        {submitting ? "Đang gửi…" : "Gửi đánh giá"}
-                      </button>
-                    </div>
-
-                    {formState && (
-                      <p
-                        role="status"
-                        className={`rounded-lg border px-3 py-2 text-[13px] leading-relaxed ${
-                          formState.type === "error"
-                            ? "border-red-200 bg-red-50 text-red-700"
-                            : "border-emerald-200 bg-emerald-50 text-emerald-700"
-                        }`}
-                      >
-                        {formState.text}
-                      </p>
+                              <p className="text-[11px] text-slate-500">
+                                {rev.status === "pending"
+                                  ? "Đang chờ quản trị viên phê duyệt trước khi hiển thị công khai."
+                                  : rev.status === "approved"
+                                    ? "Đã được phê duyệt và hiển thị trong danh sách công khai."
+                                    : "Đánh giá không được phê duyệt."}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
                     )}
-                  </form>
+
+                    {/* Form viết đánh giá tiếp (luôn cho phép viết thêm đánh giá mới) */}
+                    <form
+                      onSubmit={handleSubmitReview}
+                      className={`space-y-3 ${myReviews.length > 0 ? "pt-3 border-t border-slate-200/70" : ""}`}
+                    >
+                      <p className="text-sm font-semibold text-slate-900">
+                        {myReviews.length > 0 ? "Viết thêm đánh giá mới" : "Viết đánh giá của bạn"}
+                      </p>
+
+                      <div
+                        role="radiogroup"
+                        aria-label="Chấm điểm sao"
+                        className="flex items-center gap-1"
+                      >
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            role="radio"
+                            aria-checked={formRating === n}
+                            aria-label={`${n} sao`}
+                            onClick={() => setFormRating(n)}
+                            className="rounded p-0.5 transition-transform hover:scale-110"
+                          >
+                            <IconStarFilled
+                              size={22}
+                              className={
+                                n <= formRating
+                                  ? "text-amber-400"
+                                  : "text-slate-300"
+                              }
+                            />
+                          </button>
+                        ))}
+                        <span className="ml-2 text-xs font-medium tabular-nums text-slate-500">
+                          {formRating}/5
+                        </span>
+                      </div>
+
+                      <textarea
+                        name="comment"
+                        value={formComment}
+                        onChange={(e) => setFormComment(e.target.value)}
+                        rows={3}
+                        maxLength={1000}
+                        placeholder="Chia sẻ trải nghiệm hoặc lần ghé thăm tiếp theo của bạn (không bắt buộc)…"
+                        aria-label="Nội dung đánh giá"
+                        className="field !h-auto resize-y"
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-xs text-amber-700 font-medium">
+                          <IconClock size={13} className="text-amber-600" />
+                          Đánh giá sẽ được gửi ở trạng thái chờ duyệt trước khi hiển thị công khai.
+                        </span>
+                        <button
+                          type="submit"
+                          disabled={submitting}
+                          className="btn btn-primary !py-2 !px-4 text-[13px]"
+                        >
+                          {submitting ? "Đang gửi…" : myReviews.length > 0 ? "Gửi đánh giá thêm" : "Gửi đánh giá"}
+                        </button>
+                      </div>
+
+                      {formState && (
+                        <p
+                          role="status"
+                          className={`rounded-lg border px-3 py-2 text-[13px] leading-relaxed ${
+                            formState.type === "error"
+                              ? "border-red-200 bg-red-50 text-red-700"
+                              : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                          }`}
+                        >
+                          {formState.text}
+                        </p>
+                      )}
+                    </form>
+                  </div>
                 ) : user ? (
                   <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-xs text-amber-900 space-y-2">
                     <div className="flex items-center gap-2 font-bold text-sm">

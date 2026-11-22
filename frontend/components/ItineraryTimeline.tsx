@@ -1,6 +1,23 @@
 import { useState, useEffect, useMemo } from "react";
-import type { Activity, DayPlan, ActivityType, Place, RouteSegment } from "../lib/types";
-import { recalculateActivityTimes, parseTimeInterval } from "../lib/routeUtils";
+import Link from "next/link";
+import type {
+  Activity,
+  DayPlan,
+  ActivityType,
+  Place,
+  RouteSegment,
+  PendingScheduleChange,
+} from "../lib/types";
+import {
+  recalculateActivityTimes,
+  parseTimeInterval,
+  calcDayRoute,
+  evaluateIntraDayMove,
+  evaluateCrossDayMove,
+  normalizePlaceName,
+  getPlaceDiscoverUrl,
+} from "../lib/routeUtils";
+import ScheduleChangeConfirmModal from "./ScheduleChangeConfirmModal";
 import { formatVND } from "../lib/format";
 import { apiFetch } from "../lib/auth";
 import {
@@ -16,6 +33,7 @@ import {
   IconGripVertical,
   IconChevronUp,
   IconChevronDown,
+  IconCompass,
 } from "./Icons";
 import TimeRangeSelect from "./TimeRangeSelect";
 import MapLocationPickerModal from "./MapLocationPickerModal";
@@ -102,6 +120,8 @@ export default function ItineraryTimeline({
   const [addingDayIndex, setAddingDayIndex] = useState<number | null>(null);
   const [places, setPlaces] = useState<Place[]>([]);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
+  /** Trạng thái lưu thao tác kéo thả đang chờ xác nhận nếu phát hiện bất hợp lý */
+  const [pendingChange, setPendingChange] = useState<PendingScheduleChange | null>(null);
 
   /** Flash badge "Đã cập nhật tuyến đường" trong N ms */
   const flashRoute = (dayIndices: number[], ms = 2500) => {
@@ -137,7 +157,6 @@ export default function ItineraryTimeline({
     };
   }, [city]);
 
-
   const handleMoveActivity = (dayIndex: number, fromIndex: number, toIndex: number) => {
     if (!days || !onReorderActivities || fromIndex === toIndex) return;
     const targetDay = days.find((d) => d.dayIndex === dayIndex);
@@ -149,7 +168,103 @@ export default function ItineraryTimeline({
     newItems.splice(toIndex, 0, moved);
     // Tự động tính toán lại thời gian thích hợp theo thứ tự mới
     const timedItems = recalculateActivityTimes(newItems);
+
+    // Tính toán lộ trình mới và đánh giá tính hợp lý
+    const oldRoute = targetDay.route ?? calcDayRoute(targetDay.items);
+    const newRoute = calcDayRoute(timedItems);
+    const issues = evaluateIntraDayMove({
+      day: targetDay,
+      fromIndex,
+      toIndex,
+      timedItems,
+      oldRoute,
+      newRoute,
+    });
+
+    if (issues.length > 0) {
+      setPendingChange({
+        type: "intra-day",
+        activityTitle: moved.title,
+        dayIndex,
+        fromIndex,
+        toIndex,
+        oldDistanceKm: oldRoute.totalDistanceKm,
+        newDistanceKm: newRoute.totalDistanceKm,
+        oldTravelMinutes: oldRoute.estimatedTravelMinutes,
+        newTravelMinutes: newRoute.estimatedTravelMinutes,
+        timedItems,
+        issues,
+      });
+      return;
+    }
+
+    // Nếu hoàn toàn hợp lý, áp dụng ngay
     onReorderActivities(dayIndex, timedItems);
+    flashRoute([dayIndex]);
+  };
+
+  const handleCrossDayMove = (
+    fromDayIndex: number,
+    fromIndex: number,
+    toDayIndex: number,
+    toIndex: number
+  ) => {
+    if (!days || !onMoveActivityToDay) return;
+    const fromDay = days.find((d) => d.dayIndex === fromDayIndex);
+    const toDay = days.find((d) => d.dayIndex === toDayIndex);
+    if (!fromDay || !toDay) return;
+
+    const moved = fromDay.items?.[fromIndex];
+    if (!moved) return;
+
+    const sourceItems = fromDay.items.filter((_, i) => i !== fromIndex);
+    const targetItems = [...(toDay.items || [])];
+    const safeIndex = Math.min(toIndex, targetItems.length);
+    targetItems.splice(safeIndex, 0, moved);
+
+    const timedSourceItems = recalculateActivityTimes(sourceItems);
+    const timedTargetItems = recalculateActivityTimes(targetItems);
+
+    const oldFromRoute = fromDay.route ?? calcDayRoute(fromDay.items);
+    const oldToRoute = toDay.route ?? calcDayRoute(toDay.items || []);
+    const newFromRoute = calcDayRoute(timedSourceItems);
+    const newToRoute = calcDayRoute(timedTargetItems);
+
+    const issues = evaluateCrossDayMove({
+      fromDay,
+      toDay,
+      fromIndex,
+      toIndex: safeIndex,
+      timedSourceItems,
+      timedTargetItems,
+      oldFromRoute,
+      oldToRoute,
+      newFromRoute,
+      newToRoute,
+      places,
+    });
+
+    if (issues.length > 0) {
+      setPendingChange({
+        type: "cross-day",
+        activityTitle: moved.title,
+        dayIndex: toDayIndex,
+        fromDayIndex,
+        toDayIndex,
+        fromIndex,
+        toIndex: safeIndex,
+        oldDistanceKm: oldToRoute.totalDistanceKm,
+        newDistanceKm: newToRoute.totalDistanceKm,
+        oldTravelMinutes: oldToRoute.estimatedTravelMinutes,
+        newTravelMinutes: newToRoute.estimatedTravelMinutes,
+        issues,
+      });
+      return;
+    }
+
+    // Nếu hoàn toàn hợp lý, áp dụng ngay
+    onMoveActivityToDay(fromDayIndex, fromIndex, toDayIndex, safeIndex);
+    flashRoute([fromDayIndex, toDayIndex]);
   };
 
   if (!days || days.length === 0) {
@@ -221,11 +336,14 @@ export default function ItineraryTimeline({
             }}
             onDrop={(e) => {
               e.preventDefault();
+              // Bỏ qua nếu sự kiện drop diễn ra trên phần tử con (ActivityRow hoặc drop zone con đã xử lý)
+              if (e.target !== e.currentTarget && (e.target as HTMLElement).closest?.("li")) {
+                return;
+              }
               if (draggedItem && draggedItem.dayIndex !== day.dayIndex && onMoveActivityToDay) {
                 // Drop vào cuối ngày (không drop vào item cụ thể)
                 const targetItems = day.items ?? [];
-                onMoveActivityToDay(draggedItem.dayIndex, draggedItem.index, day.dayIndex, targetItems.length);
-                flashRoute([draggedItem.dayIndex, day.dayIndex]);
+                handleCrossDayMove(draggedItem.dayIndex, draggedItem.index, day.dayIndex, targetItems.length);
               }
               setDraggedItem(null);
               setDragOverIndex(null);
@@ -330,8 +448,24 @@ export default function ItineraryTimeline({
                 </div>
               )}
               {count === 0 ? (
-
                 <div
+                  onDragOver={(e) => {
+                    if (draggedItem && draggedItem.dayIndex !== day.dayIndex) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setCrossDayOver(day.dayIndex);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (draggedItem && draggedItem.dayIndex !== day.dayIndex) {
+                      handleCrossDayMove(draggedItem.dayIndex, draggedItem.index, day.dayIndex, 0);
+                    }
+                    setDraggedItem(null);
+                    setDragOverIndex(null);
+                    setCrossDayOver(null);
+                  }}
                   className={`rounded-xl border-2 border-dashed py-8 text-center text-sm transition-all ${
                     crossDayOver === day.dayIndex && draggedItem?.dayIndex !== day.dayIndex
                       ? "border-brand-400 bg-brand-50 text-brand-700 font-medium"
@@ -373,6 +507,7 @@ export default function ItineraryTimeline({
                         onDragStart={() => setDraggedItem({ dayIndex: day.dayIndex, index })}
                         onDragOver={(e) => {
                           e.preventDefault();
+                          e.stopPropagation();
                           if (draggedItem?.dayIndex === day.dayIndex && dragOverIndex?.index !== index) {
                             setDragOverIndex({ dayIndex: day.dayIndex, index });
                           } else if (draggedItem && draggedItem.dayIndex !== day.dayIndex) {
@@ -381,22 +516,22 @@ export default function ItineraryTimeline({
                             setDragOverIndex({ dayIndex: day.dayIndex, index });
                           }
                         }}
-                        onDragLeave={() => {
+                        onDragLeave={(e) => {
+                          e.stopPropagation();
                           if (dragOverIndex?.dayIndex === day.dayIndex && dragOverIndex?.index === index) {
                             setDragOverIndex(null);
                           }
                         }}
                         onDrop={(e) => {
                           e.preventDefault();
+                          e.stopPropagation();
                           if (draggedItem) {
                             if (draggedItem.dayIndex === day.dayIndex) {
                               // Intra-day reorder
                               handleMoveActivity(day.dayIndex, draggedItem.index, index);
-                              flashRoute([day.dayIndex]);
                             } else if (onMoveActivityToDay) {
                               // Cross-day: chuyển sang ngày khác tại vị trí index
-                              onMoveActivityToDay(draggedItem.dayIndex, draggedItem.index, day.dayIndex, index);
-                              flashRoute([draggedItem.dayIndex, day.dayIndex]);
+                              handleCrossDayMove(draggedItem.dayIndex, draggedItem.index, day.dayIndex, index);
                             }
                           }
                           setDraggedItem(null);
@@ -417,6 +552,23 @@ export default function ItineraryTimeline({
               {/* Drop zone ở cuối ngày khi đang cross-day drag */}
               {draggedItem && draggedItem.dayIndex !== day.dayIndex && onMoveActivityToDay && count > 0 && (
                 <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setCrossDayOver(day.dayIndex);
+                    setDragOverIndex(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (draggedItem && draggedItem.dayIndex !== day.dayIndex) {
+                      const targetItems = day.items ?? [];
+                      handleCrossDayMove(draggedItem.dayIndex, draggedItem.index, day.dayIndex, targetItems.length);
+                    }
+                    setDraggedItem(null);
+                    setDragOverIndex(null);
+                    setCrossDayOver(null);
+                  }}
                   className={`mt-3 rounded-lg border-2 border-dashed py-3 text-center text-xs font-medium transition-all ${
                     crossDayOver === day.dayIndex
                       ? "border-brand-400 bg-brand-50 text-brand-700"
@@ -459,22 +611,45 @@ export default function ItineraryTimeline({
           </article>
         );
       })}
+
+      {/* Modal xác nhận khi phát hiện thao tác kéo thả gây bất hợp lý */}
+      {pendingChange && (
+        <ScheduleChangeConfirmModal
+          pendingChange={pendingChange}
+          onConfirm={() => {
+            if (
+              pendingChange.type === "intra-day" &&
+              pendingChange.timedItems &&
+              onReorderActivities
+            ) {
+              onReorderActivities(pendingChange.dayIndex, pendingChange.timedItems);
+              flashRoute([pendingChange.dayIndex]);
+            } else if (
+              pendingChange.type === "cross-day" &&
+              pendingChange.fromDayIndex != null &&
+              pendingChange.toDayIndex != null &&
+              onMoveActivityToDay
+            ) {
+              onMoveActivityToDay(
+                pendingChange.fromDayIndex,
+                pendingChange.fromIndex,
+                pendingChange.toDayIndex,
+                pendingChange.toIndex
+              );
+              flashRoute([pendingChange.fromDayIndex, pendingChange.toDayIndex]);
+            }
+            setPendingChange(null);
+          }}
+          onCancel={() => {
+            setPendingChange(null);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-/** Chuẩn hóa tên địa điểm để so khớp không phân biệt hoa thường, dấu và khoảng trắng. */
-export function normalizePlaceName(name: string): string {
-  return (name ?? "")
-    .trim()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/đ/g, "d")
-    .replace(/\s+/g, "")
-    .replace(/[^a-z0-9]/g, "")
-    .trim();
-}
+export { normalizePlaceName };
 
 function confirmAction(message: string): boolean {
   if (typeof window === "undefined") {
@@ -789,7 +964,7 @@ function ActivityRow({
   isDragOver?: boolean;
   onDragStart?: () => void;
   onDragOver?: (e: React.DragEvent) => void;
-  onDragLeave?: () => void;
+  onDragLeave?: (e: React.DragEvent) => void;
   onDrop?: (e: React.DragEvent) => void;
   onDragEnd?: () => void;
 }) {
@@ -807,6 +982,10 @@ function ActivityRow({
   const style = TYPE_STYLE[item.type] ?? DEFAULT_TYPE_STYLE;
   const Icon = activityIcon[item.type] ?? IconPin;
   const cost = item.costVnd ?? 0;
+  const discoverUrl = useMemo(
+    () => getPlaceDiscoverUrl(item, places, city),
+    [item, places, city]
+  );
 
   // Set các placeId đã được dùng ở các hoạt động khác (loại trừ hoạt động hiện tại và nơi lưu trú)
   const otherUsedPlaceIds = useMemo(() => {
@@ -1307,9 +1486,21 @@ function ActivityRow({
                 {item.time}
               </time>
             )}
-            <h4 className="truncate text-[15px] font-semibold text-slate-900">
-              {item.title}
-            </h4>
+            <Link
+              href={discoverUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              draggable={false}
+              onDragStart={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              title={`Khám phá chi tiết "${item.title}" (mở trang khám phá)`}
+              className="group/title inline-flex items-center gap-1.5 min-w-0 max-w-full text-[15px] font-semibold text-slate-900 hover:text-brand-600 transition-colors"
+            >
+              <span className="truncate hover:underline underline-offset-2">{item.title}</span>
+              <span className="opacity-0 group-hover/title:opacity-100 text-brand-500 text-xs transition-opacity shrink-0">
+                ↗
+              </span>
+            </Link>
             {existingDuplicates.length > 0 && (
               <span
                 className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 shrink-0"
@@ -1347,39 +1538,49 @@ function ActivityRow({
               <span className="text-xs font-medium text-emerald-700 font-semibold">Miễn phí</span>
             )}
 
-            {/* Nút Sửa / Xóa */}
-            {(onUpdateActivity || onDeleteActivity) && (
-              <div className="ml-1 flex items-center gap-1 opacity-80 group-hover:opacity-100 transition-opacity">
-                {onUpdateActivity && (
-                  <button
-                    onClick={() => {
-                      setEditTime(item.time || "");
-                      setEditTitle(item.title || "");
-                      setSelectedPlaceId(item.placeId || null);
-                      setEditType(item.type || "ACTIVITY");
-                      setEditCost(item.costVnd || 0);
-                      setEditDescription(item.description || "");
-                      setEditLat(item.latitude ?? null);
-                      setEditLng(item.longitude ?? null);
-                      setIsEditing(true);
-                    }}
-                    title="Chỉnh sửa địa điểm, giờ hoặc giá"
-                    className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 transition-colors"
-                  >
-                    <IconEdit size={12} />
-                  </button>
-                )}
-                {onDeleteActivity && !item.costIncludedInAccommodation && (
-                  <button
-                    onClick={handleDelete}
-                    title="Xóa địa điểm này"
-                    className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 transition-colors"
-                  >
-                    <IconTrash size={12} />
-                  </button>
-                )}
-              </div>
-            )}
+            {/* Nút Khám phá / Sửa / Xóa */}
+            <div className="ml-1 flex items-center gap-1 opacity-80 group-hover:opacity-100 transition-opacity">
+              <Link
+                href={discoverUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                draggable={false}
+                onDragStart={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                title={`Chuyển tới trang khám phá của "${item.title}"`}
+                className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 transition-colors"
+              >
+                <IconCompass size={13} />
+              </Link>
+              {onUpdateActivity && (
+                <button
+                  onClick={() => {
+                    setEditTime(item.time || "");
+                    setEditTitle(item.title || "");
+                    setSelectedPlaceId(item.placeId || null);
+                    setEditType(item.type || "ACTIVITY");
+                    setEditCost(item.costVnd || 0);
+                    setEditDescription(item.description || "");
+                    setEditLat(item.latitude ?? null);
+                    setEditLng(item.longitude ?? null);
+                    setIsEditing(true);
+                  }}
+                  title="Chỉnh sửa địa điểm, giờ hoặc giá"
+                  className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 transition-colors"
+                >
+                  <IconEdit size={12} />
+                </button>
+              )}
+              {onDeleteActivity && !item.costIncludedInAccommodation && (
+                <button
+                  onClick={handleDelete}
+                  title="Xóa địa điểm này"
+                  className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 transition-colors"
+                >
+                  <IconTrash size={12} />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1857,3 +2058,5 @@ export function countActivities(days?: DayPlan[]): number {
   if (!days) return 0;
   return days.reduce((s, d) => s + (d.items?.length ?? 0), 0);
 }
+
+export { getPlaceDiscoverUrl } from "../lib/routeUtils";

@@ -176,36 +176,61 @@ export default function CommunityPage() {
     return copy;
   }, [posts, tab, searchQuery, sortBy]);
 
-  /** Thích bài viết (optimistic update) */
+  /** Thích / Bỏ thích bài viết (toggle với optimistic update) */
   async function toggleLike(id: string) {
     if (!user) {
       router.push(`/login?next=${encodeURIComponent("/community")}`);
       return;
     }
     const post = posts.find((p) => p.id === id);
-    if (!post || post.likedByMe) return;
+    if (!post) return;
 
-    // Optimistic: tăng ngay
+    const willLike = !post.likedByMe;
+    const newLikes = willLike ? post.likes + 1 : Math.max(0, post.likes - 1);
+
+    // Optimistic update ngay lập tức
     setPosts((cur) =>
       cur.map((p) =>
-        p.id === id ? { ...p, likes: p.likes + 1, likedByMe: true } : p,
+        p.id === id ? { ...p, likes: newLikes, likedByMe: willLike } : p,
       ),
     );
     if (selectedPost && selectedPost.id === id) {
       setSelectedPost((prev) =>
-        prev ? { ...prev, likes: prev.likes + 1, likedByMe: true } : null,
+        prev ? { ...prev, likes: newLikes, likedByMe: willLike } : null,
       );
     }
 
     try {
-      await apiFetch(`/posts/${id}/like`, { method: "POST" });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "";
-      if (msg.includes("đã thích")) return;
+      const res = await apiFetch<{
+        data: { id: string; likes: number; likedByMe: boolean };
+      }>(`/posts/${id}/like`, { method: "POST" });
+
+      if (res?.data) {
+        setPosts((cur) =>
+          cur.map((p) =>
+            p.id === id
+              ? { ...p, likes: res.data.likes, likedByMe: res.data.likedByMe }
+              : p,
+          ),
+        );
+        if (selectedPost && selectedPost.id === id) {
+          setSelectedPost((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  likes: res.data.likes,
+                  likedByMe: res.data.likedByMe,
+                }
+              : null,
+          );
+        }
+      }
+    } catch {
+      // Rollback về trạng thái cũ nếu server lỗi
       setPosts((cur) =>
         cur.map((p) =>
           p.id === id
-            ? { ...p, likes: Math.max(0, p.likes - 1), likedByMe: false }
+            ? { ...p, likes: post.likes, likedByMe: post.likedByMe }
             : p,
         ),
       );
@@ -214,8 +239,8 @@ export default function CommunityPage() {
           prev
             ? {
                 ...prev,
-                likes: Math.max(0, prev.likes - 1),
-                likedByMe: false,
+                likes: post.likes,
+                likedByMe: post.likedByMe,
               }
             : null,
         );

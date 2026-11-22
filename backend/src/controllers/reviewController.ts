@@ -68,7 +68,24 @@ export const listPlaceReviews = async (req: Request, res: Response, next: NextFu
       take: 50,
     });
 
-    res.json({ data: reviews.map(toReviewDto) });
+    let myReviews: ReturnType<typeof toReviewDto>[] = [];
+    if (req.user?.id) {
+      const userReviews = await prisma.review.findMany({
+        where: {
+          placeId: place.id,
+          userId: req.user.id,
+        },
+        include: buildReviewInclude(req.user.id),
+        orderBy: { createdAt: "desc" },
+      });
+      myReviews = userReviews.map(toReviewDto);
+    }
+
+    res.json({
+      data: reviews.map(toReviewDto),
+      myReviews,
+      myReview: myReviews[0] ?? null,
+    });
   } catch (error) {
     next(error);
   }
@@ -85,40 +102,22 @@ export const createReview = async (req: Request, res: Response, next: NextFuncti
     const place = await findPlace(req.params.placeId);
     if (!place) return res.status(404).json({ error: "Không tìm thấy địa điểm" });
 
-    // Quy tắc: mỗi user chỉ1 đánh giá cho1 địa điểm
-    const existing = await prisma.review.findUnique({
-      where: {
-        placeId_userId: { placeId: place.id, userId: req.user!.id },
-      },
-    });
-    if (existing) {
-      return res
-        .status(409)
-        .json({ error: "Bạn đã đánh giá địa điểm này rồi — mỗi người1 đánh giá." });
-    }
-
     const review = await prisma.review.create({
       data: {
         placeId: place.id,
         userId: req.user!.id,
         rating: parsed.data.rating,
         comment: parsed.data.comment || null,
-        status: "APPROVED", // Người dùng đã xác thực email -> tự động duyệt hiển thị công khai ngay
+        status: "PENDING", // Mặc định ở trạng thái PENDING chờ quản trị viên duyệt
       },
       include: buildReviewInclude(req.user!.id),
     });
 
     res.status(201).json({
       data: toReviewDto(review),
-      message: "Đã gửi đánh giá thành công! Đánh giá của bạn đã được xuất bản công khai.",
+      message: "Đã gửi đánh giá thành công! Đánh giá của bạn đang ở trạng thái chờ duyệt và sẽ hiển thị công khai sau khi được quản trị viên phê duyệt.",
     });
   } catch (error: any) {
-    // Race:2 request cùng lúc chạm unique (placeId, userId)
-    if (error?.code === "P2002") {
-      return res
-        .status(409)
-        .json({ error: "Bạn đã đánh giá địa điểm này rồi — mỗi người1 đánh giá." });
-    }
     next(error);
   }
 };

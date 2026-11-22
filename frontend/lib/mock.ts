@@ -192,10 +192,174 @@ export const MOCK_PLANNER_RESULT: PlannerResult = {
   ],
 };
 
-/** Gợi ý nhập nhanh cho ô textarea trên trang chủ. */
+/** Gợi ý nhập nhanh cho ô textarea trên trang chủ theo các kịch bản du lịch thực tế. */
 export const EXAMPLE_PROMPTS = [
-  "Đà Lạt 3 ngày, 2 người, thích cà phê và thiên nhiên",
-  "Đà Nẵng 3 ngày 2 đêm, 4 người, ngân sách vừa phải, thích tắm biển và hải sản",
-  "Hội An 2 ngày 1 đêm, 2 người, thích dạo phố cổ và ẩm thực địa phương",
-  "Huế 2 ngày, thích tham quan di tích lịch sử và thưởng thức đặc sản",
+  "Đà Lạt 3 ngày 2 đêm, 2 người, ngân sách 5 triệu, thích cà phê chill ngắm đồi thông, săn mây Cầu Đất và ăn lẩu gà lá é",
+  "Phú Quốc 4 ngày 3 đêm, 2 người, ngân sách 8 củ, thích lặn ngắm san hô Bãi Sao, hoàng hôn Grand World và ăn hải sản Hàm Ninh",
+  "Đà Nẵng 3 ngày 2 đêm, gia đình 4 người, nhịp độ thong thả, tắm biển Mỹ Khê, ăn bánh tráng cuốn thịt heo, ngân sách 10 triệu",
+  "Hà Nội 2 ngày 1 đêm, 2 người thích food tour phố cổ, phở Bát Đàn, cà phê trứng, dạo Hồ Gươm, không đi bar, ngân sách 3.5tr",
+  "Sa Pa 3 ngày 2 đêm, 2 người thích săn mây Ô Quy Hồ, check-in bản Cát Cát, ăn lẩu cá hồi, ngân sách 4 triệu",
+  "Ninh Bình 2 ngày 1 đêm, 2 người thích chèo thuyền Tràng An, leo đỉnh Hang Múa, ăn dê núi đặc sản, ngân sách tiết kiệm",
 ];
+
+export interface ScenarioPrompt {
+  id: string;
+  badge: string;
+  label: string;
+  prompt: string;
+}
+
+export const SCENARIO_PROMPTS: ScenarioPrompt[] = [
+  {
+    id: "chill",
+    badge: "☕ Chill & Sống ảo",
+    label: "Đà Lạt 3N2Đ",
+    prompt: "Đà Lạt 3 ngày 2 đêm, 2 người, ngân sách 5 triệu, thích cà phê chill ngắm đồi thông, săn mây Cầu Đất và ăn lẩu gà lá é",
+  },
+  {
+    id: "beach",
+    badge: "🏝️ Biển đảo & Nghỉ dưỡng",
+    label: "Phú Quốc 4N3Đ",
+    prompt: "Phú Quốc 4 ngày 3 đêm, 2 người, ngân sách 8 củ, thích lặn ngắm san hô Bãi Sao, hoàng hôn Grand World và ăn hải sản Hàm Ninh",
+  },
+  {
+    id: "family",
+    badge: "👨‍👩‍👧‍👦 Gia đình thong thả",
+    label: "Đà Nẵng 3N2Đ",
+    prompt: "Đà Nẵng 3 ngày 2 đêm, gia đình 4 người có người lớn tuổi, nhịp độ thong thả, tắm biển Mỹ Khê, ngắm Cầu Rồng và ăn hải sản, ngân sách 10 triệu",
+  },
+  {
+    id: "foodie",
+    badge: "🍜 Food Tour Phố Cổ",
+    label: "Hà Nội 2N1Đ",
+    prompt: "Hà Nội 2 ngày 1 đêm, 2 người thích food tour ăn vặt phố cổ, phở Bát Đàn, cà phê trứng, dạo Hồ Gươm, không đi bar, ngân sách 3.5tr",
+  },
+  {
+    id: "adventure",
+    badge: "🏔️ Phượt & Săn mây",
+    label: "Sa Pa 3N2Đ",
+    prompt: "Sa Pa 3 ngày 2 đêm, 2 người thích săn mây Ô Quy Hồ, check-in bản Cát Cát, chinh phục Fansipan, ăn lẩu cá hồi, ngân sách 4 triệu",
+  },
+  {
+    id: "heritage",
+    badge: "🚣 Di sản thiên nhiên",
+    label: "Ninh Bình 2N1Đ",
+    prompt: "Ninh Bình 2 ngày 1 đêm, 2 người thích chèo thuyền Tràng An, ngắm toàn cảnh Hang Múa, ăn dê núi cơm cháy, ngân sách 2.5tr",
+  },
+];
+
+/** Gợi ý từ khóa & đặc sản đặc trưng riêng cho từng thành phố du lịch. */
+export const CITY_CONTEXT_TAGS: Record<string, string[]> = {
+  "Đà Lạt": [
+    "☕ Cà phê view đồi",
+    "☁️ Săn mây Cầu Đất",
+    "🍲 Lẩu gà lá é",
+    "🥩 Lẩu bò Ba Toa",
+    "🌸 Vườn hoa Cẩm Tú Cầu",
+    "⛺ Cắm trại Tuyền Lâm",
+  ],
+  "Đà Nẵng": [
+    "🏖️ Tắm biển Mỹ Khê",
+    "🌉 Cầu Rồng phun lửa",
+    "🦀 Hải sản tươi sống",
+    "🍲 Mì Quảng",
+    "🏰 Bà Nà Hills Cầu Vàng",
+    "🌄 Bán đảo Sơn Trà",
+  ],
+  "Phú Quốc": [
+    "🏝️ Lặn ngắm san hô",
+    "🌅 Hoàng hôn Bãi Sao",
+    "🦐 Hải sản Hàm Ninh",
+    "🎡 Grand World không ngủ",
+    "🤿 VinWonders",
+    "🦑 Chợ đêm Phú Quốc",
+  ],
+  "Hà Nội": [
+    "☕ Cà phê trứng",
+    "🍜 Phở truyền thống",
+    "🏛️ 36 phố phường",
+    "🌅 Chill Hồ Tây",
+    "🥖 Bánh mì dân tổ",
+    "🏮 Lăng Bác & Văn Miếu",
+  ],
+  "TP. Hồ Chí Minh": [
+    "🚤 Buýt sông Sài Gòn",
+    "🏙️ Landmark 81",
+    "🍛 Cơm tấm sườn bì chả",
+    "☕ Cà phê bệt Nhà Thờ",
+    "🛍️ Chợ Bến Thành",
+    "🌆 Phố đi bộ Nguyễn Huệ",
+  ],
+  "Sa Pa": [
+    "🏔️ Đỉnh Fansipan",
+    "🌾 Bản Cát Cát",
+    "☁️ Đèo Ô Quy Hồ",
+    "🍲 Lẩu cá hồi cá tầm",
+    "☕ Cà phê view Mường Hoa",
+    "🍢 Đồ nướng đêm Sa Pa",
+  ],
+  "Ninh Bình": [
+    "🚣 Chèo thuyền Tràng An",
+    "🐉 Đỉnh Hang Múa",
+    "🌿 Tam Cốc Bích Động",
+    "🐐 Thịt dê núi cơm cháy",
+    "🏮 Phố cổ Hoa Lư",
+    "🛕 Quần thể Chùa Bái Đính",
+  ],
+  "Quy Nhơn": [
+    "🌊 Eo Gió ngắm hoàng hôn",
+    "🏝️ Bãi tắm Kỳ Co",
+    "🐟 Bánh xèo tôm nhảy",
+    "🛕 Tháp Đôi Chăm Pa",
+    "🦀 Bún chả cá Quy Nhơn",
+    "🏖️ Cù Lao Xanh",
+  ],
+  "Vũng Tàu": [
+    "🏖️ Bãi Sau đón gió",
+    "🥞 Bánh khọt Cô Ba",
+    "🗼 Ngọn Hải Đăng cổ",
+    "✝️ Tượng Chúa Kitô Vua",
+    "🦞 Hải sản tươi Gành Hào",
+    "🌅 Mũi Nghinh Phong Cổng Trời",
+  ],
+  "Hạ Long": [
+    "⛵ Du thuyền ngắm Vịnh",
+    "🦑 Chả mực Bãi Cháy",
+    "🏛️ Bảo tàng Quảng Ninh",
+    "🎡 Sun World Hạ Long",
+    "🏖️ Tắm biển Đảo Ti Tốp",
+    "🍲 Bún hải sản cù kỳ",
+  ],
+  "Cần Thơ": [
+    "🚤 Chợ nổi Cái Răng sớm",
+    "🌉 Bến Ninh Kiều về đêm",
+    "🐟 Cá lóc bay Cồn Sơn",
+    "🏛️ Nhà cổ Bình Thủy 150 năm",
+    "🍲 Lẩu mắm miền Tây",
+    "🥞 Bánh xèo miền Tây khổng lồ",
+  ],
+  "Nha Trang": [
+    "🤿 Lặn ngắm san hô Hòn Mun",
+    "🏖️ Bãi biển Trần Phú",
+    "🏰 Cáp treo VinWonders Hòn Tre",
+    "🛕 Tháp Bà Ponagar nghìn năm",
+    "🍜 Bún sứa cá dầm",
+    "🦞 Tôm hùm & hải sản bờ kè",
+  ],
+  "Hội An": [
+    "🏮 Đèn lồng đêm phố cổ",
+    "🛶 Thả hoa đăng sông Hoài",
+    "🥖 Bánh mì Phượng",
+    "🍜 Cao lầu & Mì Quảng",
+    "🏺 Làng gốm Thanh Hà",
+    "☕ Cà phê Faifo tầng thượng",
+  ],
+  "Huế": [
+    "👑 Đại Nội Hoàng Cung triều Nguyễn",
+    "🛕 Chùa Thiên Mụ sông Hương",
+    "🍜 Bún bò Huế chuẩn vị",
+    "⛵ Ca Huế thuyền rồng",
+    "👑 Lăng Khải Định & Tự Đức",
+    "🥞 Bánh bèo nậm lọc",
+  ],
+};
