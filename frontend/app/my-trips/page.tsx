@@ -23,6 +23,7 @@ import {
 import { formatVND, formatDateVN } from "../../lib/format";
 import { getCityImage } from "../../lib/cityImages";
 import CreateTripModal from "../../components/CreateTripModal";
+import { confirmModal, alertModal } from "../../components/AppDialog";
 
 type TripFilter = "all" | "detailed" | "draft" | "public";
 
@@ -133,7 +134,15 @@ export default function MyTripsPage() {
   }, [trips, query, statusFilter]);
 
   async function handleDelete(id: string) {
-    if (!window.confirm("Bạn có chắc chắn muốn xóa lịch trình này?")) return;
+    const ok = await confirmModal({
+      title: "Xác nhận xóa lịch trình",
+      message: "Bạn có chắc chắn muốn xóa lịch trình này? Mọi thông tin và hoạt động đã lên kế hoạch sẽ bị xóa vĩnh viễn.",
+      type: "danger",
+      confirmText: "Xóa lịch trình",
+      cancelText: "Hủy bỏ",
+    });
+    if (!ok) return;
+
     try {
       await apiFetch(`/trips/${id}`, { method: "DELETE" });
       setTrips((prev) => prev.filter((t) => t.id !== id));
@@ -141,7 +150,11 @@ export default function MyTripsPage() {
         setSelectedTrip(null);
       }
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "Xóa thất bại — thử lại sau.");
+      await alertModal({
+        title: "Xóa thất bại",
+        message: err instanceof Error ? err.message : "Xóa thất bại — vui lòng thử lại sau.",
+        type: "danger",
+      });
     }
   }
 
@@ -184,12 +197,24 @@ export default function MyTripsPage() {
         navigator.clipboard
           .writeText(`${window.location.origin}${res.data.shareUrl}`)
           .catch(() => undefined);
-        window.alert("Đã bật chia sẻ — liên kết công khai đã được sao chép vào bộ nhớ tạm.");
+        await alertModal({
+          title: "Đã bật chia sẻ",
+          message: "Lịch trình đã được chuyển sang chế độ công khai. Liên kết chia sẻ đã được sao chép vào bộ nhớ tạm.",
+          type: "success",
+        });
       } else if (!res.data.isPublic) {
-        window.alert("Đã tắt chia sẻ công khai.");
+        await alertModal({
+          title: "Đã tắt chia sẻ",
+          message: "Lịch trình đã được chuyển về chế độ riêng tư.",
+          type: "info",
+        });
       }
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "Không đổi được trạng thái chia sẻ.");
+      await alertModal({
+        title: "Lỗi trạng thái",
+        message: err instanceof Error ? err.message : "Không đổi được trạng thái chia sẻ.",
+        type: "danger",
+      });
     }
   }
 
@@ -603,7 +628,11 @@ function TripCard({
               onClick={() => {
                 navigator.clipboard
                   ?.writeText(`${window.location.origin}/shared/${trip.shareSlug}`)
-                  .then(() => window.alert("Đã sao chép liên kết chia sẻ."))
+                  .then(() => alertModal({
+                    title: "Sao chép thành công",
+                    message: "Đã sao chép liên kết chia sẻ công khai vào bộ nhớ tạm.",
+                    type: "success",
+                  }))
                   .catch(() => undefined);
               }}
               className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"

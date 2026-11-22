@@ -14,6 +14,7 @@ import { CATEGORY_STYLE, FALLBACK_STYLE, PRICE_SOURCE_LABEL } from "../../../com
 import { formatVND } from "../../../lib/format";
 import type { Place } from "../../../lib/types";
 import { compressImageFile } from "../../../lib/imageUtils";
+import { confirmModal } from "../../../components/AppDialog";
 
 /**
  * Quản lý địa điểm — /admin/places
@@ -136,8 +137,15 @@ export default function AdminPlacesPage() {
   }
 
   async function handleDelete(p: Place) {
-    if (!window.confirm(`Xóa địa điểm "${p.name}"? Hành động không hoàn tác.`))
-      return;
+    const ok = await confirmModal({
+      title: "Xác nhận xóa địa điểm",
+      message: `Bạn có chắc chắn muốn xóa địa điểm "${p.name}"? Hành động này không thể hoàn tác.`,
+      type: "danger",
+      confirmText: "Xóa địa điểm",
+      cancelText: "Hủy bỏ",
+    });
+    if (!ok) return;
+
     const prev = places;
     setPlaces((list) => list.filter((x) => x.id !== p.id));
     try {

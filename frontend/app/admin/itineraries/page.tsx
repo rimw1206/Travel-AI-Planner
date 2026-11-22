@@ -13,6 +13,7 @@ import {
 import { apiFetch } from "../../../lib/auth";
 import { formatVND, formatDateVN } from "../../../lib/format";
 import type { AdminTripSummary } from "../../../lib/types";
+import { confirmModal } from "../../../components/AppDialog";
 
 /**
  * Quản lý lịch trình — /admin/itineraries
@@ -58,7 +59,15 @@ export default function AdminItinerariesPage() {
   }
 
   async function handleDelete(r: AdminTripSummary) {
-    if (!window.confirm(`Xóa lịch trình "${r.title}"?`)) return;
+    const ok = await confirmModal({
+      title: "Xác nhận xóa lịch trình",
+      message: `Bạn có chắc chắn muốn xóa lịch trình "${r.title}"? Dữ liệu sẽ bị xóa hoàn toàn khỏi hệ thống.`,
+      type: "danger",
+      confirmText: "Xóa lịch trình",
+      cancelText: "Hủy bỏ",
+    });
+    if (!ok) return;
+
     const prev = rows;
     setRows((list) => list.filter((x) => x.id !== r.id));
     try {

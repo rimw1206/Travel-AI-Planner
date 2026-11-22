@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import SiteHeader from "../../components/SiteHeader";
 import CommentThread from "../../components/CommentThread";
 import { apiFetch, useAuth } from "../../lib/auth";
+import { confirmModal, alertModal } from "../../components/AppDialog";
 import {
   IconHeart,
   IconTrend,
@@ -250,13 +251,15 @@ export default function CommunityPage() {
 
   /** Xóa bài viết (chỉ tác giả hoặc admin) */
   async function handleDeletePost(id: string) {
-    if (
-      !window.confirm(
-        "Bạn có chắc chắn muốn xóa bài viết này không? Toàn bộ bình luận và lượt thích liên quan sẽ bị xóa vĩnh viễn."
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmModal({
+      title: "Xác nhận xóa bài viết",
+      message: "Bạn có chắc chắn muốn xóa bài viết này không? Toàn bộ bình luận và lượt thích liên quan sẽ bị xóa vĩnh viễn.",
+      type: "danger",
+      confirmText: "Xóa bài viết",
+      cancelText: "Hủy bỏ",
+    });
+    if (!ok) return;
+
     try {
       await apiFetch(`/posts/${id}`, { method: "DELETE" });
       setPosts((prev) => prev.filter((p) => p.id !== id));
@@ -264,7 +267,11 @@ export default function CommunityPage() {
         setSelectedPost(null);
       }
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "Xóa bài viết thất bại");
+      await alertModal({
+        title: "Xóa thất bại",
+        message: err instanceof Error ? err.message : "Xóa bài viết thất bại — vui lòng thử lại sau.",
+        type: "danger",
+      });
     }
   }
 

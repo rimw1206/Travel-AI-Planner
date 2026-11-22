@@ -20,6 +20,7 @@ import {
 import ScheduleChangeConfirmModal from "./ScheduleChangeConfirmModal";
 import { formatVND } from "../lib/format";
 import { apiFetch } from "../lib/auth";
+import { confirmModal } from "./AppDialog";
 import {
   activityIcon,
   IconClock,
@@ -419,8 +420,15 @@ export default function ItineraryTimeline({
                 {onDeleteDay && (days.length > 1) && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (window.confirm(`⚠️ BẠN CÓ CHẮC CHẮN MUỐN XÓA NGÀY ${day.dayIndex}?\n\nToàn bộ ${count} hoạt động trong Ngày ${day.dayIndex} sẽ bị xóa và các ngày sau sẽ tự động dồn lên.`)) {
+                    onClick={async () => {
+                      const ok = await confirmModal({
+                        title: `Xóa Ngày ${day.dayIndex}`,
+                        message: `Toàn bộ ${count} hoạt động trong Ngày ${day.dayIndex} sẽ bị xóa và các ngày sau sẽ tự động dồn lên. Bạn có chắc chắn muốn xóa không?`,
+                        type: "danger",
+                        confirmText: "Xóa ngày này",
+                        cancelText: "Hủy bỏ",
+                      });
+                      if (ok) {
                         onDeleteDay(day.dayIndex);
                       }
                     }}
@@ -650,13 +658,6 @@ export default function ItineraryTimeline({
 }
 
 export { normalizePlaceName };
-
-function confirmAction(message: string): boolean {
-  if (typeof window === "undefined") {
-    return true;
-  }
-  return typeof window.confirm === "function" ? window.confirm(message) : true;
-}
 
 export interface DuplicateMatch {
   dayIndex: number;
@@ -1107,15 +1108,19 @@ function ActivityRow({
     }
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const trimmedTitle = editTitle.trim();
     if (!trimmedTitle) return;
 
     if (duplicateMatches.length > 0) {
       const daysStr = Array.from(new Set(duplicateMatches.map((d) => `Ngày ${d.dayIndex}`))).join(", ");
-      const confirmed = confirmAction(
-        `⚠️ CẢNH BÁO TRÙNG LẶP ĐỊA ĐIỂM:\n\nĐịa điểm "${trimmedTitle}" đã có trong lịch trình (${daysStr}).\n\nBạn có chắc chắn muốn lưu địa điểm này không?`
-      );
+      const confirmed = await confirmModal({
+        title: "Cảnh báo trùng lặp địa điểm",
+        message: `Địa điểm "${trimmedTitle}" đã có trong lịch trình (${daysStr}).\n\nBạn có chắc chắn muốn lưu địa điểm này không?`,
+        type: "warning",
+        confirmText: "Vẫn lưu",
+        cancelText: "Hủy bỏ",
+      });
       if (!confirmed) {
         return;
       }
@@ -1140,8 +1145,15 @@ function ActivityRow({
     setIsEditing(false);
   };
 
-  const handleDelete = () => {
-    if (confirmAction(`Bạn có chắc muốn xóa hoạt động "${item.title}"?`)) {
+  const handleDelete = async () => {
+    const confirmed = await confirmModal({
+      title: "Xóa hoạt động",
+      message: `Bạn có chắc muốn xóa hoạt động "${item.title}" khỏi lịch trình?`,
+      type: "danger",
+      confirmText: "Xóa hoạt động",
+      cancelText: "Giữ lại",
+    });
+    if (confirmed) {
       onDeleteActivity?.(dayIndex, activityIndex);
     }
   };
@@ -1754,16 +1766,20 @@ function AddActivityForm({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedTitle = title.trim();
     if (!trimmedTitle) return;
 
     if (duplicateMatches.length > 0) {
       const daysStr = Array.from(new Set(duplicateMatches.map((d) => `Ngày ${d.dayIndex}`))).join(", ");
-      const confirmed = confirmAction(
-        `⚠️ CẢNH BÁO TRÙNG LẶP ĐỊA ĐIỂM:\n\nĐịa điểm "${trimmedTitle}" đã có trong lịch trình (${daysStr}).\n\nBạn có chắc chắn muốn thêm địa điểm này vào Ngày ${dayIndex} không?`
-      );
+      const confirmed = await confirmModal({
+        title: "Cảnh báo trùng lặp địa điểm",
+        message: `Địa điểm "${trimmedTitle}" đã có trong lịch trình (${daysStr}).\n\nBạn có chắc chắn muốn thêm địa điểm này vào Ngày ${dayIndex} không?`,
+        type: "warning",
+        confirmText: "Vẫn thêm",
+        cancelText: "Hủy bỏ",
+      });
       if (!confirmed) {
         return;
       }

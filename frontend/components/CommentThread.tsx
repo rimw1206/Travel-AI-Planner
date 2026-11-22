@@ -12,6 +12,7 @@ import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { apiFetch, useAuth } from "../lib/auth";
 import type { PostComment } from "../lib/types";
+import { confirmModal, alertModal } from "./AppDialog";
 import {
   IconComment,
   IconHeart,
@@ -113,7 +114,12 @@ export default function CommentThread({
 
   async function handleToggleLike(commentId: string) {
     if (!user) {
-      window.alert("Vui lòng đăng nhập để thích bình luận");
+      await alertModal({
+        title: "Yêu cầu đăng nhập",
+        message: "Vui lòng đăng nhập để thích và tương tác với bình luận này.",
+        type: "info",
+        okText: "Đã hiểu",
+      });
       return;
     }
 
@@ -154,7 +160,15 @@ export default function CommentThread({
   }
 
   async function handleDeleteComment(commentId: string) {
-    if (!window.confirm("Bạn có chắc chắn muốn xóa bình luận này?")) return;
+    const ok = await confirmModal({
+      title: "Xác nhận xóa bình luận",
+      message: "Bạn có chắc chắn muốn xóa bình luận này không? Các câu trả lời trực tiếp bên dưới cũng sẽ bị xóa.",
+      type: "danger",
+      confirmText: "Xóa bình luận",
+      cancelText: "Hủy bỏ",
+    });
+    if (!ok) return;
+
     try {
       await apiFetch(`/posts/${postId}/comments/${commentId}`, { method: "DELETE" });
       setItems((prev) => {
@@ -170,7 +184,11 @@ export default function CommentThread({
       });
       if (replyTarget?.id === commentId) setReplyTarget(null);
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "Xóa bình luận thất bại");
+      await alertModal({
+        title: "Xóa thất bại",
+        message: err instanceof Error ? err.message : "Xóa bình luận thất bại — vui lòng thử lại sau.",
+        type: "danger",
+      });
     }
   }
 

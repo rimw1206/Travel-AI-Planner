@@ -20,6 +20,7 @@ const MapView = dynamic(() => import("../components/MapView"), {
 });
 import AIChatSidebar from "../components/AIChatSidebar";
 import CreateTripModal from "../components/CreateTripModal";
+import { confirmModal } from "../components/AppDialog";
 import {
   IconSparkles,
   IconArrowRight,
@@ -1831,8 +1832,15 @@ export default function HomePage() {
                   </h2>
                   {originalResult && (
                     <button
-                      onClick={() => {
-                        if (window.confirm("⚠️ BẠN CÓ CHẮC MUỐN KHÔI PHỤC?\n\nMọi thay đổi bạn đã chỉnh sửa (thêm/xóa điểm, đổi giờ, sửa ngày) sẽ được hoàn tác về bản kế hoạch ban đầu do AI tạo.")) {
+                      onClick={async () => {
+                        const confirmed = await confirmModal({
+                          title: "Khôi phục lịch trình ban đầu",
+                          message: "Mọi thay đổi bạn đã chỉnh sửa (thêm/xóa điểm, đổi giờ, sửa ngày) sẽ được hoàn tác về bản kế hoạch ban đầu do AI tạo.",
+                          type: "warning",
+                          confirmText: "Khôi phục",
+                          cancelText: "Hủy bỏ",
+                        });
+                        if (confirmed) {
                           handleResetOriginal();
                         }
                       }}
