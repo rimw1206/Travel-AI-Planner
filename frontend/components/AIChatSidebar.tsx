@@ -10,6 +10,7 @@ interface ChatMessage {
   text: string;
   requiresConfirmation?: boolean;
   summary?: string;
+  isStreaming?: boolean;
 }
 
 interface TripPayload {
@@ -32,6 +33,8 @@ interface TripPayload {
       category: string | null;
       includedInPackage: boolean;
       placeId: string | null;
+      latitude: number | null;
+      longitude: number | null;
       place?: {
         id: string;
         name: string;
@@ -53,12 +56,39 @@ const QUICK_ACTIONS: Array<{ label: string; intent: EditIntent; prompt: string }
     { label: "Cân đối ngân sách", intent: "ADJUST_BUDGET", prompt: "Điều chỉnh để không vượt quá ngân sách" },
   ];
 
+export interface HighlightTarget {
+  id?: string;
+  placeId?: string;
+  title?: string;
+  dayIndex?: number;
+}
+
+function cleanResponseText(raw: any): string {
+  if (typeof raw !== "string") return "";
+  let text = raw.trim();
+  text = text.replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1").trim();
+  if (text.startsWith("{") && text.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(text);
+      if (typeof parsed.response === "string" && parsed.response.trim()) return parsed.response.trim();
+      if (typeof parsed.message === "string" && parsed.message.trim()) return parsed.message.trim();
+      if (typeof parsed.text === "string" && parsed.text.trim()) return parsed.text.trim();
+      if (typeof parsed.reply === "string" && parsed.reply.trim()) return parsed.reply.trim();
+    } catch {}
+  }
+  return text;
+}
+
 export default function AIChatSidebar({
   itineraryId = null,
   onTripUpdated,
+  onHighlightActivity,
+  resetTrigger,
 }: {
   itineraryId?: string | null;
   onTripUpdated?: (trip: TripPayload) => void;
+  onHighlightActivity?: (target: HighlightTarget | null) => void;
+  resetTrigger?: number;
 }) {
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
@@ -70,15 +100,90 @@ export default function AIChatSidebar({
     },
   ]);
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-
+  // Khi người dùng bấm Khôi phục lịch trình gốc, xóa sạch pendingAction đang treo dở
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (resetTrigger && resetTrigger > 0) {
+      setPendingAction(null);
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "ai",
+          text: "🔄 Đã khôi phục về lịch trình gốc ban đầu! Bạn có thể tiếp tục xem hoặc yêu cầu điều chỉnh mới nhé.",
+        },
+      ]);
+    }
+  }, [resetTrigger]);
+
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+
+  // Cuộn NỘI BỘ trong khung chat, tuyệt đối không cuộn toàn bộ trang web (tránh lỗi nhảy page)
+  useEffect(() => {
+    if (messagesContainerRef.current) {
+      messagesContainerRef.current.scrollTo({
+        top: messagesContainerRef.current.scrollHeight,
+        behavior: "smooth",
+      });
+    }
   }, [messages, isTyping]);
+
+  const streamAIMessage = (
+    fullText: string,
+    meta: { requiresConfirmation?: boolean; summary?: string } = {},
+    onDone?: () => void
+  ) => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        role: "ai",
+        text: "",
+        isStreaming: true,
+        requiresConfirmation: meta.requiresConfirmation,
+        summary: meta.summary,
+      },
+    ]);
+
+    let curr = 0;
+    const step = 3;
+    const interval = setInterval(() => {
+      curr += step;
+      if (curr >= fullText.length) {
+        clearInterval(interval);
+        setMessages((prev) => {
+          const next = [...prev];
+          const last = next[next.length - 1];
+          if (last && last.role === "ai") {
+            next[next.length - 1] = {
+              ...last,
+              text: fullText,
+              isStreaming: false,
+            };
+          }
+          return next;
+        });
+        if (onDone) onDone();
+      } else {
+        const partial = fullText.slice(0, curr);
+        setMessages((prev) => {
+          const next = [...prev];
+          const last = next[next.length - 1];
+          if (last && last.role === "ai") {
+            next[next.length - 1] = {
+              ...last,
+              text: partial,
+              isStreaming: true,
+            };
+          }
+          return next;
+        });
+      }
+    }, 16);
+  };
 
   const handleConfirmAction = (confirmed: boolean) => {
     if (!pendingAction || isTyping) return;
     setIsTyping(true);
+
+    const prevPending = pendingAction;
 
     apiFetch<{
       data: {
@@ -98,11 +203,20 @@ export default function AIChatSidebar({
       },
     })
       .then((res) => {
-        setMessages((prev) => [...prev, { role: "ai", text: res.data.response }]);
-        setPendingAction(null);
-        if (res.data.itinerary && onTripUpdated) {
-          onTripUpdated(res.data.itinerary);
-        }
+        streamAIMessage(cleanResponseText(res.data.response), {}, () => {
+          setPendingAction(null);
+          if (res.data.itinerary && onTripUpdated) {
+            onTripUpdated(res.data.itinerary);
+          }
+          if (confirmed && prevPending && onHighlightActivity) {
+            onHighlightActivity({
+              id: prevPending.targetItemId,
+              placeId: prevPending.replacementPlaceId || prevPending.targetPlaceId,
+              title: prevPending.replacement || prevPending.target,
+              dayIndex: prevPending.dayIndex,
+            });
+          }
+        });
       })
       .catch((error) => {
         setMessages((prev) => [
@@ -149,25 +263,29 @@ export default function AIChatSidebar({
     })
       .then((res) => {
         const isConfirm = Boolean(res.data.requiresConfirmation && res.data.pendingAction);
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: "ai",
-            text: res.data.response,
-            requiresConfirmation: isConfirm,
-            summary: res.data.summary,
-          },
-        ]);
+        streamAIMessage(
+          cleanResponseText(res.data.response),
+          { requiresConfirmation: isConfirm, summary: res.data.summary },
+          () => {
+            if (isConfirm) {
+              setPendingAction(res.data.pendingAction);
+              if (onHighlightActivity && res.data.pendingAction) {
+                onHighlightActivity({
+                  id: res.data.pendingAction.targetItemId,
+                  placeId: res.data.pendingAction.targetPlaceId || res.data.pendingAction.replacementPlaceId,
+                  title: res.data.pendingAction.target || res.data.pendingAction.replacementTitle,
+                  dayIndex: res.data.pendingAction.dayIndex,
+                });
+              }
+            } else {
+              setPendingAction(null);
+            }
 
-        if (isConfirm) {
-          setPendingAction(res.data.pendingAction);
-        } else {
-          setPendingAction(null);
-        }
-
-        if (res.data.itinerary && onTripUpdated) {
-          onTripUpdated(res.data.itinerary);
-        }
+            if (res.data.itinerary && onTripUpdated) {
+              onTripUpdated(res.data.itinerary);
+            }
+          }
+        );
       })
       .catch((error) => {
         setMessages((prev) => [
@@ -204,8 +322,9 @@ export default function AIChatSidebar({
         </span>
       </div>
 
-      {/* Khung tin nhắn */}
+      {/* Khung tin nhắn - cuộn mượt mà nội bộ, không cuộn window */}
       <div
+        ref={messagesContainerRef}
         className="scrollbar-slim flex-1 space-y-3.5 overflow-y-auto bg-slate-50/40 p-3.5"
         role="log"
         aria-live="polite"
@@ -229,7 +348,12 @@ export default function AIChatSidebar({
                   : "rounded-bl-xs border border-slate-200/80 bg-white text-slate-800"
               }`}
             >
-              <div>{msg.text}</div>
+              <div className="whitespace-pre-line">
+                {msg.text}
+                {msg.isStreaming && (
+                  <span className="inline-block w-1.5 h-3.5 bg-brand-600 ml-1 animate-pulse align-middle" />
+                )}
+              </div>
 
               {/* Action Box xác nhận nếu tin nhắn này yêu cầu confirm */}
               {msg.role === "ai" &&
@@ -250,6 +374,7 @@ export default function AIChatSidebar({
                     )}
                     <div className="mt-2 flex items-center gap-2">
                       <button
+                        type="button"
                         onClick={() => handleConfirmAction(true)}
                         disabled={isTyping}
                         className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
@@ -260,6 +385,7 @@ export default function AIChatSidebar({
                         Đồng ý thay đổi
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleConfirmAction(false)}
                         disabled={isTyping}
                         className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
@@ -295,8 +421,6 @@ export default function AIChatSidebar({
             </span>
           </div>
         )}
-
-        <div ref={messagesEndRef} />
       </div>
 
       {/* Gợi ý nhanh */}
@@ -308,6 +432,7 @@ export default function AIChatSidebar({
           {QUICK_ACTIONS.map((a) => (
             <button
               key={a.intent + a.label}
+              type="button"
               onClick={() => send(a.prompt)}
               disabled={isTyping}
               className="rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50"
@@ -336,6 +461,7 @@ export default function AIChatSidebar({
             className="field !rounded-full !py-2.5 !pl-4 !pr-3 text-[13px]"
           />
           <button
+            type="button"
             onClick={() => send(input)}
             disabled={!input.trim() || isTyping}
             aria-label="Gửi yêu cầu"

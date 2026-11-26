@@ -36,7 +36,6 @@ import {
   IconPlus,
   IconTrash,
   IconEdit,
-  IconPrinter,
   IconCopy,
   IconChevronDown,
   IconChevronUp,
@@ -170,12 +169,40 @@ export default function HomePage() {
   const [source, setSource] = useState<"live" | "sample">("sample");
   const [notice, setNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("timeline");
+  const [highlightedActivity, setHighlightedActivity] = useState<{
+    id?: string;
+    title?: string;
+    dayIndex?: number;
+  } | null>(null);
+  const highlightTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const triggerHighlightActivity = useCallback(
+    (target: { id?: string; title?: string; dayIndex?: number } | null) => {
+      if (highlightTimeoutRef.current) {
+        clearTimeout(highlightTimeoutRef.current);
+      }
+      if (!target) {
+        setHighlightedActivity(null);
+        return;
+      }
+      // Tự động chuyển tab sang timeline và cuộn tới hoạt động đang được chỉnh sửa
+      setTab("timeline");
+      setHighlightedActivity(target);
+
+      highlightTimeoutRef.current = setTimeout(() => {
+        setHighlightedActivity(null);
+      }, 7000);
+    },
+    []
+  );
   const [itineraryId, setItineraryId] = useState<string | null>(null);
   const [clarification, setClarification] = useState<ClarificationInfo | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [isConfirmingSave, setIsConfirmingSave] = useState(false);
   const [confirmedSave, setConfirmedSave] = useState(false);
   const [confirmSaveNotice, setConfirmSaveNotice] = useState<string | null>(null);
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
   const [shareInfo, setShareInfo] = useState<{
     isPublic: boolean;
     shareUrl: string | null;
@@ -310,7 +337,7 @@ export default function HomePage() {
       };
     }
 
-    const queryCity = urlParams?.get("city");
+    const queryCity = urlParams?.get("city") || urlParams?.get("destination");
     const queryMustVisit = urlParams?.get("mustVisit") || urlParams?.get("place");
 
     if (queryCity) {
@@ -326,6 +353,25 @@ export default function HomePage() {
       setResult(null);
       setNotice(
         `✨ Đã thêm "${queryMustVisit}" (${queryCity || "điểm đến"}) vào yêu cầu lịch trình. Bạn có thể bấm "Tạo lịch trình AI" hoặc chọn thêm ngày bên dưới!`
+      );
+      if (typeof window !== "undefined" && window.history.replaceState) {
+        window.history.replaceState({}, "", "/");
+      }
+      setTimeout(() => {
+        const promptEl = document.getElementById("prompt");
+        if (promptEl) {
+          promptEl.focus();
+          promptEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 200);
+      return;
+    } else if (queryCity) {
+      const generatedPrompt = `Lên lịch trình ${queryCity} 3 ngày 2 đêm`;
+      setMessage(generatedPrompt);
+      setPhase("idle");
+      setResult(null);
+      setNotice(
+        `✨ Đã chọn điểm đến "${queryCity}". Bạn có thể bấm "Tạo lịch trình AI" hoặc tùy chỉnh yêu cầu bên dưới!`
       );
       if (typeof window !== "undefined" && window.history.replaceState) {
         window.history.replaceState({}, "", "/");
@@ -423,7 +469,14 @@ export default function HomePage() {
       setSaveState("saving");
       apiFetch(`/trips/${itineraryId}`, {
         method: "PUT",
-        json: { plan: toPlanPayload(result) },
+        json: {
+          title: result.title,
+          city: result.intent.city,
+          days: result.days.length,
+          people: result.intent.people,
+          budgetCapVnd: result.budgetSummary.totalBudgetVnd,
+          plan: toPlanPayload(result),
+        },
       })
         .then(() => setSaveState("saved"))
         .catch((err) => {
@@ -503,7 +556,7 @@ export default function HomePage() {
               const newStep: StreamStep = {
                 step: data.step,
                 message: data.message ?? "",
-                done: data.doneMs !== undefined,
+                done: data.doneMs !== undefined || Boolean(data.message?.includes("✅")),
                 doneMs: data.doneMs,
                 hotels: data.hotels,
                 dining: data.dining,
@@ -669,6 +722,12 @@ export default function HomePage() {
 
       const recalcedDays = recalcRoutes(newDays, [dayIndex]);
 
+      triggerHighlightActivity({
+        id: updatedActivity.id,
+        title: updatedActivity.title,
+        dayIndex,
+      });
+
       return {
         ...prev,
         days: recalcedDays,
@@ -790,6 +849,12 @@ export default function HomePage() {
       const isOver = newTotalCost > targetBudget;
 
       const recalcedDays = recalcRoutes(newDays, [dayIndex]);
+
+      triggerHighlightActivity({
+        id: newActivity.id,
+        title: newActivity.title,
+        dayIndex,
+      });
 
       return {
         ...prev,
@@ -927,10 +992,20 @@ export default function HomePage() {
     });
   };
 
+  const handleRenameTrip = () => {
+    const nextTitle = titleDraft.trim();
+    if (!nextTitle) return;
+    setResult((prev) => (prev ? { ...prev, title: nextTitle } : prev));
+    setIsEditingTitle(false);
+  };
+
+  const [chatResetTrigger, setChatResetTrigger] = useState(0);
+
   const handleResetOriginal = () => {
     if (originalResult) {
       const restored = JSON.parse(JSON.stringify(originalResult));
       setResult(restored);
+      setChatResetTrigger((prev) => prev + 1);
       saveActiveTripProgress({
         plan: restored,
         prompt: message,
@@ -946,7 +1021,7 @@ export default function HomePage() {
             city: restored.intent.city,
             days: restored.intent.days,
             people: restored.intent.people,
-            totalBudgetVnd: restored.budgetSummary?.totalBudgetVnd,
+            budgetCapVnd: restored.budgetSummary?.totalBudgetVnd,
             plan: toPlanPayload(restored),
           },
         }).catch((e) => console.warn("Lỗi sync khôi phục bản gốc lên server:", e));
@@ -958,38 +1033,21 @@ export default function HomePage() {
 
   /** Xác nhận lưu lịch trình vào chuyến đi của tôi (Cơ sở dữ liệu) */
   async function handleConfirmSave() {
-    if (!result) return;
+    if (!result || !itineraryId) {
+      setConfirmSaveNotice("Lịch trình chưa có mã đồng bộ. Hãy tạo lại lịch trình thay vì lưu thành một bản thứ hai.");
+      return;
+    }
     setIsConfirmingSave(true);
     setConfirmSaveNotice(null);
     try {
-      let currentId = itineraryId;
-      if (!currentId) {
-        const tripRes = await apiFetch<{ data: { id: string } }>("/trips", {
-          method: "POST",
-          json: {
-            title: result.title || `Chuyến đi ${result.intent.city}`,
-            city: result.intent.city,
-            days: result.intent.days,
-            people: result.intent.people,
-            totalBudgetVnd: result.budgetSummary.totalBudgetVnd,
-          },
-        });
-        currentId = tripRes.data.id;
-        setItineraryId(currentId);
-        saveActiveTripProgress({
-          itineraryId: currentId,
-          userId: user?.id,
-        });
-      }
-
-      await apiFetch(`/trips/${currentId}`, {
+      await apiFetch(`/trips/${itineraryId}`, {
         method: "PUT",
         json: {
           title: result.title,
           city: result.intent.city,
-          days: result.intent.days,
+          days: result.days.length,
           people: result.intent.people,
-          totalBudgetVnd: result.budgetSummary.totalBudgetVnd,
+          budgetCapVnd: result.budgetSummary.totalBudgetVnd,
           plan: toPlanPayload(result),
         },
       });
@@ -1628,24 +1686,24 @@ export default function HomePage() {
                     {source === "live" ? "Dữ liệu thực từ Pipeline" : "Dữ liệu mẫu"}
                   </span>
                 </div>
-                <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-                  {result.title}
-                </h1>
+                <div className="mt-1 flex items-center gap-2">
+                  {isEditingTitle ? (
+                    <form onSubmit={(e) => { e.preventDefault(); handleRenameTrip(); }} className="flex items-center gap-2">
+                      <input autoFocus value={titleDraft} onChange={(e) => setTitleDraft(e.target.value)} aria-label="Tên lịch trình" className="w-full max-w-xl rounded-lg border border-brand-300 px-2 py-1 text-2xl font-bold tracking-tight text-slate-900 outline-none focus:ring-2 focus:ring-brand-200 sm:text-3xl" />
+                      <button type="submit" className="rounded-lg bg-brand-600 px-2 py-1 text-xs font-semibold text-white">Lưu</button>
+                      <button type="button" onClick={() => setIsEditingTitle(false)} className="text-xs text-slate-500">Hủy</button>
+                    </form>
+                  ) : (
+                    <>
+                      <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{result.title}</h1>
+                      <button type="button" onClick={() => { setTitleDraft(result.title); setIsEditingTitle(true); }} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-brand-600" title="Đổi tên lịch trình" aria-label="Đổi tên lịch trình"><IconEdit size={16} /></button>
+                    </>
+                  )}
+                </div>
               </div>
 
               {/* Nhóm nút hành động thống nhất */}
               <div className="flex flex-wrap items-center gap-2">
-                {/* Nút In ấn / Xuất PDF */}
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-slate-300 hover:bg-slate-50 transition-colors"
-                  title="In hoặc lưu lịch trình dưới dạng PDF"
-                >
-                  <IconPrinter size={15} className="text-slate-500" />
-                  In / Xuất PDF
-                </button>
-
                 {/* Nút Chia sẻ link */}
                 {source === "live" && itineraryId && (
                   <button
@@ -1687,7 +1745,7 @@ export default function HomePage() {
                   ) : (
                     <>
                       <IconBookmark size={15} />
-                      Lưu chuyến đi
+                      Đồng bộ chuyến đi
                     </>
                   )}
                 </button>
@@ -1890,12 +1948,13 @@ export default function HomePage() {
                   <ItineraryTimeline
                     days={result.days}
                     city={result.intent.city}
+                    highlightedActivity={highlightedActivity}
                     onUpdateActivity={handleUpdateActivity}
                     onDeleteActivity={handleDeleteActivity}
                     onDeleteDay={handleDeleteDay}
                     onAddActivity={handleAddActivity}
                     onReorderActivities={handleReorderActivities}
-                onMoveActivityToDay={handleMoveActivityToDay}
+                    onMoveActivityToDay={handleMoveActivityToDay}
                   />
                 </div>
                 <div className={tab === "map" ? "block" : "hidden"}>
@@ -1955,6 +2014,8 @@ export default function HomePage() {
                 <AIChatSidebar
                   itineraryId={source === "live" ? itineraryId : null}
                   onTripUpdated={handleTripUpdated}
+                  onHighlightActivity={triggerHighlightActivity}
+                  resetTrigger={chatResetTrigger}
                 />
               </div>
             </div>

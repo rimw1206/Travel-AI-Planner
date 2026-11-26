@@ -37,15 +37,15 @@ export default function BudgetSummary({
   const [customBudgetValue, setCustomBudgetValue] = useState<number>(totalBudgetVnd || 3000000);
 
   const usagePercentage =
-    totalBudgetVnd > 0 && !isIncomplete ? (estimatedTotalCostVnd / totalBudgetVnd) * 100 : 0;
+    totalBudgetVnd > 0 ? (estimatedTotalCostVnd / totalBudgetVnd) * 100 : 0;
   const barWidth = Math.min(Math.max(usagePercentage, 0), 100);
   const remaining = totalBudgetVnd - estimatedTotalCostVnd;
 
   // Ngưỡng màu: xanh ≤ 85%, cam ≤ 100%, đỏ khi vượt
-  const tone = isIncomplete
-    ? "warn"
-    : isOverBudget
-      ? "over"
+  const tone = isOverBudget
+    ? "over"
+    : isIncomplete
+      ? "warn"
       : usagePercentage > 85
         ? "warn"
         : "ok";
@@ -116,7 +116,9 @@ export default function BudgetSummary({
             className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${TONE.chip}`}
           >
             <TONE_ICON size={13} />
-            {TONE.label}{!isIncomplete ? ` · ${usagePercentage.toFixed(1)}%` : ""}
+            {isOverBudget
+              ? `Vượt ngân sách +${(usagePercentage - 100).toFixed(1)}%`
+              : `${TONE.label}${!isIncomplete ? ` · ${usagePercentage.toFixed(1)}%` : ""}`}
           </span>
         </div>
       </div>
@@ -257,7 +259,7 @@ export default function BudgetSummary({
             <span className="font-semibold text-slate-600">
               {remaining >= 0
                 ? `Còn lại ${formatVND(remaining)} (${(100 - usagePercentage).toFixed(1)}%)`
-                : `Vượt ${formatVND(Math.abs(remaining))}`}
+                : `Vượt ${formatVND(Math.abs(remaining))} (+${(usagePercentage - 100).toFixed(1)}%)`}
             </span>
             <span>{formatVND(totalBudgetVnd)}</span>
           </div>

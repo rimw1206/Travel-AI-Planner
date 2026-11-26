@@ -46,3 +46,18 @@ authRoutes.get("/verify-email", optionalAuth, (req, res, next) => {
   req.body = { ...req.body, token: req.query.token, email: req.query.email };
   authController.verifyEmail(req, res, next);
 });
+
+// Quên mật khẩu → gửi email đặt lại
+const forgotByIp = createRateLimit({
+  keyPrefix: "forgot-ip",
+  windowMs: 15 * 60_000,
+  max: 5,
+  message: "Quá nhiều yêu cầu đặt lại mật khẩu — thử lại sau ít phút.",
+});
+authRoutes.post("/forgot-password", forgotByIp, authController.forgotPassword);
+
+// Đặt lại mật khẩu bằng token trong link email
+authRoutes.post("/reset-password", authController.resetPassword);
+
+// Đổi mật khẩu (cần đăng nhập)
+authRoutes.post("/change-password", requireAuth, authController.changePassword);

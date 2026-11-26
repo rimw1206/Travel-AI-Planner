@@ -80,6 +80,21 @@ export function extractAllCities(message: string): string[] {
     }
   }
 
+  // Nếu câu có mẫu "từ [Origin] đi/vào/đến [Destination]", loại Origin ra khỏi danh sách điểm đến
+  const routeMatch = norm.match(/(?:tu|từ)\s+([a-z0-9\s]+?)\s+(?:vao|vào|den|đến|ra|di|đi|toi|tới)\s+([a-z0-9\s]+)/i);
+  if (routeMatch) {
+    const originStr = routeMatch[1];
+    const destStr = routeMatch[2];
+    for (const item of allDestinations) {
+      if (item.aliases.some((a) => originStr.includes(normalize(a)))) {
+        const hasDestCity = allDestinations.some((d) => d.aliases.some((a) => destStr.includes(normalize(a))));
+        if (hasDestCity) {
+          found.delete(item.canonical);
+        }
+      }
+    }
+  }
+
   // Sắp xếp các thành phố theo thứ tự xuất hiện trong message
   return Array.from(found.entries())
     .sort((a, b) => a[1] - b[1])
@@ -111,21 +126,22 @@ export function extractAllDays(message: string): number[] {
  */
 export function extractAllPeople(message: string): string[] {
   const norm = normalize(message);
-  const peopleSet = new Set<string>();
 
   // 1. Dạng số lượng cụ thể: "1 người", "2 người", "4 người", "2 đứa"
   const regex = /(\d+)\s*(?:nguoi|dua|ban|pax|khach)/gi;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(norm)) !== null) {
+  const match = regex.exec(norm);
+  if (match) {
     const num = parseInt(match[1], 10);
     if (num >= 1 && num <= 50) {
-      peopleSet.add(`${num} người`);
+      // Nếu có số người cụ thể (kể cả đi kèm "gia đình 4 người", "cặp đôi 2 người"), con số cụ thể là duy nhất và rõ ràng
+      return [`${num} người`];
     }
   }
 
-  // 2. Nhóm đối tượng
+  const peopleSet = new Set<string>();
+  // 2. Nhóm đối tượng (khi không nói số người cụ thể)
   if (/gia dinh/.test(norm)) peopleSet.add("Gia đình");
-  if (/cap doi/.test(norm)) peopleSet.add("Cặp đôi");
+  if (/cap doi|2 vc|vo chong/.test(norm)) peopleSet.add("Cặp đôi");
   if (/mot minh|solo/.test(norm)) peopleSet.add("1 người");
 
   return Array.from(peopleSet);

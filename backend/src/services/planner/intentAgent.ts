@@ -9,13 +9,88 @@
 import { callLLMForJSON } from "../llmService";
 import { ExtractedIntent } from "./types";
 
+export interface BasicLLMIntent {
+  city: string | null;
+  days: number | null;
+  people: number | null;
+  budgetVnd: number | null;
+  interests: string[];
+}
+
+/**
+ * Trích xuất ý định cốt lõi bằng LLM (LLM-First).
+ * Đọc hiểu ngôn ngữ tự nhiên sâu: phát hiện thành phố (kể cả tên lóng/biệt danh như 'đảo ngọc', 'xứ sở sương mù', 'thủ đô'),
+ * số ngày, số người và ngân sách.
+ * Trả về null nếu LLM chưa kết nối hoặc gặp lỗi mạng để caller tự động fallback sang thủ công.
+ */
+export async function extractBasicIntentWithLLM(message: string): Promise<BasicLLMIntent | null> {
+  const prompt = `Bạn là trợ lý phân tích yêu cầu du lịch chuyên nghiệp. Hãy đọc câu của người dùng và trích xuất thông tin dưới dạng JSON chuẩn.
+Câu người dùng: "${message}"
+
+QUY TẮC BÓC TÁCH:
+1. city: Tên thành phố du lịch tại Việt Nam (VD: "Đà Lạt", "Đà Nẵng", "Hà Nội", "Phú Quốc", "Hội An", "Nha Trang", "Sa Pa", "Huế", "Ninh Bình", "Quy Nhơn", "Hạ Long", "Vũng Tàu", "Cần Thơ", "TP. Hồ Chí Minh"...).
+   - Tự nhận diện biệt danh: "đảo ngọc" -> "Phú Quốc", "thủ đô"/"phố cổ" -> "Hà Nội", "cố đô" -> "Huế", "thành phố hoa phượng đỏ" -> "Hải Phòng", "thành phố ngàn hoa"/"xứ sương mù" -> "Đà Lạt".
+   - Nếu người dùng KHÔNG nhắc đến thành phố hoặc điểm đến nào, BẮT BUỘC để city là null.
+2. days: Số ngày của chuyến đi (số nguyên). VD: "3 ngày 2 đêm" -> 3, "2 ngày" -> 2, "4N3Đ" -> 4, "cuối tuần" -> 2.
+   - Nếu người dùng KHÔNG nhắc đến số ngày hoặc thời gian chuyến đi, BẮT BUỘC để days là null.
+3. people: Số người tham gia (số nguyên). Mặc định 2 nếu không nhắc rõ.
+4. budgetVnd: Số tiền ngân sách theo VND (số nguyên, VD: "5 triệu" -> 5000000, "8 củ" -> 8000000). Nếu không có, để null.
+5. interests: Mảng các sở thích, hoạt động hoặc món ăn người dùng mong muốn trải nghiệm.
+
+BẮT BUỘC chỉ trả về JSON thuần túy, không có thẻ markdown (\`\`\`json) hay văn bản nào khác:
+{
+  "city": string | null,
+  "days": number | null,
+  "people": number | null,
+  "budgetVnd": number | null,
+  "interests": string[]
+}`;
+
+  try {
+    const raw = await callLLMForJSON<BasicLLMIntent>(prompt, { maxTokens: 400, temperature: 0.1 });
+    if (!raw || typeof raw !== "object") return null;
+
+    let canonicalCity: string | null = null;
+    if (typeof raw.city === "string" && raw.city.trim().length > 0) {
+      const rawCityNorm = normalized(raw.city);
+      const matchAlias = CITY_ALIASES.find((c) =>
+        c.aliases.some((a) => normalized(a) === rawCityNorm || rawCityNorm.includes(normalized(a)))
+      );
+      if (matchAlias) {
+        canonicalCity = matchAlias.canonical;
+      } else {
+        const matchOther = KNOWN_OTHER_DESTINATIONS.find((c) =>
+          c.aliases.some((a) => normalized(a) === rawCityNorm || rawCityNorm.includes(normalized(a)))
+        );
+        canonicalCity = matchOther ? matchOther.canonical : raw.city.trim();
+      }
+    }
+
+    const days = typeof raw.days === "number" && raw.days > 0 ? Math.min(raw.days, 14) : null;
+    const people = typeof raw.people === "number" && raw.people > 0 ? raw.people : 2;
+    const budgetVnd = typeof raw.budgetVnd === "number" && raw.budgetVnd > 0 ? raw.budgetVnd : null;
+    const interests = Array.isArray(raw.interests) ? raw.interests.map(String).filter(Boolean) : [];
+
+    return {
+      city: canonicalCity,
+      days,
+      people,
+      budgetVnd,
+      interests,
+    };
+  } catch {
+    // LLM chưa kết nối hoặc lỗi -> trả về null để tự động fallback sang thủ công
+    return null;
+  }
+}
+
 export const CITY_ALIASES: Array<{ canonical: string; aliases: string[] }> = [
-  { canonical: "Đà Lạt", aliases: ["da lat", "đà lạt"] },
+  { canonical: "Đà Lạt", aliases: ["da lat", "đà lạt", "xu suong mu", "xứ sương mù", "thanh pho ngan hoa", "thành phố ngàn hoa"] },
   { canonical: "Đà Nẵng", aliases: ["da nang", "đà nẵng"] },
   { canonical: "Nha Trang", aliases: ["nha trang"] },
-  { canonical: "Huế", aliases: ["hue", "huế"] },
+  { canonical: "Huế", aliases: ["hue", "huế", "co do", "cố đô"] },
   { canonical: "Hội An", aliases: ["hoi an", "hội an"] },
-  { canonical: "Hà Nội", aliases: ["ha noi", "hà nội"] },
+  { canonical: "Hà Nội", aliases: ["ha noi", "hà nội", "thu do", "thủ đô"] },
   { canonical: "TP. Hồ Chí Minh", aliases: ["tp ho chi minh", "ho chi minh", "tp hcm", "tphcm", "sai gon", "sài gòn"] },
   { canonical: "Phú Quốc", aliases: ["phu quoc", "phú quốc", "dao ngoc", "đảo ngọc"] },
   { canonical: "Sa Pa", aliases: ["sa pa", "sapa"] },
@@ -73,6 +148,18 @@ function containsKeyword(text: string, keyword: string): boolean {
 /** A city stated by the traveller always wins over an LLM default. */
 export function cityFromMessage(message: string): string | null {
   const text = normalized(message);
+
+  // Phát hiện cấu trúc Điểm xuất phát -> Điểm đến: "từ [Origin] đi/vào/đến [Destination]"
+  const routeMatch = text.match(/(?:tu|từ)\s+([a-z0-9\s]+?)\s+(?:vao|vào|den|đến|ra|di|đi|toi|tới)\s+([a-z0-9\s]+)/i);
+  if (routeMatch) {
+    const destStr = routeMatch[2];
+    for (const city of CITY_ALIASES) {
+      if (city.aliases.some((a) => destStr.includes(normalized(a)))) {
+        return city.canonical;
+      }
+    }
+  }
+
   const explicitTravelContext = [
     "du lich",
     "di",
@@ -94,21 +181,33 @@ export function cityFromMessage(message: string): string | null {
     "lich trinh",
     "ke hoach",
     "goi y",
+    "ngan sach",
+    "budget",
+    "chill",
   ].map(normalized);
 
-  const specificFoodDrinkCitySuffix = /\b(?:ca phe|bun|mi|banh|ga|lau|nuong|chao|che|tra|xoi|com|sushi|pho|nem|oc|bun cha|mi quang)\b/i;
+  const DAY_COUNT_RE = /(?:(\d+)\s*(?:ngày|ngay|đêm|dem|n\b)|(\d+)\s*n\s*\d+\s*[đd])/i;
+  const specificFoodDrinkCitySuffix = /\b(?:ca phe|bun|mi|banh|ga|lau|nuong|chao|che|tra|xoi|com|sushi|(?:pho(?!\s*co\b))|nem|oc|bun cha|mi quang)\b/i;
 
   for (const city of CITY_ALIASES) {
     const matchesAlias = city.aliases.some((alias) => {
       const normalizedAlias = normalized(alias);
-      if (specificFoodDrinkCitySuffix.test(text) && text.includes(normalizedAlias)) {
+      if (!text.includes(normalizedAlias)) return false;
+
+      if (specificFoodDrinkCitySuffix.test(text)) {
         const beforeCity = text.slice(0, text.indexOf(normalizedAlias));
         const afterCity = text.slice(text.indexOf(normalizedAlias) + normalizedAlias.length);
         const cityUsedAsDishOrigin =
-          specificFoodDrinkCitySuffix.test(beforeCity) &&
+          specificFoodDrinkCitySuffix.test(beforeCity.slice(-20)) &&
           !/(?:\s(?:o|tai|gan|near|at)\s)/.test(`${beforeCity.slice(-20)} ${normalizedAlias} ${afterCity.slice(0, 20)}`);
         if (cityUsedAsDishOrigin) return false;
       }
+
+      // Có số ngày chuyến đi (VD: "Đà Lạt 3 ngày 2 đêm", "Phú Quốc 4N3Đ")
+      const hasDayCount = DAY_COUNT_RE.test(text);
+
+      // Tên thành phố nằm ở đầu câu lệnh (VD: "Đà Lạt 3 ngày...", "Hà Nội 2N1Đ...")
+      const isStartOfSentence = new RegExp(`(?:^|[.,!?;\\n])\\s*${normalizedAlias}\\b`).test(text);
 
       const hasTravelContext = explicitTravelContext.some((ctx) =>
         text.includes(ctx) && text.includes(normalizedAlias)
@@ -116,7 +215,7 @@ export function cityFromMessage(message: string): string | null {
 
       const hasExplicitCityClue = new RegExp(`(?:${explicitTravelContext.join("|")})[\\s\\S]{0,25}${normalizedAlias}\\b|${normalizedAlias}[\\s\\S]{0,25}(?:${explicitTravelContext.join("|")})`).test(text);
 
-      return hasTravelContext || hasExplicitCityClue;
+      return hasDayCount || isStartOfSentence || hasTravelContext || hasExplicitCityClue;
     });
 
     if (matchesAlias) return city.canonical;
@@ -273,8 +372,8 @@ function asksToRepeatNightMarketEveryEvening(text: string): boolean {
 export function extractBudgetVnd(message: string, people: number = 1): { targetBudgetVnd: number | null; budgetLevel: "low" | "medium" | "high" } {
   const norm = normalized(message);
 
-  const isPerPerson = /(?:\/|\bmỗi\s*|\bmoi\s*|\b1\s*|\bmot\s*)(?:người|nguoi|pax|đứa|dua|bạn|ban|khách|khach)/i.test(norm) ||
-                      /(?:người|nguoi|pax|đứa|dua)\s*(?:khoảng|tầm|tam|tam khoang)?\s*\d+/i.test(norm);
+  const isPerPerson = /(?:\/|\bmỗi\s*|\bmoi\s*|\b1\s*|\bmot\s*|\bcho\s*mỗi\s*|\bcho\s*moi\s*)(?:người|nguoi|pax|đứa|dua|bạn|ban|khách|khach)\b/i.test(norm) ||
+                      /(?:mỗi\s*người|moi\s*nguoi|tren\s*dau\s*nguoi|trên\s*đầu\s*người)/i.test(norm);
 
   // 1. Nhóm triệu (triệu, tr, m, củ, cu)
   const millionMatch = norm.match(/(?:ngan sach|kinh phi|chi phi|tam|khoang|duoi|toi da|budget|het)?\s*(\d+(?:[.,]\d+)?)\s*(?:trieu|tr\b|m\b|cu\b)/i);
@@ -325,174 +424,78 @@ export function extractBudgetVnd(message: string, people: number = 1): { targetB
   return { targetBudgetVnd: null, budgetLevel: "medium" };
 }
 
-export async function extractIntent(message: string): Promise<ExtractedIntent> {
-  const prompt = `Trích xuất JSON intent du lịch từ câu nói của người dùng. CHỈ lấy thông tin CÓ THẬT TRONG CÂU.
-
-QUY TẮC BÓC TÁCH:
-1. interests (SỞ THÍCH TRỌNG TÂM - CỰC KỲ QUAN TRỌNG):
-   - Bắt buộc trích xuất mọi sở thích cá nhân, gu du lịch hoặc hoạt động mong muốn:
-     + "thích cà phê và thiên nhiên" -> interests: ["cà phê", "thiên nhiên"].
-     + "thích ẩm thực, ăn vặt" -> interests: ["ẩm thực", "ăn vặt"].
-     + "thích check-in, chụp ảnh" -> interests: ["check-in"].
-     + "thích văn hóa, lịch sử" -> interests: ["văn hóa", "lịch sử"].
-     + "thích chill, yên bình" -> interests: ["chill"].
-   - Nếu có nhắc đến cà phê, ăn uống chung -> đưa vào interests VÀ mealPreferences.general.
-   - Nếu có nhắc đến thiên nhiên, ngắm cảnh -> đưa vào interests VÀ activityPreferences.general.
-
-2. vibe (Phong cách chuyến đi):
-   - Tự động suy luận vibe phù hợp từ interests:
-     + Thích cà phê & thiên nhiên -> vibe: "cà phê & thiên nhiên"
-     + Thích cà phê/chill -> vibe: "chill & cà phê"
-     + Thích thiên nhiên/đồi núi -> vibe: "thiên nhiên & khám phá"
-     + Thích ẩm thực -> vibe: "ẩm thực trải nghiệm"
-     + Thích văn hóa/lịch sử -> vibe: "văn hóa & lịch sử"
-     + Thích check-in -> vibe: "check-in & chụp ảnh"
-     + Mặc định: "tổng hợp"
-
-3. mealPreferences:
-   - User nói "ăn lẩu nướng TỐI" → dinner: ["lẩu", "nướng"]. Bữa khác để [].
-   - User nói "trưa ăn cơm niêu" → lunch: ["cơm niêu"].
-   - User nói "sáng ăn bánh mì xíu mại" → breakfast: ["bánh mì xíu mại"].
-   - User nói "thích ăn vặt", "thích cà phê", "thích ẩm thực" (không chỉ định bữa) → general: ["ăn vặt", "cà phê"].
-
-4. activityPreferences (Hoạt động theo khung giờ cụ thể hoặc chung):
-   - evening: ["chợ đêm"] (khi nói "tối đi chợ đêm").
-   - morning: ["săn mây"] (khi nói "sáng sớm săn mây").
-   - afternoon: ["ngắm hoàng hôn"] (khi nói "chiều ngắm hoàng hôn").
-   - general: ["thiên nhiên", "cà phê ngắm cảnh"] (sở thích hoạt động chung).
-
-5. mustVisitPlaces (Địa điểm chỉ đích danh):
-   - Bất kỳ địa điểm cụ thể nào được user nêu tên: "chợ đêm", "Langbiang", "Dinh Bảo Đại", "Vườn hoa Đà Lạt"...
-
-6. spatialConstraints (Ràng buộc vị trí / Neo địa lý):
-   - "tìm khách sạn gần chợ đêm" / "khách sạn trung tâm" → hotelNear: "chợ đêm".
-   - "ăn trưa gần hồ xuân hương" → diningNear: "hồ xuân hương".
-   - CHỈ tạo diningLocation khi có giới từ vị trí: "uống cà phê trứng ở Hà Nội" → diningLocation: "Hà Nội".
-5. vibe: Phong cách chuyến đi. CHỈ trích xuất nếu user nói rõ ("chill", "khám phá", "phượt", "nghỉ dưỡng"). Mặc định: "tổng hợp".
-6. people: Số người.
-   - "2 vc", "vợ chồng", "cặp đôi", "2 đứa" → 2.
-   - "gia đình" (không nói số) → 4.
-   - "cho t", "cho tôi", "cho mình", "1 mình", "solo" → 1.
-7. targetBudgetVnd: Con số ngân sách thực tế bằng VND (số nguyên).
-   - "5 củ", "5tr", "5 triệu" → 5000000.
-   - "4.5tr" → 4500000.
-   - "2tr/người" cho 2 người → 4000000.
-   - Nếu không có số tiền cụ thể → null.
-8. negativePreferences & dietaryRestrictions:
-   - "không ăn chay" → dietaryRestrictions: ["không ăn chay"], negativePreferences: ["chay"].
-   - "không đi bar", "tránh pub" → negativePreferences: ["bar", "pub"].
-   - "không leo núi" → negativePreferences: ["leo núi", "trekking"].
-
-VÍ DỤ MẪU (FEW-SHOT):
-Ví dụ 1: "2 vc mình đi đà lạt 3n2đ tầm 5 củ, thích cafe chill săn mây, k ăn cay"
-→ {
-  "city": "Đà Lạt", "days": 3, "people": 2, "budget": "medium", "targetBudgetVnd": 5000000,
-  "interests": ["cà phê", "săn mây"], "mustVisitPlaces": [],
-  "dietaryRestrictions": ["không ăn cay"], "negativePreferences": ["cay"],
-  "mealPreferences": { "breakfast": [], "lunch": [], "dinner": [], "general": [] },
-  "activityPreferences": { "morning": ["săn mây"], "afternoon": [], "evening": [], "general": ["cà phê"] },
-  "spatialConstraints": { "hotelNear": null, "accommodationLocation": null, "diningLocation": null, "diningNear": null, "activityNear": null },
-  "vibe": "chill"
+export interface LLMIntentWithEvidence {
+  city: string | null;
+  days: number | null;
+  people: number | null;
+  budget: "low" | "medium" | "high" | null;
+  targetBudgetVnd: number | null;
+  interests: string[];
+  mustVisitPlaces: string[];
+  dietaryRestrictions: string[];
+  negativePreferences: string[];
+  mealPreferences: {
+    breakfast: string[];
+    lunch: string[];
+    dinner: string[];
+    general: string[];
+  };
+  activityPreferences: {
+    morning: string[];
+    afternoon: string[];
+    evening: string[];
+    general: string[];
+  };
+  spatialConstraints: {
+    hotelNear: string | null;
+    accommodationLocation: string | null;
+    diningLocation: string | null;
+    diningNear: string | null;
+    activityNear: string | null;
+  };
+  vibe: string | null;
+  evidence?: {
+    city?: string | null;
+    days?: string | null;
+    people?: string | null;
+    budget?: string | null;
+    dietary?: string[];
+    negatives?: string[];
+    mustVisit?: string[];
+  };
+  ambiguities?: Array<{
+    field: string;
+    issue: string;
+    clarificationQuestion: string;
+    suggestedOptions?: string[];
+  }>;
 }
 
-Ví dụ 2: "Phú Quốc 4 ngày gia đình 4 người, ngân sách 12tr, thích tắm biển Bãi Sao và ăn hải sản, không đi bar club"
-→ {
-  "city": "Phú Quốc", "days": 4, "people": 4, "budget": "medium", "targetBudgetVnd": 12000000,
-  "interests": ["tắm biển", "hải sản"], "mustVisitPlaces": ["Bãi Sao"],
-  "dietaryRestrictions": [], "negativePreferences": ["bar", "club", "vũ trường"],
-  "mealPreferences": { "breakfast": [], "lunch": [], "dinner": ["hải sản"], "general": [] },
-  "activityPreferences": { "morning": [], "afternoon": ["tắm biển"], "evening": [], "general": [] },
-  "spatialConstraints": { "hotelNear": null, "accommodationLocation": null, "diningLocation": null, "diningNear": null, "activityNear": null },
-  "vibe": "nghỉ dưỡng"
+/**
+ * Kiểm tra xem chuỗi bằng chứng (evidence) trích xuất bởi LLM có thực sự nằm trong câu user không.
+ */
+export function isEvidenceInMessage(evidence: string | null | undefined, message: string): boolean {
+  if (!evidence || typeof evidence !== "string" || !evidence.trim()) return false;
+  const normEv = normalized(evidence.trim());
+  const normMsg = normalized(message);
+  return normMsg.includes(normEv);
 }
 
-Câu người dùng: "${message}"
-
-{
-  "city": "tên thành phố",
-  "days": 1,
-  "people": 1,
-  "budget": "low|medium|high",
-  "targetBudgetVnd": null,
-  "interests": [],
-  "mustVisitPlaces": [],
-  "dietaryRestrictions": [],
-  "negativePreferences": [],
-  "mealPreferences": { "breakfast": [], "lunch": [], "dinner": [], "general": [] },
-  "activityPreferences": { "morning": [], "afternoon": [], "evening": [], "general": [] },
-  "spatialConstraints": { "hotelNear": null, "accommodationLocation": null, "diningLocation": null, "diningNear": null, "activityNear": null },
-  "vibe": "tổng hợp"
-}`;
-
-  let raw: any = {};
-  try {
-    raw = await callLLMForJSON(prompt, { maxTokens: 1200, temperature: 0.1 });
-  } catch (e: any) {
-    console.error(`❌ [IntentAgent] LLM không phản hồi (${e?.message}) → Dùng smart fallback`);
-  }
-
-  // Heuristic rule-based fallback nếu LLM không phản hồi / offline
-  if (!raw || Object.keys(raw).length === 0) {
-    const lower = message.toLowerCase();
-
-    // Phát hiện số ngày (VD: "2 ngày", "3n2đ", "2n1d", "1-2 ngày")
-    let days = 1;
-    const shorthandDayMatch = lower.match(/(?:(\d+)\s*(?:ngày|ngay|đêm|dem|n\b)|(\d+)\s*n\s*\d+\s*[đd])/i);
-    if (shorthandDayMatch) {
-      days = parseInt(shorthandDayMatch[1] || shorthandDayMatch[2], 10);
-    } else if (lower.includes("1-2 ngày") || lower.includes("1 - 2 ngày") || lower.includes("1 đến 2 ngày")) {
-      days = 2;
-    }
-
-    // Phát hiện số người (VD: "4 đứa", "2 người", "2 vc", "cặp đôi", "gia đình")
-    let people = 2;
-    const peopleMatch = lower.match(/(\d+)\s*(?:người|nguoi|đứa|dua|bạn|ban|pax)/);
-    if (peopleMatch) {
-      people = parseInt(peopleMatch[1], 10);
-    } else if (lower.includes("2 vc") || lower.includes("vợ chồng") || lower.includes("cặp đôi") || lower.includes("người yêu")) {
-      people = 2;
-    } else if (lower.includes("gia đình")) {
-      people = 4;
-    } else if (/\b(t|tao|tôi|mình|solo|1 mình)\b/.test(lower)) {
-      people = 1;
-    }
-
-    // Bóc tách ngân sách
-    const parsedBudget = extractBudgetVnd(message, people);
-
-    // Phát hiện điểm chỉ định & neo địa lý
-    const mustVisit: string[] = [];
-    const eveningActs: string[] = [];
-    let hotelNear: string | null = null;
-    if (lower.includes("trung tam") || lower.includes("trung tâm")) {
-      hotelNear = "trung tâm";
-    } else if (lower.includes("pho co") || lower.includes("phố cổ")) {
-      hotelNear = "phố cổ";
-    } else if (mentionsNightMarket(message)) {
-      if (asksForHotelNearNightMarket(message)) hotelNear = "chợ đêm";
-      if (explicitlyRequestsNightMarketVisit(message)) mustVisit.push("chợ đêm");
-      if (asksToRepeatNightMarketEveryEvening(message)) eveningActs.push("chợ đêm");
-    }
-
-    // Phát hiện món ăn
-    const dinners: string[] = [];
-    if (lower.includes("lẩu") || lower.includes("lau")) dinners.push("lẩu");
-    if (lower.includes("nướng") || lower.includes("nuong")) dinners.push("nướng");
-
-    raw = {
-      city: cityFromMessage(message) || "Đà Lạt",
-      days,
-      people,
-      budget: parsedBudget.budgetLevel,
-      targetBudgetVnd: parsedBudget.targetBudgetVnd,
-      interests: [...mustVisit],
-      mustVisitPlaces: mustVisit,
-      mealPreferences: { breakfast: [], lunch: [], dinner: dinners, general: [] },
-      activityPreferences: { morning: [], afternoon: [], evening: eveningActs, general: [] },
-      spatialConstraints: { hotelNear, diningNear: null, activityNear: null },
-      vibe: "tổng hợp",
-    };
-  }
+/**
+ * Hardcore Backend Validator & Harmonizer:
+ * LLM quyết định người dùng muốn gì (NLU), Backend kiểm tra các ràng buộc thực tế và dữ liệu:
+ * 1. Kiểm tra biên: days (1-14), people (>= 1), targetBudgetVnd.
+ * 2. Xác minh evidence: trích dẫn có thực sự nằm trong câu không.
+ * 3. Chuẩn hóa tên thành phố theo Canonical Database.
+ * 4. Đối chiếu cảnh báo với các pattern số chặt chẽ (không âm thầm nuốt lỗi).
+ * 5. Giữ trọn vẹn negativePreferences & dietaryRestrictions của LLM và loại bỏ mâu thuẫn.
+ */
+export function validateAndHarmonizeIntent(
+  raw: any,
+  message: string,
+  isDegraded: boolean = false
+): ExtractedIntent {
+  const normMsg = normalized(message);
 
   const parseArr = (val: any): string[] =>
     Array.isArray(val)
@@ -502,325 +505,395 @@ Câu người dùng: "${message}"
           .filter((v: string) => v.length > 0)
       : [];
 
-  const rawMeals =
-    typeof raw.mealPreferences === "object" && raw.mealPreferences
-      ? raw.mealPreferences
-      : {};
+  const rawMeals = typeof raw?.mealPreferences === "object" && raw?.mealPreferences ? raw.mealPreferences : {};
+  const rawActs = typeof raw?.activityPreferences === "object" && raw?.activityPreferences ? raw.activityPreferences : {};
+  const rawSpatial = typeof raw?.spatialConstraints === "object" && raw?.spatialConstraints ? raw.spatialConstraints : {};
+  const rawEvidence = typeof raw?.evidence === "object" && raw?.evidence ? raw.evidence : {};
+  const rawAmbiguities = Array.isArray(raw?.ambiguities) ? raw.ambiguities : [];
 
-  const rawActs =
-    typeof raw.activityPreferences === "object" && raw.activityPreferences
-      ? raw.activityPreferences
-      : {};
+  // --- 1. City Resolution & Canonicalization ---
+  let canonicalCity: string = "Đà Lạt";
+  const rawCity = typeof raw?.city === "string" ? raw.city.trim() : "";
+  const cityClue = cityFromMessage(message);
 
-  const rawSpatial =
-    typeof raw.spatialConstraints === "object" && raw.spatialConstraints
-      ? raw.spatialConstraints
-      : {};
+  if (rawCity) {
+    const rawCityNorm = normalized(rawCity);
+    const matchAlias = CITY_ALIASES.find((c) =>
+      c.aliases.some((a) => normalized(a) === rawCityNorm || rawCityNorm.includes(normalized(a)))
+    );
+    if (matchAlias) {
+      canonicalCity = matchAlias.canonical;
+    } else {
+      const matchOther = KNOWN_OTHER_DESTINATIONS.find((c) =>
+        c.aliases.some((a) => normalized(a) === rawCityNorm || rawCityNorm.includes(normalized(a)))
+      );
+      canonicalCity = matchOther ? matchOther.canonical : (cityClue || rawCity);
+    }
+  } else if (cityClue) {
+    canonicalCity = cityClue;
+  }
 
-  // Normalize vibe — default to "tổng hợp" (neutral)
-  const vibe = (typeof raw.vibe === "string" && raw.vibe ? raw.vibe : "tổng hợp")
-    .trim()
-    .toLowerCase();
+  // --- 2. Days Resolution ---
+  let resolvedDays = 1;
+  if (typeof raw?.days === "number" && raw.days > 0) {
+    resolvedDays = Math.max(1, Math.min(Math.round(raw.days), 14));
+  }
+  // Cross-check: Nếu tin nhắn có pattern số ngày rõ ràng mà LLM trả về lệch và không có evidence
+  const shorthandDayMatch = normMsg.match(/(?:(\d+)\s*(?:ngay|ngày|dem|đêm|n\b)|(\d+)\s*n\s*\d+\s*[đd])/i);
+  if (shorthandDayMatch) {
+    const regexDays = parseInt(shorthandDayMatch[1] || shorthandDayMatch[2], 10);
+    if (regexDays > 0 && regexDays <= 14) {
+      if (!isEvidenceInMessage(rawEvidence.days, message) || resolvedDays === 1) {
+        resolvedDays = regexDays;
+      }
+    }
+  }
 
-  // Normalize interests: remove vibe duplicates
-  let interests = parseArr(raw.interests);
-  interests = interests.filter((i) => i.toLowerCase() !== vibe);
+  // --- 3. People Resolution ---
+  let resolvedPeople = 2; // Mặc định 2 người nếu không nói rõ
+  if (typeof raw?.people === "number" && raw.people > 0) {
+    resolvedPeople = Math.max(1, Math.round(raw.people));
+  }
+  // Cross-check đối chiếu
+  const explicitPeopleMatch = normMsg.match(/(\d+)\s*(?:nguoi|nguời|dua|đứa|ban|bạn|pax|khach|khách)/);
+  if (explicitPeopleMatch) {
+    const count = parseInt(explicitPeopleMatch[1], 10);
+    if (count > 0 && count <= 50) {
+      resolvedPeople = count;
+    }
+  } else if (
+    normMsg.includes("2 vc") ||
+    normMsg.includes("vợ chồng") ||
+    normMsg.includes("vo chong") ||
+    normMsg.includes("cặp đôi") ||
+    normMsg.includes("cap doi") ||
+    normMsg.includes("người yêu") ||
+    normMsg.includes("nguoi yeu")
+  ) {
+    resolvedPeople = 2;
+  } else if (normMsg.includes("gia đình") || normMsg.includes("gia dinh")) {
+    if (!explicitPeopleMatch && (!raw?.people || raw.people === 1)) {
+      resolvedPeople = 4;
+    }
+  } else if (/\b(solo|1 minh|mot minh|độc hành|doc hanh)\b/.test(normMsg)) {
+    resolvedPeople = 1;
+  }
 
-  const hotelNearNightMarket = asksForHotelNearNightMarket(message);
-  const hotelCity = hotelCityFromMessage(message);
-  const diningCity = diningCityFromMessage(message);
-  const requestedEggCoffee = normalized(message).includes("ca phe trung");
-  const requestedNightMarketVisit = explicitlyRequestsNightMarketVisit(message);
-  const repeatNightMarketEveryEvening = asksToRepeatNightMarketEveryEvening(message);
-  const isNightMarket = (value: string) => normalized(value).includes("cho dem");
+  // --- 4. Budget Resolution ---
+  const autoBudget = extractBudgetVnd(message, resolvedPeople);
+  let resolvedTargetBudgetVnd: number | null = null;
+  const isPerPersonPhrase = /(?:\/|\bmỗi\s*|\bmoi\s*|\b1\s*|\bmot\s*|\bcho\s*mỗi\s*|\bcho\s*moi\s*)(?:người|nguoi|pax|đứa|dua|bạn|ban|khách|khach)\b/i.test(normMsg) ||
+                            /(?:mỗi\s*người|moi\s*nguoi|tren\s*dau\s*nguoi|trên\s*đầu\s*người)/i.test(normMsg);
 
-  // Do not let an LLM turn a proximity phrase into a visit requirement. The
-  // deterministic message parser is the authority for this ambiguous phrase.
-  let mustVisitPlaces = parseArr(raw.mustVisitPlaces);
-  let eveningPreferences = parseArr(rawActs.evening);
-  const breakfastPreferences = parseArr(rawMeals.breakfast);
-  const tripCityName = cityFromMessage(message) || (typeof raw.city === "string" && raw.city ? raw.city.trim() : "Đà Lạt");
+  if (typeof raw?.targetBudgetVnd === "number" && raw.targetBudgetVnd > 0) {
+    let baseVal = Math.round(raw.targetBudgetVnd);
+    // Nếu tin nhắn có cụm /người rõ ràng mà số LLM trả về nhỏ (tương ứng giá 1 người), nhân với resolvedPeople
+    if (isPerPersonPhrase && resolvedPeople > 1 && autoBudget.targetBudgetVnd && autoBudget.targetBudgetVnd === baseVal * resolvedPeople) {
+      resolvedTargetBudgetVnd = autoBudget.targetBudgetVnd;
+    } else if (isPerPersonPhrase && resolvedPeople > 1 && autoBudget.targetBudgetVnd && baseVal === autoBudget.targetBudgetVnd / resolvedPeople) {
+      resolvedTargetBudgetVnd = autoBudget.targetBudgetVnd;
+    } else {
+      resolvedTargetBudgetVnd = baseVal;
+    }
+  } else if (autoBudget.targetBudgetVnd) {
+    resolvedTargetBudgetVnd = autoBudget.targetBudgetVnd;
+  }
 
-  // Lọc sạch mustVisitPlaces: Tuyệt đối không để tên thành phố khác (như Hà Nội, Đà Nẵng) hoặc tên món ăn/thức uống bị nhầm thành điểm tham quan
+  let resolvedBudget: "low" | "medium" | "high" = autoBudget.budgetLevel;
+  if (["low", "medium", "high"].includes(raw?.budget)) {
+    resolvedBudget = raw.budget;
+  }
+
+  // --- 5. Dietary & Negative Preferences (LLM-Led + Defense-in-Depth) ---
+  const dietaryRestrictions = new Set<string>(parseArr(raw?.dietaryRestrictions));
+  const negativePreferences = new Set<string>(parseArr(raw?.negativePreferences));
+
+  // Kiểm tra an toàn: Bổ sung nếu câu có từ ngữ cấm hiển nhiên mà LLM bỏ sót
+  if (/(?:khong|ko|k)\s*an\s*chay|(?:khong|ko|k)\s*chay|dung\s*an\s*chay/.test(normMsg)) {
+    dietaryRestrictions.add("không ăn chay");
+    negativePreferences.add("chay");
+    negativePreferences.add("quán chay");
+  }
+  if (/(?:khong|ko|k)\s*an\s*hai\s*san|(?:di\s*ung|khong|ko)\s*hai\s*san/.test(normMsg)) {
+    dietaryRestrictions.add("không ăn hải sản");
+    negativePreferences.add("hải sản");
+  }
+  if (/(?:khong|ko|k)\s*an\s*cay|khong\s*cay/.test(normMsg)) {
+    dietaryRestrictions.add("không ăn cay");
+    negativePreferences.add("cay");
+  }
+  if (/(?:khong|ko|k|tranh)\s*(?:di\s*)?(?:bar|pub|club|vu truong)/.test(normMsg)) {
+    negativePreferences.add("bar");
+    negativePreferences.add("pub");
+    negativePreferences.add("club");
+    negativePreferences.add("vũ trường");
+  }
+  if (/(?:khong|ko|k|tranh)\s*(?:leo\s*nui|trekking|leo\s*treo)/.test(normMsg)) {
+    negativePreferences.add("trekking");
+    negativePreferences.add("leo núi");
+  }
+
+  const negArr = Array.from(negativePreferences);
+  const isNegativeMatch = (term: string) =>
+    negArr.some((neg) => {
+      const nNeg = normalized(neg);
+      const nTerm = normalized(term);
+      return nTerm === nNeg || nTerm.includes(nNeg);
+    });
+
+  // --- 6. Interests & Must-Visit Places ---
+  let interests = parseArr(raw?.interests).filter((i) => !isNegativeMatch(i));
+  let mustVisitPlaces = parseArr(raw?.mustVisitPlaces).filter((p) => !isNegativeMatch(p));
+
+  // Tránh để tên thành phố khác hoặc tên món ăn bị nhầm thành mustVisitPlaces
   const otherCityNames = CITY_ALIASES.map((c) => normalized(c.canonical));
   mustVisitPlaces = mustVisitPlaces.filter((place) => {
     const pNorm = normalized(place);
-    if (otherCityNames.some((c) => c === pNorm && c !== normalized(tripCityName))) {
-      return false; // Bỏ các thành phố khác
-    }
-    if (
-      pNorm.includes("ca phe") ||
-      pNorm.includes("trung") ||
-      pNorm.includes("bun") ||
-      pNorm.includes("pho") ||
-      pNorm.includes("nuong") ||
-      pNorm.includes("lau") ||
-      pNorm.includes("banh") ||
-      pNorm.includes("an vat")
-    ) {
-      return false; // Bỏ các tên món ăn/đồ uống
+    if (otherCityNames.some((c) => c === pNorm && c !== normalized(canonicalCity))) {
+      return false;
     }
     return true;
   });
 
-  if (requestedEggCoffee && !breakfastPreferences.some((preference) => normalized(preference).includes("ca phe trung"))) {
-    // A named/specific drink must not be silently replaced by an unrelated cafe.
-    breakfastPreferences.push("cà phê trứng");
-  }
-  if (hotelNearNightMarket && !requestedNightMarketVisit) {
-    mustVisitPlaces = mustVisitPlaces.filter((place) => !isNightMarket(place));
-    eveningPreferences = eveningPreferences.filter((place) => !isNightMarket(place));
-  }
-  if (requestedNightMarketVisit && !mustVisitPlaces.some(isNightMarket)) {
-    mustVisitPlaces.push("chợ đêm");
-  }
-  if (repeatNightMarketEveryEvening && !eveningPreferences.some(isNightMarket)) {
-    eveningPreferences.push("chợ đêm");
-  }
-
-  const normMsg = normalized(message);
-
-  // 1. Số người thông minh (People Resolution)
-  let resolvedPeople = 1; // Mặc định khách đi solo/cá nhân là 1 người
-  const explicitPeopleMatch = normMsg.match(/(\d+)\s*(?:nguoi|dua|ban|pax|khach)/);
-  if (explicitPeopleMatch) {
-    resolvedPeople = Math.max(1, parseInt(explicitPeopleMatch[1], 10));
-  } else if (
-    normMsg.includes("2 dua") ||
-    normMsg.includes("hai dua") ||
-    normMsg.includes("2 nguoi") ||
-    normMsg.includes("hai nguoi") ||
-    normMsg.includes("2 vc") ||
-    normMsg.includes("hai vc") ||
-    normMsg.includes("cap doi") ||
-    normMsg.includes("vo chong") ||
-    normMsg.includes("nguoi yeu")
-  ) {
-    resolvedPeople = 2;
-  } else if (normMsg.includes("gia dinh")) {
-    resolvedPeople = 4;
-  } else if (typeof raw.people === "number" && raw.people > 0) {
-    // Chỉ ép về 1 nếu có đại từ xưng hô solo thực sự và không có dấu hiệu đi cùng người khác
-    const isExplicitSolo =
-      /\b(t|tao|toi|to|em|solo|1 minh|mot minh|doc hanh)\b/.test(normMsg) &&
-      !normMsg.includes("2") &&
-      !normMsg.includes("3") &&
-      !normMsg.includes("4") &&
-      !normMsg.includes("chung");
-    resolvedPeople = isExplicitSolo ? 1 : raw.people;
-  }
-
-  // 2. Ràng buộc phủ định & Chế độ ăn uống (Negative Constraints & Dietary Restrictions)
-  const dietaryRestrictions: string[] = [];
-  const negativePreferences: string[] = [];
-
-  // Ràng buộc: KHÔNG ĂN CHAY
-  if (
-    normMsg.includes("khong an chay") ||
-    normMsg.includes("ko an chay") ||
-    normMsg.includes("k an chay") ||
-    normMsg.includes("khong chay") ||
-    normMsg.includes("ko chay") ||
-    normMsg.includes("k chay") ||
-    normMsg.includes("dung cho quan chay") ||
-    normMsg.includes("dung an chay") ||
-    normMsg.includes("khong thich chay") ||
-    normMsg.includes("khong thich an chay")
-  ) {
-    dietaryRestrictions.push("không ăn chay");
-    negativePreferences.push("chay", "vegetarian", "vegan");
-  }
-
-  // Ràng buộc: KHÔNG ĂN HẢI SẢN
-  if (
-    normMsg.includes("khong an hai san") ||
-    normMsg.includes("ko an hai san") ||
-    normMsg.includes("k an hai san") ||
-    normMsg.includes("di ung hai san") ||
-    normMsg.includes("khong hai san") ||
-    normMsg.includes("ko hai san")
-  ) {
-    dietaryRestrictions.push("không ăn hải sản");
-    negativePreferences.push("hải sản", "hai san", "seafood");
-  }
-
-  // Ràng buộc: KHÔNG ĂN CAY
-  if (normMsg.includes("khong an cay") || normMsg.includes("ko an cay") || normMsg.includes("khong cay")) {
-    dietaryRestrictions.push("không ăn cay");
-    negativePreferences.push("cay", "spicy");
-  }
-
-  // Ràng buộc: KHÔNG ĐI BAR, PUB, VŨ TRƯỜNG
-  if (
-    normMsg.includes("khong di bar") ||
-    normMsg.includes("ko bar") ||
-    normMsg.includes("k bar") ||
-    normMsg.includes("tranh bar") ||
-    normMsg.includes("khong pub") ||
-    normMsg.includes("ko pub") ||
-    normMsg.includes("khong vu truong") ||
-    normMsg.includes("khong club") ||
-    normMsg.includes("ko club")
-  ) {
-    negativePreferences.push("bar", "pub", "club", "vũ trường", "nightlife");
-  }
-
-  // Ràng buộc: KHÔNG LEO NÚI, TREKKING VẬN ĐỘNG NẶNG
-  if (
-    normMsg.includes("khong leo nui") ||
-    normMsg.includes("tranh leo nui") ||
-    normMsg.includes("khong leo treo") ||
-    normMsg.includes("khong trekking") ||
-    normMsg.includes("khong di bo nhieu") ||
-    normMsg.includes("tranh leo treo")
-  ) {
-    negativePreferences.push("trekking", "leo núi", "leo trèo");
-  }
-
-  // Làm sạch triệt để: Nếu user cấm gì, TUYỆT ĐỐI KHÔNG để lọt vào danh mục sở thích hay món ăn!
-  let cleanBreakfast = parseArr(rawMeals.breakfast);
-  let cleanLunch = parseArr(rawMeals.lunch);
-  let cleanDinner = parseArr(rawMeals.dinner);
-  let cleanGeneral = parseArr(rawMeals.general || rawMeals.any);
-  let cleanActsGeneral = parseArr(rawActs.general);
-
-  // === Deterministic Keyword Harvester (Bảo đảm không bao giờ sót sở thích) ===
-  const detectedInterests = new Set<string>(interests);
-
-  if (normMsg.includes("ca phe") || normMsg.includes("cafe") || normMsg.includes("coffee")) {
-    detectedInterests.add("cà phê");
-    if (!cleanGeneral.some((m) => m.toLowerCase().includes("cà phê") || m.toLowerCase().includes("cafe"))) {
-      cleanGeneral.push("cà phê");
+  // Chợ đêm
+  if (mentionsNightMarket(message)) {
+    if (explicitlyRequestsNightMarketVisit(message) && !mustVisitPlaces.some((p) => normalized(p).includes("cho dem"))) {
+      mustVisitPlaces.push("chợ đêm");
     }
   }
-  if (
-    normMsg.includes("thien nhien") ||
-    normMsg.includes("rung thong") ||
-    normMsg.includes("san may") ||
-    normMsg.includes("doi nui") ||
-    normMsg.includes("thac") ||
-    normMsg.includes("suoi")
-  ) {
-    detectedInterests.add("thiên nhiên");
-    if (!cleanActsGeneral.some((a) => a.toLowerCase().includes("thiên nhiên"))) {
-      cleanActsGeneral.push("thiên nhiên");
-    }
-  }
-  if (normMsg.includes("am thuc") || normMsg.includes("an uong") || normMsg.includes("an vat") || normMsg.includes("dac san")) {
-    detectedInterests.add("ẩm thực");
-    if (!cleanGeneral.some((m) => m.toLowerCase().includes("ẩm thực") || m.toLowerCase().includes("ăn vặt"))) {
-      cleanGeneral.push("ẩm thực");
-    }
-  }
-  if (normMsg.includes("check-in") || normMsg.includes("checkin") || normMsg.includes("song ao") || normMsg.includes("chup anh") || normMsg.includes("chup hinh")) {
-    detectedInterests.add("check-in");
-    if (!cleanActsGeneral.some((a) => a.toLowerCase().includes("check-in"))) {
-      cleanActsGeneral.push("check-in");
-    }
-  }
-  if (normMsg.includes("van hoa") || normMsg.includes("lich su") || normMsg.includes("kien truc") || normMsg.includes("tam linh") || normMsg.includes("chua")) {
-    detectedInterests.add("văn hóa");
-  }
-  if (normMsg.includes("chill") || normMsg.includes("nghi duong") || normMsg.includes("yen tinh") || normMsg.includes("thu thai")) {
-    detectedInterests.add("chill");
-  }
-  if (normMsg.includes("phuot") || normMsg.includes("kham pha") || normMsg.includes("mao hiem")) {
-    detectedInterests.add("khám phá");
+
+  // --- 7. Meal & Activity Preferences ---
+  const cleanBreakfast = parseArr(rawMeals.breakfast).filter((m) => !isNegativeMatch(m));
+  const cleanLunch = parseArr(rawMeals.lunch).filter((m) => !isNegativeMatch(m));
+  const cleanDinner = parseArr(rawMeals.dinner).filter((m) => !isNegativeMatch(m));
+  const cleanGeneralMeals = parseArr(rawMeals.general).filter((m) => !isNegativeMatch(m));
+
+  const cleanMorning = parseArr(rawActs.morning).filter((a) => !isNegativeMatch(a));
+  const cleanAfternoon = parseArr(rawActs.afternoon).filter((a) => !isNegativeMatch(a));
+  let cleanEvening = parseArr(rawActs.evening).filter((a) => !isNegativeMatch(a));
+  const cleanGeneralActs = parseArr(rawActs.general).filter((a) => !isNegativeMatch(a));
+
+  if (asksToRepeatNightMarketEveryEvening(message) && !cleanEvening.some((e) => normalized(e).includes("cho dem"))) {
+    cleanEvening.push("chợ đêm");
   }
 
-  interests = Array.from(detectedInterests);
+  // --- 8. Spatial Constraints ---
+  let hotelNear: string | null = null;
+  if (asksForHotelNearNightMarket(message)) {
+    hotelNear = "chợ đêm";
+  } else if (typeof rawSpatial.hotelNear === "string" && rawSpatial.hotelNear.trim()) {
+    hotelNear = rawSpatial.hotelNear.trim();
+  } else if (normMsg.includes("trung tam") || normMsg.includes("trung tâm")) {
+    hotelNear = "trung tâm";
+  }
 
-  // Vibe Resolution: Nếu LLM để mặc định "tổng hợp" thì nâng cấp theo sở thích đã nhận diện
-  let resolvedVibe = vibe;
-  if (resolvedVibe === "tổng hợp" || !resolvedVibe) {
+  const accommodationLocation =
+    hotelCityFromMessage(message) ||
+    (typeof rawSpatial.accommodationLocation === "string" ? rawSpatial.accommodationLocation.trim() : null);
+
+  const diningLocation =
+    diningCityFromMessage(message) ||
+    (typeof rawSpatial.diningLocation === "string" ? rawSpatial.diningLocation.trim() : null);
+
+  // --- 9. Vibe Resolution ---
+  let resolvedVibe = typeof raw?.vibe === "string" && raw.vibe.trim() ? raw.vibe.trim() : "tổng hợp";
+  if (resolvedVibe === "tổng hợp" && interests.length > 0) {
     if (interests.includes("cà phê") && interests.includes("thiên nhiên")) {
       resolvedVibe = "cà phê & thiên nhiên";
     } else if (interests.includes("cà phê") || interests.includes("chill")) {
       resolvedVibe = "chill & cà phê";
-    } else if (interests.includes("thiên nhiên")) {
-      resolvedVibe = "thiên nhiên & khám phá";
     } else if (interests.includes("ẩm thực")) {
       resolvedVibe = "ẩm thực trải nghiệm";
-    } else if (interests.includes("văn hóa")) {
-      resolvedVibe = "văn hóa & lịch sử";
-    } else if (interests.includes("check-in")) {
-      resolvedVibe = "check-in & chụp ảnh";
-    } else if (interests.length > 0) {
+    } else {
       resolvedVibe = interests.slice(0, 2).join(" & ");
     }
   }
 
-  if (negativePreferences.length > 0) {
-    const isNeg = (val: string) => negativePreferences.some((neg) => normalized(val).includes(normalized(neg)));
-    interests = interests.filter((i) => !isNeg(i));
-    mustVisitPlaces = mustVisitPlaces.filter((p) => !isNeg(p));
-    cleanBreakfast = cleanBreakfast.filter((m) => !isNeg(m));
-    cleanLunch = cleanLunch.filter((m) => !isNeg(m));
-    cleanDinner = cleanDinner.filter((m) => !isNeg(m));
-    cleanGeneral = cleanGeneral.filter((m) => !isNeg(m));
-    cleanActsGeneral = cleanActsGeneral.filter((a) => !isNeg(a));
+  // --- 10. Ambiguities & Evidence ---
+  const ambiguities = [...rawAmbiguities];
+  if (!rawCity && !cityClue && !detectAnyCityCandidate(message)) {
+    if (!ambiguities.some((a) => a.field === "city")) {
+      ambiguities.push({
+        field: "city",
+        issue: "Người dùng chưa nói rõ thành phố hoặc điểm đến mong muốn",
+        clarificationQuestion: "Bạn dự định đi du lịch ở thành phố hay điểm đến nào?",
+        suggestedOptions: ["Đà Lạt", "Đà Nẵng", "Nha Trang", "Phú Quốc", "Hà Nội"],
+      });
+    }
   }
-
-  // 3. Phân tích ngân sách (Budget Resolution)
-  const autoBudget = extractBudgetVnd(message, resolvedPeople);
-  let resolvedBudget: "low" | "medium" | "high" = autoBudget.budgetLevel;
-  if (["low", "medium", "high"].includes(raw.budget)) {
-    resolvedBudget = raw.budget;
-  }
-  if (
-    normMsg.includes("thoai mai") ||
-    normMsg.includes("khong gioi han") ||
-    normMsg.includes("tuy thich") ||
-    normMsg.includes("luxury") ||
-    normMsg.includes("sang chanh") ||
-    normMsg.includes("xin")
-  ) {
-    resolvedBudget = "high";
-  } else if (normMsg.includes("sinh vien") || normMsg.includes("tiet kiem") || normMsg.includes("gia re") || normMsg.includes("budget")) {
-    resolvedBudget = "low";
-  }
-
-  const resolvedTargetBudgetVnd =
-    autoBudget.targetBudgetVnd ||
-    (typeof raw.targetBudgetVnd === "number" && raw.targetBudgetVnd > 0 ? Math.round(raw.targetBudgetVnd) : null);
 
   return {
-    city: cityFromMessage(message) || (typeof raw.city === "string" && raw.city ? raw.city.trim() : "Đà Lạt"),
-    days: typeof raw.days === "number" && raw.days > 0 ? Math.min(raw.days, 7) : 1,
+    city: canonicalCity,
+    days: resolvedDays,
     people: resolvedPeople,
     budget: resolvedBudget,
     targetBudgetVnd: resolvedTargetBudgetVnd,
     interests,
     mustVisitPlaces,
-    dietaryRestrictions,
-    negativePreferences,
+    dietaryRestrictions: Array.from(dietaryRestrictions),
+    negativePreferences: negArr,
     mealPreferences: {
-      breakfast: cleanBreakfast.length > 0 ? cleanBreakfast : breakfastPreferences,
+      breakfast: cleanBreakfast,
       lunch: cleanLunch,
       dinner: cleanDinner,
-      general: cleanGeneral,
+      general: cleanGeneralMeals,
     },
     activityPreferences: {
-      morning: parseArr(rawActs.morning),
-      afternoon: parseArr(rawActs.afternoon),
-      evening: eveningPreferences,
-      general: cleanActsGeneral,
+      morning: cleanMorning,
+      afternoon: cleanAfternoon,
+      evening: cleanEvening,
+      general: cleanGeneralActs,
     },
     spatialConstraints: {
-      hotelNear: hotelNearNightMarket
-        ? "chợ đêm"
-        : typeof rawSpatial.hotelNear === "string" ? rawSpatial.hotelNear.trim() : null,
-      accommodationLocation:
-        hotelCity ||
-        (typeof rawSpatial.accommodationLocation === "string"
-          ? rawSpatial.accommodationLocation.trim()
-          : null),
-      diningLocation:
-        diningCity ||
-        (typeof rawSpatial.diningLocation === "string" ? rawSpatial.diningLocation.trim() : null),
+      hotelNear,
+      accommodationLocation,
+      diningLocation,
       diningNear: typeof rawSpatial.diningNear === "string" ? rawSpatial.diningNear.trim() : null,
       activityNear: typeof rawSpatial.activityNear === "string" ? rawSpatial.activityNear.trim() : null,
     },
     vibe: resolvedVibe,
+    evidence: {
+      city: rawEvidence.city && isEvidenceInMessage(rawEvidence.city, message) ? rawEvidence.city : null,
+      days: rawEvidence.days && isEvidenceInMessage(rawEvidence.days, message) ? rawEvidence.days : null,
+      people: rawEvidence.people && isEvidenceInMessage(rawEvidence.people, message) ? rawEvidence.people : null,
+      budget: rawEvidence.budget && isEvidenceInMessage(rawEvidence.budget, message) ? rawEvidence.budget : null,
+      dietary: parseArr(rawEvidence.dietary).filter((d) => isEvidenceInMessage(d, message)),
+      negatives: parseArr(rawEvidence.negatives).filter((n) => isEvidenceInMessage(n, message)),
+      mustVisit: parseArr(rawEvidence.mustVisit).filter((m) => isEvidenceInMessage(m, message)),
+    },
+    ambiguities,
+    isDegraded,
   };
+}
+
+/**
+ * Heuristic Rule-based Fallback khi LLM sập hoặc offline.
+ * Đánh dấu isDegraded: true để minh bạch với hệ thống và người dùng.
+ */
+export function extractIntentFallback(message: string): ExtractedIntent {
+  const normMsg = normalized(message);
+
+  let days = 1;
+  const shorthandDayMatch = normMsg.match(/(?:(\d+)\s*(?:ngay|ngày|dem|đêm|n\b)|(\d+)\s*n\s*\d+\s*[đd])/i);
+  if (shorthandDayMatch) {
+    days = parseInt(shorthandDayMatch[1] || shorthandDayMatch[2], 10);
+  }
+
+  let people = 2;
+  const peopleMatch = normMsg.match(/(\d+)\s*(?:nguoi|nguời|dua|đứa|ban|bạn|pax|khach|khách)/);
+  if (peopleMatch) {
+    people = parseInt(peopleMatch[1], 10);
+  } else if (normMsg.includes("2 vc") || normMsg.includes("vợ chồng") || normMsg.includes("cặp đôi")) {
+    people = 2;
+  } else if (normMsg.includes("gia đình") || normMsg.includes("gia dinh")) {
+    people = 4;
+  } else if (/\b(solo|1 minh|mot minh|độc hành)\b/.test(normMsg)) {
+    people = 1;
+  }
+
+  const parsedBudget = extractBudgetVnd(message, people);
+  const city = cityFromMessage(message);
+
+  const rawFallback = {
+    city: city || null,
+    days,
+    people,
+    budget: parsedBudget.budgetLevel,
+    targetBudgetVnd: parsedBudget.targetBudgetVnd,
+    interests: [],
+    mustVisitPlaces: [],
+    dietaryRestrictions: [],
+    negativePreferences: [],
+    mealPreferences: { breakfast: [], lunch: [], dinner: [], general: [] },
+    activityPreferences: { morning: [], afternoon: [], evening: [], general: [] },
+    spatialConstraints: { hotelNear: null, diningNear: null, activityNear: null },
+    vibe: "tổng hợp",
+    evidence: {
+      days: shorthandDayMatch ? shorthandDayMatch[0] : null,
+      people: peopleMatch ? peopleMatch[0] : null,
+      budget: parsedBudget.targetBudgetVnd ? `${parsedBudget.targetBudgetVnd}đ` : null,
+      city: city || null,
+    },
+    ambiguities: [],
+  };
+
+  return validateAndHarmonizeIntent(rawFallback, message, true);
+}
+
+/**
+ * Trích xuất ý định du lịch theo triết lý LLM-Led + Backend Hardcore Validator.
+ * LLM chịu trách nhiệm hiểu ngôn ngữ tự nhiên, trích xuất evidence nguyên văn và ambiguities.
+ * Backend kiểm tra biên giá trị, xác thực evidence và chuẩn hóa CSDL.
+ */
+export async function extractIntent(message: string): Promise<ExtractedIntent> {
+  const prompt = `Bạn là trợ lý NLU phân tích ý định du lịch. Hãy đọc câu của người dùng và trích xuất JSON intent du lịch chuẩn xác.
+Đặc biệt quan trọng: Với mỗi trường quan trọng, BẮT BUỘC trích nguyên văn chuỗi gốc từ câu người dùng làm "evidence" để kiểm chứng.
+
+QUY TẮC BÓC TÁCH:
+1. city: Tên điểm đến (VD: "Đà Lạt", "Phú Quốc", "Đà Nẵng", "Hà Nội", "Nha Trang"...). Biệt danh: "xứ sương mù" -> "Đà Lạt", "đảo ngọc" -> "Phú Quốc". Nếu người dùng chỉ nói điểm xuất phát (VD: "từ Sài Gòn đi Đà Lạt") thì điểm đến là "Đà Lạt", không phải "Sài Gòn".
+2. days: Số ngày đi (1-14). "3N2Đ" -> 3, "cuối tuần" -> 2.
+3. people: Số người (số nguyên). "2 vc", "cặp đôi" -> 2. "gia đình" (không nói số) -> 4. "solo", "1 mình" -> 1. Mặc định 2.
+4. budget: "low" | "medium" | "high".
+5. targetBudgetVnd: Con số TỔNG CHI PHÍ cho cả chuyến đi tính bằng VND (VD: "5 củ" -> 5000000, "500k" -> 500000). ĐẶC BIỆT LƯU Ý: Nếu người dùng nói giá theo đầu người (VD: "1.5tr/người", "2tr mỗi người") cho N người thì BẮT BUỘC NHÂN VỚI SỐ NGƯỜI để ra tổng ngân sách (VD: 2 người × 1.5tr/người = 3000000). Không có -> null.
+6. interests: Mảng sở thích (VD: ["cà phê", "săn mây", "check-in", "ẩm thực", "thiên nhiên"]).
+7. mustVisitPlaces: Tên địa điểm cụ thể muốn ghé (VD: ["chợ đêm", "Langbiang", "Dinh Bảo Đại"]). Tuyệt đối không để tên món ăn hay tên thành phố vào đây.
+8. dietaryRestrictions: Kiêng khem ăn uống (VD: ["không ăn chay", "dị ứng hải sản", "không ăn cay"]).
+9. negativePreferences: Những thứ KHÔNG muốn/tránh (VD: ["chay", "hải sản", "bar", "pub", "leo núi", "ồn ào"]).
+10. mealPreferences: { breakfast: [], lunch: [], dinner: [], general: [] }
+11. activityPreferences: { morning: [], afternoon: [], evening: [], general: [] }
+12. spatialConstraints: { hotelNear: null, accommodationLocation: null, diningLocation: null, diningNear: null, activityNear: null }
+13. vibe: Phong cách chuyến đi ("chill", "khám phá", "nghỉ dưỡng", "check-in & chụp ảnh", "ẩm thực trải nghiệm"...).
+14. evidence: Trích NGUYÊN VĂN từ trong câu người dùng:
+    - city: chuỗi nói về điểm đến
+    - days: chuỗi nói về số ngày (VD: "3n2đ")
+    - people: chuỗi nói về số người (VD: "2 vc", "4 người")
+    - budget: chuỗi nói về ngân sách (VD: "tầm 5 củ")
+    - dietary: mảng chuỗi người dùng nói về kiêng ăn (VD: ["k ăn chay"])
+    - negatives: mảng chuỗi nói về những điều muốn tránh (VD: ["tránh bar"])
+    - mustVisit: mảng chuỗi tên địa điểm người dùng nhắc (VD: ["chợ đêm"])
+15. ambiguities: Mảng các điểm chưa rõ ràng cần hỏi lại (nếu có): [{ "field": string, "issue": string, "clarificationQuestion": string, "suggestedOptions"?: string[] }]
+
+VÍ DỤ FEW-SHOT:
+Câu: "2 vc mình đi đà lạt 3n2đ tầm 5 củ, thích cafe chill săn mây, k ăn cay k đi bar"
+{
+  "city": "Đà Lạt",
+  "days": 3,
+  "people": 2,
+  "budget": "medium",
+  "targetBudgetVnd": 5000000,
+  "interests": ["cà phê", "săn mây", "chill"],
+  "mustVisitPlaces": [],
+  "dietaryRestrictions": ["không ăn cay"],
+  "negativePreferences": ["cay", "bar"],
+  "mealPreferences": { "breakfast": [], "lunch": [], "dinner": [], "general": ["cà phê"] },
+  "activityPreferences": { "morning": ["săn mây"], "afternoon": [], "evening": [], "general": ["cà phê"] },
+  "spatialConstraints": { "hotelNear": null, "accommodationLocation": null, "diningLocation": null, "diningNear": null, "activityNear": null },
+  "vibe": "chill & cà phê",
+  "evidence": {
+    "city": "đà lạt",
+    "days": "3n2đ",
+    "people": "2 vc",
+    "budget": "tầm 5 củ",
+    "dietary": ["k ăn cay"],
+    "negatives": ["k ăn cay", "k đi bar"],
+    "mustVisit": []
+  },
+  "ambiguities": []
+}
+
+Câu người dùng: "${message}"
+
+BẮT BUỘC chỉ trả về JSON thuần túy, không có văn bản giải thích.`;
+
+  try {
+    const raw = await callLLMForJSON<LLMIntentWithEvidence>(prompt, { maxTokens: 1200, temperature: 0.1 });
+    if (!raw || typeof raw !== "object") {
+      console.warn("⚠️ [IntentAgent] LLM trả về object rỗng -> Dùng extractIntentFallback");
+      return extractIntentFallback(message);
+    }
+    return validateAndHarmonizeIntent(raw, message, false);
+  } catch (err: any) {
+    console.error(`❌ [IntentAgent] LLM Intent Extraction thất bại (${err?.message}) -> Kích hoạt extractIntentFallback`);
+    return extractIntentFallback(message);
+  }
 }

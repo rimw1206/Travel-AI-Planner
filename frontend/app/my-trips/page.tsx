@@ -63,7 +63,8 @@ function mapTrip(t: ApiTrip): Trip {
     days: t.days,
     nights: Math.max(t.days - 1, 0),
     people: t.people || 1,
-    budget: t.totalBudgetVnd ?? 0,
+    // Hạn mức là ngân sách người dùng đặt; chỉ fallback sang tổng cũ để hiển thị dữ liệu legacy.
+    budget: t.budgetCapVnd ?? t.totalBudgetVnd ?? 0,
     date: t.createdAt ? t.createdAt.slice(0, 10) : "",
     activityCount,
     isPublic: Boolean(t.isPublic),

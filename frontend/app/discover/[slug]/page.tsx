@@ -184,7 +184,7 @@ export default function PlaceDetailPage({
         type: "success",
         text:
           res.message ||
-          "Đã gửi đánh giá thành công! Đánh giá của bạn đang ở trạng thái chờ duyệt và sẽ hiển thị công khai sau khi được quản trị viên phê duyệt.",
+          "Đã gửi đánh giá thành công! Đánh giá của bạn đã được hiển thị công khai.",
       });
       setFormComment("");
       setFormRating(5);

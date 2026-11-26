@@ -9,8 +9,24 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { jsonrepair } from "jsonrepair";
 
-const COLAB_URL = process.env.COLAB_LLM_URL || "";
+function normalizeColabUrl(raw: string): string {
+  let url = (raw || "").trim();
+  if (!url) return "";
+  if (/^hhttps:\/\//i.test(url)) {
+    console.warn(`⚠️ [LLM] COLAB_LLM_URL bị dư chữ 'h' (${url}) -> Tự động sửa thành https://`);
+    url = url.replace(/^hhttps:\/\//i, "https://");
+  } else if (/^hhttp:\/\//i.test(url)) {
+    url = url.replace(/^hhttp:\/\//i, "http://");
+  }
+  return url.replace(/\/+$/, "");
+}
+
+const COLAB_URL = normalizeColabUrl(process.env.COLAB_LLM_URL || "");
 const GEMINI_KEY = process.env.GEMINI_API_KEY || "";
+const ENABLE_GEMINI_LLM_FALLBACK =
+  process.env.ENABLE_GEMINI_LLM_FALLBACK !== "false" &&
+  process.env.LLM_PROVIDER !== "colab";
+const GEMINI_LLM_MODEL = process.env.GEMINI_LLM_MODEL || "gemini-3.8-flash";
 // LLM là dịch vụ bên ngoài: chỉ gửi prompt đã loại thông tin nhận dạng/secret.
 // Có thể đặt LLM_PRIVACY_MODE=off khi chạy một model nội bộ đã được phê duyệt.
 const LLM_PRIVACY_MODE = process.env.LLM_PRIVACY_MODE || "strict";
@@ -18,11 +34,13 @@ const LLM_MAX_PROMPT_CHARS = parseInt(process.env.LLM_MAX_PROMPT_CHARS || "24000
 
 function sanitizePromptForLLM(prompt: string): string {
   if (LLM_PRIVACY_MODE === "off") return prompt;
+  if (prompt.length > LLM_MAX_PROMPT_CHARS) {
+    console.warn(`⚠️ [LLM Warning] Prompt vượt quá ${LLM_MAX_PROMPT_CHARS} ký tự (${prompt.length} chars). Đang cắt đuôi, có thể ảnh hưởng đến chỉ dẫn format.`);
+  }
   return prompt
     .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[email đã ẩn]")
     .replace(/(?<!\d)(?:\+?84|0)\d{9,10}(?!\d)/g, "[số điện thoại đã ẩn]")
     .replace(/\b(?:eyJ[a-zA-Z0-9_-]+\.){2}[a-zA-Z0-9_-]+\b/g, "[token đã ẩn]")
-    .replace(/\[ID:\s*[^\]]+\]/g, "[ID cục bộ]")
     .slice(0, Math.max(1_000, LLM_MAX_PROMPT_CHARS));
 }
 
@@ -112,6 +130,10 @@ async function callVLLM(prompt: string, options: LLMCallOptions = {}): Promise<s
 
   const data: any = await response.json();
   const choice = data?.choices?.[0];
+  if (choice?.finish_reason === "length") {
+    console.error(`⚠️ [vLLM Truncation] Output bị cắt do chạm giới hạn max_tokens (${options.maxTokens ?? 900})!`);
+    throw new Error(`vLLM output bị cắt ngắn do chạm giới hạn max_tokens (${options.maxTokens ?? 900}). Cần tăng maxTokens hoặc rút gọn prompt.`);
+  }
   let text = choice?.message?.content;
   if (!text && choice?.message?.reasoning_content) {
     text = choice.message.reasoning_content;
@@ -162,14 +184,15 @@ async function getGradioClient() {
   }
 }
 
-// Gemini fallback
+// Gemini fallback (chỉ dùng cho LLM khi ENABLE_GEMINI_LLM_FALLBACK !== "false")
 let geminiModel: any = null;
 function getGeminiModel() {
+  if (!ENABLE_GEMINI_LLM_FALLBACK) return null;
   if (geminiModel) return geminiModel;
   if (!GEMINI_KEY) return null;
   const genAI = new GoogleGenerativeAI(GEMINI_KEY);
   geminiModel = genAI.getGenerativeModel({
-    model: "gemini-2.0-flash",
+    model: GEMINI_LLM_MODEL,
     generationConfig: {
       maxOutputTokens: 8192,
       temperature: 0.4,
@@ -194,7 +217,7 @@ export async function callLLM(prompt: string, options: LLMCallOptions = {}): Pro
       } catch (err: any) {
         colabFailUntil = Date.now() + COLAB_COOLDOWN_MS;
         console.warn(
-          `⚠️  vLLM call failed (${COLAB_URL}): ${err.message}. Dừng thử Colab ${Math.round(COLAB_COOLDOWN_MS / 1000)}s. Trying Gemini...`
+          `⚠️  vLLM call failed (${COLAB_URL}): ${err.message}. Dừng thử Colab ${Math.round(COLAB_COOLDOWN_MS / 1000)}s.${ENABLE_GEMINI_LLM_FALLBACK && GEMINI_KEY ? " Trying Gemini..." : " (Gemini LLM fallback đang tắt)"}`
         );
       }
     } else {
@@ -212,7 +235,7 @@ export async function callLLM(prompt: string, options: LLMCallOptions = {}): Pro
         } catch (err: any) {
           colabFailUntil = Date.now() + COLAB_COOLDOWN_MS;
           console.warn(
-            `⚠️  Colab call failed: ${err.message}. Dừng thử Colab ${Math.round(COLAB_COOLDOWN_MS / 1000)}s. Trying Gemini...`
+            `⚠️  Colab call failed: ${err.message}. Dừng thử Colab ${Math.round(COLAB_COOLDOWN_MS / 1000)}s.${ENABLE_GEMINI_LLM_FALLBACK && GEMINI_KEY ? " Trying Gemini..." : " (Gemini LLM fallback đang tắt)"}`
           );
         }
       }
@@ -222,7 +245,14 @@ export async function callLLM(prompt: string, options: LLMCallOptions = {}): Pro
   // 2. Fallback Gemini
   const model = getGeminiModel();
   if (model) {
-    const result = await model.generateContent(safePrompt);
+    const generationConfig: any = {};
+    if (options.temperature !== undefined) generationConfig.temperature = options.temperature;
+    if (options.maxTokens !== undefined) generationConfig.maxOutputTokens = options.maxTokens;
+
+    const result = await model.generateContent({
+      contents: [{ role: "user", parts: [{ text: safePrompt }] }],
+      generationConfig: Object.keys(generationConfig).length > 0 ? generationConfig : undefined,
+    });
     return result.response.text();
   }
 
@@ -298,13 +328,16 @@ export async function checkLLMStatus(): Promise<{
   geminiConfigured: boolean;
   message: string;
 }> {
-  const colabUrl = process.env.COLAB_LLM_URL || "";
+  const colabUrl = normalizeColabUrl(process.env.COLAB_LLM_URL || "");
   const geminiKey = process.env.GEMINI_API_KEY || "";
+  const geminiLlmEnabled =
+    process.env.ENABLE_GEMINI_LLM_FALLBACK !== "false" &&
+    process.env.LLM_PROVIDER !== "colab";
 
   if (colabUrl) {
     if (isVllmUrl(colabUrl)) {
       try {
-        const probeUrl = `${colabUrl.replace(/\/+$/, "")}/health`;
+        const probeUrl = `${colabUrl}/health`;
         const res = await fetch(probeUrl, { signal: AbortSignal.timeout(4000) });
         if (res.ok) {
           return {
@@ -336,7 +369,7 @@ export async function checkLLMStatus(): Promise<{
     }
   }
 
-  if (geminiKey) {
+  if (geminiKey && geminiLlmEnabled) {
     return {
       available: true,
       provider: "gemini",

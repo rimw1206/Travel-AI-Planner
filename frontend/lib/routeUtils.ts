@@ -366,15 +366,19 @@ export function isPlaceOpenAtTime(
 }
 
 export function getRecommendedDuration(act: Activity): number {
+  if (act.type === "HOTEL" || Boolean(act.costIncludedInAccommodation)) {
+    // 45 phút cho thủ tục nhận phòng / cất hành lý hoặc chuẩn bị nghỉ ngơi.
+    // Không dùng 480 phút để tránh cộng dồn 8 tiếng làm xô lệch các hoạt động khác thành đêm muộn (00:30)
+    return 45;
+  }
   if (typeof act.avgDuration === "number" && act.avgDuration > 0) {
     return act.avgDuration;
   }
   switch (act.type) {
-    case "RESTAURANT": return 45;
+    case "RESTAURANT": return 60;
     case "ACTIVITY": return 90;
-    case "HOTEL": return 480;
     case "ATTRACTION":
-    default: return 60;
+    default: return 75;
   }
 }
 
@@ -541,10 +545,12 @@ export function recalculateActivityTimes(
     const prevDuration = getRecommendedDuration(prevAct);
 
     const leg = calculateLeg(prevAct, act, vehicle);
-    const travelMins =
+    const rawTravel =
       leg.missingCoords || leg.estimatedMinutes <= 1
         ? 15
         : leg.estimatedMinutes;
+    // Thời gian di chuyển dư dả: Thời gian di chuyển trên đường + 10 phút đệm gửi xe / mua vé / thong thả (tối thiểu 15p)
+    const travelMins = Math.max(15, rawTravel + 10);
 
     let targetStart = prevStart + prevDuration + travelMins;
     targetStart = ceilToStep(targetStart, 15);
@@ -556,7 +562,16 @@ export function recalculateActivityTimes(
     const isCafe = isCafeOrSnack(titleLower);
 
     if (isHotel && i === total - 1) {
-      targetStart = Math.max(targetStart, 1320); // 22:00
+      targetStart = Math.max(targetStart, 1320); // 22:00 nghỉ đêm
+    } else if (isHotel) {
+      // Khách sạn xếp ở giữa ngày:
+      // 1) Khung giờ trưa (11:00 - 14:30) -> Check-in / Nhận phòng / Cất hành lý / Nghỉ trưa
+      if (targetStart >= 660 && targetStart <= 870) {
+        targetStart = Math.max(targetStart, 750); // 12:30 chuẩn giờ check-in
+      } else if (targetStart >= 960 && targetStart <= 1110) {
+        // 2) Khung giờ chiều muộn (16:00 - 18:30) -> Về khách sạn tắm rửa / thay đồ / nghỉ ngơi trước ăn tối
+        targetStart = Math.max(targetStart, 1020); // 17:00
+      }
     } else if (isEvening && targetStart >= 960) {
       targetStart = Math.max(targetStart, 1170); // 19:30
     } else if (isRestaurant) {
@@ -777,9 +792,22 @@ export function evaluateIntraDayMove({
   }
 
   // 4. Giờ mở cửa, lịch trình quá dày, thời lượng tham quan qua validateDaySchedule
+  // Lưu ý: Chỉ cảnh báo các vấn đề MỚI phát sinh từ thao tác di chuyển này, tránh lặp lại lỗi cũ đã có từ trước trên các mục không liên quan.
   const validated = validateDaySchedule(timedItems, newRoute.segments);
+  const oldValidated = validateDaySchedule(day.items || [], oldRoute?.segments);
+  const oldIssuesSet = new Set(
+    oldValidated
+      .filter((a) => a.scheduleIssue != null)
+      .map((a) => `${a.title}_${a.scheduleIssue?.code}`)
+  );
+
   for (const act of validated) {
     if (act.scheduleIssue) {
+      const isPreExisting =
+        act.title !== movedItem.title &&
+        oldIssuesSet.has(`${act.title}_${act.scheduleIssue.code}`);
+      if (isPreExisting) continue;
+
       if (act.scheduleIssue.code === "CLOSED_HOURS") {
         issues.push({
           type: "opening_hours",
@@ -812,48 +840,73 @@ export function evaluateIntraDayMove({
 
     // A. Món điểm tâm / cà phê sáng bị xếp vào buổi chiều/tối (> 14:00)
     if (isBreakfastFood(act.title) && startMin >= 840) {
-      issues.push({
-        type: "context_mismatch",
-        severity: "warning",
-        title: `Món điểm tâm "${act.title}" xếp vào buổi chiều/tối`,
-        message: `Món ăn sáng / điểm tâm "${act.title}" đang được xếp vào lúc ${act.time}. Khung giờ này các quán sáng thường đã đóng cửa hoặc không phù hợp thói quen ẩm thực.`,
-      });
+      const oldAct = (day.items || []).find((a) => a.title === act.title);
+      const oldStart = oldAct ? parseTimeToMinutes(oldAct.time) : null;
+      const isNewMismatch = act.title === movedItem.title || oldStart == null || oldStart < 840;
+      if (isNewMismatch) {
+        issues.push({
+          type: "context_mismatch",
+          severity: "warning",
+          title: `Món điểm tâm "${act.title}" xếp vào buổi chiều/tối`,
+          message: `Món ăn sáng / điểm tâm "${act.title}" đang được xếp vào lúc ${act.time}. Khung giờ này các quán sáng thường đã đóng cửa hoặc không phù hợp thói quen ẩm thực.`,
+        });
+      }
     }
 
     // B. Hoạt động tối (chợ đêm, phố đi bộ tối, ngắm cầu rồng, bar, pub) xếp trước 16:30
     if (isEveningVenue(act.title) && startMin < 990) {
-      issues.push({
-        type: "context_mismatch",
-        severity: "warning",
-        title: `Hoạt động buổi tối "${act.title}" xếp vào ban ngày`,
-        message: `Địa điểm hoạt động về đêm "${act.title}" đang được xếp vào lúc ${act.time}. Địa điểm này thường chỉ nhộn nhịp hoặc mở cửa từ chiều tối.`,
-      });
+      const oldAct = (day.items || []).find((a) => a.title === act.title);
+      const oldStart = oldAct ? parseTimeToMinutes(oldAct.time) : null;
+      const isNewMismatch = act.title === movedItem.title || oldStart == null || oldStart >= 990;
+      if (isNewMismatch) {
+        issues.push({
+          type: "context_mismatch",
+          severity: "warning",
+          title: `Hoạt động buổi tối "${act.title}" xếp vào ban ngày`,
+          message: `Địa điểm hoạt động về đêm "${act.title}" đang được xếp vào lúc ${act.time}. Địa điểm này thường chỉ nhộn nhịp hoặc mở cửa từ chiều tối.`,
+        });
+      }
     }
 
-    // C. Khách sạn (HOTEL) bị xếp ở giữa các hoạt động tham quan
+    // C. Khách sạn (HOTEL) bị xếp ở giữa các hoạt động tham quan:
+    // CHỈ cảnh báo khi:
+    // 1) Thao tác này liên quan trực tiếp đến việc di chuyển khách sạn (movedItem là khách sạn)
+    // 2) VÀ khách sạn không nằm trong khung giờ nhận phòng / cất đồ trưa (11:30 - 14:30)
+    //    hoặc nghỉ ngơi tắm rửa trước ăn tối (16:30 - 18:30)
     if (act.type === "HOTEL" && timedItems.length > 2 && idx > 0 && idx < timedItems.length - 1) {
-      issues.push({
-        type: "hotel_placement",
-        severity: "warning",
-        title: "Vị trí nơi lưu trú chưa hợp lý",
-        message: `Khách sạn / nơi lưu trú "${act.title}" đang được xếp ở giữa các điểm tham quan thay vì ở đầu hoặc cuối ngày.`,
-      });
+      const isCheckInHours = startMin >= 690 && startMin <= 870; // 11:30 - 14:30
+      const isPreDinnerRest = startMin >= 990 && startMin <= 1110; // 16:30 - 18:30
+      const isHotelInvolved =
+        movedItem.type === "HOTEL" || Boolean(movedItem.costIncludedInAccommodation);
+      if (!isCheckInHours && !isPreDinnerRest && isHotelInvolved) {
+        issues.push({
+          type: "hotel_placement",
+          severity: "warning",
+          title: "Vị trí nơi lưu trú chưa hợp lý",
+          message: `Khách sạn / nơi lưu trú "${act.title}" đang được xếp ở giữa các điểm tham quan (${act.time}) thay vì ở khung giờ nhận phòng (11:30 - 14:30), nghỉ trước ăn tối (16:30 - 18:30) hoặc cuối ngày (21:30 - 22:00).`,
+        });
+      }
     }
   });
 
   // 6. Lịch trình kết thúc quá muộn (> 22:30)
+  // Chỉ cảnh báo nếu hoạt động cuối kết thúc muộn hơn ít nhất 15 phút do thao tác di chuyển này gây ra
   const lastNonHotel = [...timedItems].reverse().find((a) => a.type !== "HOTEL");
   if (lastNonHotel) {
     const startMin = parseTimeToMinutes(lastNonHotel.time);
     const dur = getRecommendedDuration(lastNonHotel);
     if (startMin != null && startMin + dur > 1350) {
       const finishTime = formatMinutesToTime(startMin + dur);
-      issues.push({
-        type: "context_mismatch",
-        severity: "warning",
-        title: `Lịch trình kết thúc quá muộn (${finishTime})`,
-        message: `Hoạt động cuối "${lastNonHotel.title}" dự kiến kết thúc lúc ${finishTime} (sau 22:30), có thể gây mệt mỏi cho ngày tiếp theo.`,
-      });
+      const oldLast = [...(day.items || [])].reverse().find((a) => a.type !== "HOTEL");
+      const oldEnd = oldLast ? (parseTimeToMinutes(oldLast.time) ?? 0) + getRecommendedDuration(oldLast) : 0;
+      if (startMin + dur > Math.max(1350, oldEnd + 15)) {
+        issues.push({
+          type: "context_mismatch",
+          severity: "warning",
+          title: `Lịch trình kết thúc quá muộn (${finishTime})`,
+          message: `Hoạt động cuối "${lastNonHotel.title}" dự kiến kết thúc lúc ${finishTime} (sau 22:30), có thể gây mệt mỏi cho ngày tiếp theo.`,
+        });
+      }
     }
   }
 

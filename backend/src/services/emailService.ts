@@ -143,7 +143,6 @@ Trân trọng,
     return {
       success: true,
       message: `Email xác thực đã được gửi tới ${toEmail}. Vui lòng kiểm tra hộp thư đến (hoặc thư rác).`,
-      devLink: verifyLink,
     };
   } catch (error: any) {
     console.error(`[EMAIL ERROR] Không thể gửi email tới ${toEmail}:`, error);
@@ -151,6 +150,122 @@ Trân trọng,
       success: false,
       message: `Lỗi gửi email: ${error.message}`,
       devLink: verifyLink,
+    };
+  }
+}
+
+/** Gửi email đặt lại mật khẩu */
+export async function sendResetPasswordEmail(
+  toEmail: string,
+  name: string | null,
+  token: string
+): Promise<{ success: boolean; message: string; devLink?: string }> {
+  const resetLink = `${FRONTEND_URL}/reset-password?token=${encodeURIComponent(token)}&email=${encodeURIComponent(toEmail)}`;
+  const displayName = name || toEmail.split("@")[0];
+
+  const htmlContent = `
+  <!DOCTYPE html>
+  <html lang="vi">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Đặt lại mật khẩu - Travel AI Planner</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 20px; color: #1e293b; }
+      .container { max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.06); border: 1px solid #e2e8f0; }
+      .header { background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%); padding: 36px 30px; text-align: center; color: #ffffff; }
+      .header h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px; }
+      .header p { margin: 8px 0 0; opacity: 0.9; font-size: 14px; }
+      .body { padding: 36px 30px; }
+      .greeting { font-size: 16px; font-weight: 600; margin-bottom: 14px; color: #0f172a; }
+      .desc { font-size: 14px; line-height: 1.6; color: #475569; margin-bottom: 24px; }
+      .button-box { text-align: center; margin: 30px 0; }
+      .btn { display: inline-block; background: #dc2626; color: #ffffff !important; font-weight: 700; font-size: 15px; padding: 14px 32px; border-radius: 12px; text-decoration: none; box-shadow: 0 4px 12px rgba(220,38,38,0.3); }
+      .warning { background: #fef3c7; border: 1px solid #fcd34d; border-radius: 10px; padding: 14px 18px; font-size: 13px; color: #92400e; margin: 20px 0; }
+      .note { font-size: 12px; color: #94a3b8; line-height: 1.5; margin-top: 24px; border-top: 1px solid #f1f5f9; padding-top: 16px; }
+      .footer { background: #f8fafc; padding: 20px 30px; text-align: center; font-size: 12px; color: #94a3b8; border-top: 1px solid #e2e8f0; }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <h1>🔐 Đặt lại mật khẩu</h1>
+        <p>Travel AI Planner</p>
+      </div>
+      <div class="body">
+        <div class="greeting">Xin chào ${displayName},</div>
+        <p class="desc">
+          Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản <strong>${toEmail}</strong>. Nhấn vào nút bên dưới để tạo mật khẩu mới.
+        </p>
+
+        <div class="button-box">
+          <a href="${resetLink}" target="_blank" class="btn">
+            🔑 Đặt lại mật khẩu ngay
+          </a>
+        </div>
+
+        <div class="warning">
+          ⚠️ Liên kết này chỉ có hiệu lực trong <strong>1 giờ</strong>. Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua email này — tài khoản của bạn vẫn an toàn.
+        </div>
+
+        <div class="note">
+          Nếu nút bấm không hoạt động, dán liên kết sau vào trình duyệt:<br>
+          <a href="${resetLink}" style="color: #dc2626; word-break: break-all;">${resetLink}</a>
+        </div>
+      </div>
+      <div class="footer">
+        © ${new Date().getFullYear()} Travel AI Planner. Bảo lưu mọi quyền.
+      </div>
+    </div>
+  </body>
+  </html>
+  `;
+
+  const textContent = `
+Xin chào ${displayName},
+
+Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản ${toEmail}.
+Nhấp vào liên kết sau để tạo mật khẩu mới (có hiệu lực trong 1 giờ):
+
+${resetLink}
+
+Nếu bạn không yêu cầu, hãy bỏ qua email này.
+
+Trân trọng,
+Đội ngũ Travel AI Planner
+  `.trim();
+
+  const mailer = getTransporter();
+
+  if (!mailer) {
+    console.log(`[EMAIL-MOCK] SMTP chưa cấu hình. Reset link cho ${toEmail}:`);
+    console.log(`[EMAIL-MOCK] 👉 ${resetLink}`);
+    return {
+      success: true,
+      message: "Link đặt lại mật khẩu đã được tạo (SMTP chưa cấu hình, xem trong console backend).",
+      devLink: resetLink,
+    };
+  }
+
+  try {
+    const info = await mailer.sendMail({
+      from: SMTP_FROM,
+      to: toEmail,
+      subject: "🔐 [Travel AI Planner] Yêu cầu đặt lại mật khẩu",
+      text: textContent,
+      html: htmlContent,
+    });
+    console.log(`[EMAIL] Đã gửi mail đặt lại mật khẩu tới ${toEmail} (MessageId: ${info.messageId})`);
+    return {
+      success: true,
+      message: `Email hướng dẫn đặt lại mật khẩu đã gửi tới ${toEmail}. Vui lòng kiểm tra hộp thư (kể cả thư rác).`,
+    };
+  } catch (error: any) {
+    console.error(`[EMAIL ERROR] Không thể gửi reset email tới ${toEmail}:`, error);
+    return {
+      success: false,
+      message: `Lỗi gửi email: ${error.message}`,
+      devLink: resetLink,
     };
   }
 }

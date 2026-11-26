@@ -21,6 +21,7 @@ export type ProgressStep =
   | { step: "intent";      message: string; doneMs?: number }
   | { step: "pool";        message: string; doneMs?: number; hotels: number; dining: number; attractions: number }
   | { step: "planning";    message: string; doneMs?: number }
+  | { step: "critic";      message: string; doneMs?: number; issuesCount?: number }
   | { step: "repair";      message: string; doneMs?: number; filled: number; skipped: number }
   | { step: "route";       message: string; doneMs?: number; totalKm: number }
   | { step: "saving";      message: string }
@@ -30,14 +31,24 @@ export type ProgressCallback = (event: ProgressStep) => void;
 
 export async function generateTripPlanWithProgress(
   req: TripRequest,
-  onProgress: ProgressCallback
+  onProgress?: ProgressCallback
 ): Promise<PlannerResult> {
+  const notify = (ev: ProgressStep) => {
+    if (onProgress) {
+      try {
+        onProgress(ev);
+      } catch (err) {
+        console.warn("[Pipeline] onProgress callback error:", err);
+      }
+    }
+  };
+
   const tTotalStart = Date.now();
   const enableCritic = req.enableCritic ?? false;
   const mode = enableCritic ? "3-llm" : "2-llm";
 
   // ── Bước 1: Intent Extraction ────────────────────────────────
-  onProgress({ step: "intent", message: "🧠 Phân tích yêu cầu của bạn..." });
+  notify({ step: "intent", message: "🧠 Phân tích yêu cầu của bạn..." });
   const tIntentStart = Date.now();
   const rawIntent = await extractIntent(req.message);
   const intent: ExtractedIntent = {
@@ -47,7 +58,8 @@ export async function generateTripPlanWithProgress(
     budget: (req.budget && ["low", "medium", "high"].includes(req.budget)
       ? req.budget
       : rawIntent.budget) as "low" | "medium" | "high",
-    interests: req.interests || rawIntent.interests,
+    targetBudgetVnd: rawIntent.targetBudgetVnd || null,
+    interests: (req.interests && req.interests.length > 0) ? req.interests : rawIntent.interests,
     mustVisitPlaces: rawIntent.mustVisitPlaces || [],
     dietaryRestrictions: rawIntent.dietaryRestrictions || [],
     negativePreferences: rawIntent.negativePreferences || [],
@@ -55,36 +67,42 @@ export async function generateTripPlanWithProgress(
     activityPreferences: rawIntent.activityPreferences || { morning: [], afternoon: [], evening: [], general: [] },
     spatialConstraints: rawIntent.spatialConstraints || { hotelNear: null, diningNear: null, activityNear: null },
     vibe: rawIntent.vibe,
+    evidence: rawIntent.evidence,
+    ambiguities: rawIntent.ambiguities,
+    isDegraded: rawIntent.isDegraded,
   };
   const tIntent = Date.now() - tIntentStart;
-  onProgress({
+  notify({
     step: "intent",
     message: `✅ Đã phân tích: ${intent.city}, ${intent.days} ngày, ${intent.people} người, ngân sách ${intent.budget}`,
     doneMs: tIntent,
   });
 
   // ── Bước 2: Candidate Pool ───────────────────────────────────
-  onProgress({ step: "pool", message: "🗄️ Truy xuất địa điểm từ cơ sở dữ liệu...", hotels: 0, dining: 0, attractions: 0 });
+  notify({ step: "pool", message: "🗄️ Truy xuất địa điểm từ cơ sở dữ liệu...", hotels: 0, dining: 0, attractions: 0 });
+  const tPoolStart = Date.now();
   const pool = await buildPlacePool(intent, req.weights);
   const poolSize = pool.hotels.length + pool.mainDining.length + pool.cafeAndSnacks.length + pool.attractions.length;
   if (poolSize === 0) {
     throw new CityDataUnavailableError(intent.city);
   }
-  onProgress({
+  const tPool = Date.now() - tPoolStart;
+  notify({
     step: "pool",
     message: `✅ Tìm thấy ${poolSize} địa điểm phù hợp (${pool.hotels.length} lưu trú · ${pool.mainDining.length + pool.cafeAndSnacks.length} ăn uống · ${pool.attractions.length} tham quan)`,
     hotels: pool.hotels.length,
     dining: pool.mainDining.length + pool.cafeAndSnacks.length,
     attractions: pool.attractions.length,
+    doneMs: tPool,
   });
 
   // ── Bước 3: Planner Agent ────────────────────────────────────
-  onProgress({ step: "planning", message: "✍️ AI đang lên lịch trình (Self-Review)..." });
+  notify({ step: "planning", message: "✍️ AI đang lên lịch trình (Self-Review)..." });
   const tPlannerStart = Date.now();
   const templates = buildDayTemplates(intent);
   const draftPlan = await runPlanner(intent, pool, templates);
   const tPlanner = Date.now() - tPlannerStart;
-  onProgress({
+  notify({
     step: "planning",
     message: `✅ Đã tạo lịch trình nháp (${Math.round(tPlanner / 1000)}s)`,
     doneMs: tPlanner,
@@ -92,13 +110,23 @@ export async function generateTripPlanWithProgress(
 
   // ── Bước 4: Critic (nếu bật) ─────────────────────────────────
   let issues: CriticIssue[] = [];
+  let tCritic = 0;
   if (enableCritic) {
+    notify({ step: "critic", message: "🧐 AI Critic đang rà soát chất lượng trải nghiệm..." });
+    const tCriticStart = Date.now();
     const criticResponse = await runCritic(req.message, intent, pool, draftPlan);
+    tCritic = Date.now() - tCriticStart;
     issues = Array.isArray(criticResponse.issues) ? criticResponse.issues : [];
+    notify({
+      step: "critic",
+      message: issues.length > 0 ? `✅ Critic phát hiện ${issues.length} điểm cần cải thiện` : "✅ Bản nháp hoàn hảo, không có lỗi xung đột",
+      doneMs: tCritic,
+      issuesCount: issues.length,
+    });
   }
 
   // ── Bước 5: Repair & Validate ────────────────────────────────
-  onProgress({ step: "repair", message: "🛡️ Kiểm tra và sửa lỗi lịch trình...", filled: 0, skipped: 0 });
+  notify({ step: "repair", message: "🛡️ Kiểm tra và sửa lỗi lịch trình...", filled: 0, skipped: 0 });
   const tRepairStart = Date.now();
   const {
     days,
@@ -114,7 +142,7 @@ export async function generateTripPlanWithProgress(
     unmetRequirements,
   } = validateAndRepair(draftPlan, pool, templates, intent, issues);
   const tRepair = Date.now() - tRepairStart;
-  onProgress({
+  notify({
     step: "repair",
     message: `✅ Lịch trình hợp lệ (${stats.backendFilled} bổ sung · ${stats.skippedSlots} bỏ qua)`,
     doneMs: tRepair,
@@ -123,13 +151,13 @@ export async function generateTripPlanWithProgress(
   });
 
   // ── Bước 6: Route Optimizer ──────────────────────────────────
-  onProgress({ step: "route", message: "🗺️ Tối ưu lộ trình di chuyển...", totalKm: 0 });
+  notify({ step: "route", message: "🗺️ Tối ưu lộ trình di chuyển...", totalKm: 0 });
   const tRouteStart = Date.now();
   const optimizedDays = optimizeRoute(days);
   const totalDistKm = optimizedDays.reduce((s, d) => s + d.route.totalDistanceKm, 0);
   const totalTravelMin = optimizedDays.reduce((s, d) => s + d.route.estimatedTravelMinutes, 0);
   const tRoute = Date.now() - tRouteStart;
-  onProgress({
+  notify({
     step: "route",
     message: `✅ Tổng lộ trình: ${Math.round(totalDistKm * 10) / 10} km · ~${totalTravelMin} phút di chuyển`,
     doneMs: tRoute,
@@ -194,7 +222,7 @@ export async function generateTripPlanWithProgress(
         total: tTotal,
         intent: tIntent,
         planner: tPlanner,
-        critic: 0,
+        critic: enableCritic ? tCritic : 0,
         repair: tRepair,
         route: tRoute,
       },

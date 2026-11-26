@@ -12,6 +12,44 @@ import { Place } from "@prisma/client";
 import { ExtractedIntent, PlacePool, DayTemplate, SlotType, textOf, shuffle } from "./types";
 import { sortByProximity } from "./routeOptimizer";
 import { RecommendationEngine, WeightOptions } from "../recommendationEngine";
+import { isEmbeddingAvailable, generateEmbedding } from "../embeddingService";
+
+/**
+ * Tìm kiếm địa điểm tương đồng ngữ nghĩa bằng pgvector (Cosine Distance).
+ * Trả về Map<placeId, similarityScore (0..1)>.
+ */
+export async function retrieveSemanticPlaces(
+  city: string,
+  queryText: string,
+  limit: number = 30
+): Promise<Map<string, number>> {
+  if (!isEmbeddingAvailable() || !queryText.trim()) return new Map();
+  try {
+    const queryVec = await generateEmbedding(queryText);
+    if (!queryVec || queryVec.length !== 768) return new Map();
+
+    const vecStr = `[${queryVec.join(",")}]`;
+    const rows = await prisma.$queryRawUnsafe<Array<{ id: string; similarity: number }>>(
+      `SELECT id, (1 - ("embedding" <=> $1::vector)) AS similarity
+       FROM "Place"
+       WHERE city = $2 AND "embedding" IS NOT NULL
+       ORDER BY "embedding" <=> $1::vector
+       LIMIT $3;`,
+      vecStr,
+      city,
+      limit
+    );
+
+    const simMap = new Map<string, number>();
+    for (const r of rows) {
+      simMap.set(r.id, Number(r.similarity));
+    }
+    return simMap;
+  } catch (err: any) {
+    // Nếu bảng chưa có cột vector hoặc lỗi -> fallback im lặng sang heuristic
+    return new Map();
+  }
+}
 
 const CAFE_SNACK_TAGS = new Set([
   "coffee", "cafe", "dessert", "snack", "pastry", "sweet", "drinks", "milk", "tea", "cake",
@@ -35,15 +73,16 @@ export function isCafeOrSnackPlace(p: Place): boolean {
  * Tìm điểm neo địa lý thông minh (hỗ trợ "trung tâm", tên điểm tham quan cụ thể)
  */
 export function resolveAnchorPlace(city: string, query: string, places: Place[]): Place | null {
-  const normQuery = query.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+  const normStr = (str: string) => str.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+  const normQuery = normStr(query);
 
-  // 1. Tìm trực tiếp theo tên / tags
-  const direct = places.find((p) => textOf(p).includes(normQuery) && p.latitude && p.longitude);
+  // 1. Tìm trực tiếp theo tên / tags (đã chuẩn hóa không dấu)
+  const direct = places.find((p) => normStr(textOf(p)).includes(normQuery) && p.latitude && p.longitude);
   if (direct) return direct;
 
   // 2. Nếu là yêu cầu "trung tâm" (center)
   if (normQuery.includes("trung tam") || normQuery.includes("center")) {
-    const normCity = city.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+    const normCity = normStr(city);
 
     let centerKeywords: string[] = [];
     if (normCity.includes("da nang")) {
@@ -82,7 +121,7 @@ export function resolveAnchorPlace(city: string, query: string, places: Place[])
 
     // Duyệt qua các từ khóa đặc trưng của trung tâm thành phố
     for (const kw of centerKeywords) {
-      const p = places.find((pl) => textOf(pl).includes(kw) && pl.latitude && pl.longitude);
+      const p = places.find((pl) => normStr(textOf(pl)).includes(kw) && pl.latitude && pl.longitude);
       if (p) return p;
     }
 
@@ -269,6 +308,33 @@ export async function buildPlacePool(
     mainDining = shuffle(mainDining);
   }
 
+  // ============================================================
+  // 4. pgvector Semantic Search Boosting (Tăng cường ngữ nghĩa)
+  // ============================================================
+  const querySemantic = [
+    ...(intent.interests || []),
+    intent.vibe && intent.vibe !== "tổng hợp" ? intent.vibe : "",
+    ...(intent.activityPreferences?.general || []),
+    ...(intent.mealPreferences?.general || []),
+  ].filter(Boolean).join(", ");
+
+  if (querySemantic) {
+    const semanticScores = await retrieveSemanticPlaces(intent.city, querySemantic, 40);
+    if (semanticScores.size > 0) {
+      console.log(`   🧠 [pgvector] Tìm thấy ${semanticScores.size} địa điểm khớp ngữ nghĩa cao cho: "${querySemantic}"`);
+      const boostBySemantic = (list: Place[]) =>
+        [...list].sort((a, b) => {
+          const scoreA = semanticScores.get(a.id) || 0;
+          const scoreB = semanticScores.get(b.id) || 0;
+          return scoreB - scoreA;
+        });
+
+      attractions = boostBySemantic(attractions);
+      mainDining = boostBySemantic(mainDining);
+      cafeAndSnacks = boostBySemantic(cafeAndSnacks);
+    }
+  }
+
   // Nếu có bộ trọng số cá nhân (hoặc hệ thống), sắp xếp các địa điểm có điểm số cao hơn lên trước
   if (weights) {
     attractions = [...attractions].sort((a, b) => {
@@ -281,6 +347,18 @@ export async function buildPlacePool(
       const scoreB = RecommendationEngine.scorePlace(b, weights).score;
       return scoreB - scoreA;
     });
+  }
+
+  // Điều chỉnh độ nhạy theo ngân sách
+  if (intent.budget === "low") {
+    // Ưu tiên các địa điểm bình dân, giá tốt
+    mainDining.sort((a, b) => (a.avgPriceVnd || 80000) - (b.avgPriceVnd || 80000));
+    cafeAndSnacks.sort((a, b) => (a.avgPriceVnd || 40000) - (b.avgPriceVnd || 40000));
+    hotels.sort((a, b) => (a.avgPriceVnd || 300000) - (b.avgPriceVnd || 300000));
+  } else if (intent.budget === "high") {
+    // Ưu tiên các nhà hàng và khách sạn cao cấp
+    mainDining.sort((a, b) => (b.avgPriceVnd || 150000) - (a.avgPriceVnd || 150000));
+    hotels.sort((a, b) => (b.avgPriceVnd || 800000) - (a.avgPriceVnd || 800000));
   }
 
   const d = Math.max(1, intent.days);

@@ -28,7 +28,7 @@ export function parseTimeToMinutes(timeStr?: string | null): number | null {
   if (!timeStr) return null;
   const cleaned = timeStr.trim().toLowerCase();
   // Nếu là dải giờ (VD: "07:30 - 08:30" hoặc "07:30 to 08:30"), lấy mốc giờ bắt đầu
-  const firstPart = cleaned.split(/[-–—to]/)[0].trim();
+  const firstPart = cleaned.split(/\s*(?:[-–—]|\bto\b)\s*/)[0].trim();
   const m = firstPart.match(/^(\d{1,2})[:h](\d{2})?$/);
   if (!m) return null;
 

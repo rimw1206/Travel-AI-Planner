@@ -8,7 +8,7 @@
  * - Chuẩn hóa thiết kế theo The Precision Field Guide.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { apiFetch, useAuth } from "../lib/auth";
 import type { PostComment } from "../lib/types";
@@ -27,11 +27,14 @@ export default function CommentThread({
   postId,
   count,
   compact = false,
+  scrollToCommentId,
 }: {
   postId: string;
   count: number;
   /** true — dùng trong card nhỏ (chỉ đếm + panel tuyệt đối) */
   compact?: boolean;
+  /** ID bình luận cần scroll tới và highlight (từ thông báo) */
+  scrollToCommentId?: string | null;
 }) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
@@ -41,6 +44,7 @@ export default function CommentThread({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [total, setTotal] = useState(count);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
   // Trạng thái đang trả lời bình luận nào
   const [replyTarget, setReplyTarget] = useState<{
@@ -64,6 +68,30 @@ export default function CommentThread({
       setLoading(false);
     }
   }
+
+  // Auto-mở và scroll tới comment được chỉ định (từ thông báo)
+  useEffect(() => {
+    if (!scrollToCommentId) return;
+    // Tự động mở danh sách bình luận
+    setOpen(true);
+    if (items === null) {
+      void loadComments();
+    }
+    setHighlightedId(scrollToCommentId);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollToCommentId]);
+
+  // Scroll tới comment highlight sau khi items đã load
+  useEffect(() => {
+    if (!highlightedId || !items) return;
+    const el = document.getElementById(`comment-${highlightedId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      // Xóa highlight sau 3 giây
+      const timer = setTimeout(() => setHighlightedId(null), 3000);
+      return () => clearTimeout(timer);
+    }
+  }, [highlightedId, items]);
 
   function toggle() {
     const next = !open;
@@ -262,7 +290,14 @@ export default function CommentThread({
                 return (
                   <div key={c.id} className="space-y-2">
                     {/* Bình luận gốc */}
-                    <div className="group/cmt flex items-start justify-between gap-2">
+                    <div
+                      id={`comment-${c.id}`}
+                      className={`group/cmt flex items-start justify-between gap-2 rounded-xl px-2 py-1 transition-colors duration-700 ${
+                        highlightedId === c.id
+                          ? "bg-amber-50 ring-1 ring-amber-300"
+                          : ""
+                      }`}
+                    >
                       <div className="flex gap-2 min-w-0 flex-1">
                         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold text-brand-700">
                           {c.authorName.slice(0, 1).toUpperCase()}

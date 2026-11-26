@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import type {
   Activity,
@@ -41,9 +41,18 @@ import MapLocationPickerModal from "./MapLocationPickerModal";
 
 export type { Activity, DayPlan };
 
+export interface HighlightTarget {
+  id?: string;
+  placeId?: string;
+  title?: string;
+  dayIndex?: number;
+  activityIndex?: number;
+}
+
 export interface ItineraryTimelineProps {
   days?: DayPlan[];
   city?: string;
+  highlightedActivity?: HighlightTarget | null;
   onUpdateActivity?: (dayIndex: number, activityIndex: number, updated: Activity) => void;
   onDeleteActivity?: (dayIndex: number, activityIndex: number) => void;
   onDeleteDay?: (dayIndex: number) => void;
@@ -105,6 +114,7 @@ export const DEFAULT_TYPE_STYLE = TYPE_STYLE.ATTRACTION;
 export default function ItineraryTimeline({
   days,
   city,
+  highlightedActivity,
   onUpdateActivity,
   onDeleteActivity,
   onDeleteDay,
@@ -492,6 +502,34 @@ export default function ItineraryTimeline({
                     const isDragOver =
                       dragOverIndex?.dayIndex === day.dayIndex && dragOverIndex?.index === index;
 
+                    // Xác định xem hoạt động này có đang được chọn/can thiệp bởi AI hoặc user hay không
+                    let isHighlighted = false;
+                    if (highlightedActivity) {
+                      if (highlightedActivity.id && item.id && String(highlightedActivity.id) === String(item.id)) {
+                        isHighlighted = true;
+                      } else if (highlightedActivity.placeId && item.placeId && String(highlightedActivity.placeId) === String(item.placeId)) {
+                        isHighlighted = true;
+                      } else if (highlightedActivity.dayIndex !== undefined && highlightedActivity.dayIndex === day.dayIndex) {
+                        if (highlightedActivity.activityIndex !== undefined && highlightedActivity.activityIndex === index) {
+                          isHighlighted = true;
+                        } else if (highlightedActivity.title && normalizePlaceName(highlightedActivity.title) === normalizePlaceName(item.title)) {
+                          isHighlighted = true;
+                        } else if (
+                          highlightedActivity.title && (
+                            normalizePlaceName(item.title).includes(normalizePlaceName(highlightedActivity.title)) ||
+                            normalizePlaceName(highlightedActivity.title).includes(normalizePlaceName(item.title))
+                          )
+                        ) {
+                          isHighlighted = true;
+                        }
+                      } else if (highlightedActivity.title && (
+                        normalizePlaceName(item.title) === normalizePlaceName(highlightedActivity.title) ||
+                        normalizePlaceName(item.title).includes(normalizePlaceName(highlightedActivity.title))
+                      )) {
+                        isHighlighted = true;
+                      }
+                    }
+
                     return (
                       <ActivityRow
                         key={item.id ?? `${day.dayIndex}-${index}`}
@@ -505,6 +543,7 @@ export default function ItineraryTimeline({
                         nextLeg={index < items.length - 1 ? day.route?.segments?.[index] : undefined}
                         onUpdateActivity={onUpdateActivity}
                         onDeleteActivity={onDeleteActivity}
+                        isHighlighted={isHighlighted}
                         onReorder={
                           onReorderActivities
                             ? (from, to) => handleMoveActivity(day.dayIndex, from, to)
@@ -554,6 +593,37 @@ export default function ItineraryTimeline({
                       />
                     );
                   })}
+
+                  {/* Thẻ hiển thị khi AI đang đề xuất THÊM MỚI một địa điểm vào ngày này */}
+                  {highlightedActivity &&
+                    highlightedActivity.dayIndex === day.dayIndex &&
+                    !items.some(
+                      (it) =>
+                        (highlightedActivity.id && it.id === highlightedActivity.id) ||
+                        (highlightedActivity.placeId && it.placeId === highlightedActivity.placeId) ||
+                        (highlightedActivity.title &&
+                          normalizePlaceName(it.title).includes(normalizePlaceName(highlightedActivity.title)))
+                    ) && (
+                      <li className="relative pl-6 animate-pulse">
+                        <span className="absolute -left-[13px] top-3.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-amber-400 bg-amber-400 text-amber-950 ring-4 ring-amber-300/60 shadow-md scale-110 z-10 text-xs">
+                          ✨
+                        </span>
+                        <div className="rounded-2xl p-4 bg-amber-50/95 border-2 border-dashed border-amber-400 shadow-lg shadow-amber-500/10 ring-4 ring-amber-300/35">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wider bg-amber-200/90 px-2 py-0.5 rounded-md">
+                              AI Đề xuất thêm mới
+                            </span>
+                            <span className="text-xs text-amber-800 font-medium">Đang chờ bạn xác nhận bên chat</span>
+                          </div>
+                          <div className="text-sm font-bold text-amber-950 mt-1.5 flex items-center gap-1.5">
+                            📍 {highlightedActivity.title || "Địa điểm mới"}
+                          </div>
+                          <p className="text-xs text-amber-700 mt-0.5">
+                            Hoạt động này sẽ được chèn vào lịch trình Ngày {day.dayIndex} sau khi bạn đồng ý.
+                          </p>
+                        </div>
+                      </li>
+                    )}
                 </ol>
               )}
 
@@ -944,6 +1014,7 @@ function ActivityRow({
   onReorder,
   isDragging,
   isDragOver,
+  isHighlighted = false,
   onDragStart,
   onDragOver,
   onDragLeave,
@@ -963,12 +1034,25 @@ function ActivityRow({
   onReorder?: (fromIndex: number, toIndex: number) => void;
   isDragging?: boolean;
   isDragOver?: boolean;
+  isHighlighted?: boolean;
   onDragStart?: () => void;
   onDragOver?: (e: React.DragEvent) => void;
   onDragLeave?: (e: React.DragEvent) => void;
   onDrop?: (e: React.DragEvent) => void;
   onDragEnd?: () => void;
 }) {
+  const rowRef = useRef<HTMLLIElement>(null);
+
+  // Cuộn mượt mà đưa hoạt động được chọn ra giữa màn hình (heading tới hoạt động)
+  useEffect(() => {
+    if (isHighlighted && rowRef.current) {
+      rowRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+  }, [isHighlighted]);
+
   const [isEditing, setIsEditing] = useState(false);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(item.placeId || null);
   const [editTime, setEditTime] = useState(item.time || "");
@@ -1439,25 +1523,37 @@ function ActivityRow({
 
   return (
     <li
+      ref={rowRef}
+      id={`activity-row-${dayIndex}-${activityIndex}`}
       draggable={!!onReorder && !isEditing}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       onDragEnd={onDragEnd}
-      className={`group relative pb-6 pl-7 last:pb-0 transition-opacity ${
+      className={`group relative pb-6 pl-7 last:pb-0 transition-all duration-300 ${
         isDragging ? "opacity-35" : "opacity-100"
       }`}
     >
-      {/* Mốc trên timeline */}
+      {/* Mốc trên timeline - chuyển sang vàng sáng khi được chọn */}
       <span
-        className="absolute -left-[13px] top-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-white text-slate-500 ring-1 ring-slate-200"
+        className={`absolute -left-[13px] top-3.5 flex h-6 w-6 items-center justify-center rounded-full border-2 transition-all duration-500 ${
+          isHighlighted
+            ? "border-amber-400 bg-amber-400 text-amber-950 ring-4 ring-amber-300/60 shadow-md scale-110 z-10"
+            : "border-white bg-white text-slate-500 ring-1 ring-slate-200"
+        }`}
         aria-hidden="true"
       >
         <Icon size={13} />
       </span>
 
-      <div className="rounded-xl p-3.5 transition-colors hover:bg-slate-50/80">
+      <div
+        className={`rounded-2xl p-4 transition-all duration-500 ${
+          isHighlighted
+            ? "bg-amber-50/95 border-2 border-amber-400/90 shadow-lg shadow-amber-500/15 ring-4 ring-amber-300/35"
+            : "border border-slate-200/70 bg-white/90 hover:bg-slate-50/90 shadow-2xs"
+        }`}
+      >
         {/* Dòng đầu: giờ + tên + giá + nút action */}
         <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -1494,10 +1590,19 @@ function ActivityRow({
             )}
 
             {item.time && (
-              <time className="shrink-0 rounded-md bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
+              <time className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
+                isHighlighted ? "bg-amber-700 text-white" : "bg-slate-900 text-white"
+              }`}>
                 {item.time}
               </time>
             )}
+
+            {isHighlighted && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 text-amber-950 font-bold px-2 py-0.5 text-[10.5px] shadow-xs shrink-0 animate-bounce">
+                ✨ Đang chọn
+              </span>
+            )}
+
             <Link
               href={discoverUrl}
               target="_blank"
@@ -1506,7 +1611,9 @@ function ActivityRow({
               onDragStart={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
               title={`Khám phá chi tiết "${item.title}" (mở trang khám phá)`}
-              className="group/title inline-flex items-center gap-1.5 min-w-0 max-w-full text-[15px] font-semibold text-slate-900 hover:text-brand-600 transition-colors"
+              className={`group/title inline-flex items-center gap-1.5 min-w-0 max-w-full text-[15px] font-semibold transition-colors ${
+                isHighlighted ? "text-amber-950 font-bold" : "text-slate-900 hover:text-brand-600"
+              }`}
             >
               <span className="truncate hover:underline underline-offset-2">{item.title}</span>
               <span className="opacity-0 group-hover/title:opacity-100 text-brand-500 text-xs transition-opacity shrink-0">

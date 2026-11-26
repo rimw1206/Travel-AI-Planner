@@ -210,6 +210,8 @@ interface PlanItemInput {
   startTime?: string | null;
   estimatedCostVnd?: number | null;
   includedInPackage?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 interface PlanDayInput {
@@ -303,6 +305,8 @@ export const updateTrip = async (req: Request, res: Response, next: NextFunction
                     category: it.category ?? null,
                     startTime: it.startTime ?? null,
                     estimatedCostVnd: it.estimatedCostVnd ?? null,
+                    latitude: typeof it.latitude === "number" && Number.isFinite(it.latitude) ? it.latitude : null,
+                    longitude: typeof it.longitude === "number" && Number.isFinite(it.longitude) ? it.longitude : null,
                     includedInPackage: Boolean(it.includedInPackage),
                     order,
                   };
@@ -420,6 +424,19 @@ export const getSharedTrip = async (req: Request, res: Response, next: NextFunct
       return res.status(404).json({ error: 'Không tìm thấy lịch trình công khai.' });
     }
     res.json({ data: trip });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/trips/:id/claim — Chuyển quyền sở hữu chuyến đi guest sang tài khoản vừa đăng nhập/đăng ký.
+ */
+export const claimTrip = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const auth = await assertCanModify(req, res);
+    if (!auth) return;
+    res.json({ data: { id: auth.trip.id, userId: auth.trip.userId } });
   } catch (error) {
     next(error);
   }

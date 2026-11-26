@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, Suspense } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import SiteHeader from "../../components/SiteHeader";
 import CommentThread from "../../components/CommentThread";
 import { apiFetch, useAuth } from "../../lib/auth";
@@ -72,8 +72,9 @@ const PRESET_IMAGES = [
  * Trang Cộng đồng — bảng tin kinh nghiệm du lịch thực tế.
  * Hỗ trợ hiển thị và thêm hình ảnh, toolbar lọc/tìm kiếm/sắp xếp thông minh.
  */
-export default function CommunityPage() {
+function CommunityPageInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { user } = useAuth();
   const [tab, setTab] = useState<Tab>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -83,6 +84,7 @@ export default function CommunityPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [topPlaces, setTopPlaces] = useState<Place[]>([]);
   const [selectedPost, setSelectedPost] = useState<CommunityPost | null>(null);
+  const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const composerRef = useRef<HTMLDivElement>(null);
 
@@ -104,17 +106,24 @@ export default function CommunityPage() {
   }, []);
 
   // Tự động mở chi tiết bài viết khi có query ?post= (từ thông báo hoặc liên kết trực tiếp)
+  // Dùng searchParams để reactive khi URL thay đổi (kể cả cùng trang)
   useEffect(() => {
-    if (typeof window === "undefined" || posts.length === 0) return;
-    const urlParams = new URLSearchParams(window.location.search);
-    const targetPostId = urlParams.get("post");
+    if (posts.length === 0) return;
+    const targetPostId = searchParams.get("post");
+    const targetCommentId = searchParams.get("comment");
     if (targetPostId) {
       const match = posts.find((p) => p.id === targetPostId);
       if (match) {
-        setSelectedPost(match);
+        setSelectedCommentId(targetCommentId || null);
+        // Reset selectedPost về null trước để React unmount modal → remount
+        // → đảm bảo scroll/highlight comment được trigger lại dù cùng bài
+        setSelectedPost(null);
+        setTimeout(() => {
+          setSelectedPost(match);
+        }, 0);
       }
     }
-  }, [posts]);
+  }, [searchParams, posts]);
 
   // Địa điểm nổi bật cho khối "Địa điểm được nhắc nhiều"
   useEffect(() => {
@@ -716,13 +725,26 @@ export default function CommunityPage() {
       {selectedPost && (
         <PostDetailModal
           post={selectedPost}
+          scrollToCommentId={selectedCommentId}
           canDelete={Boolean(user && (selectedPost.userId === user.id || user.role === "ADMIN"))}
           onDelete={() => handleDeletePost(selectedPost.id)}
-          onClose={() => setSelectedPost(null)}
+          onClose={() => { setSelectedPost(null); setSelectedCommentId(null); }}
           onLike={() => toggleLike(selectedPost.id)}
         />
       )}
     </div>
+  );
+}
+
+export default function CommunityPage() {
+  return (
+    <Suspense fallback={
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="animate-spin w-8 h-8 border-4 border-brand-500 border-t-transparent rounded-full" />
+      </div>
+    }>
+      <CommunityPageInner />
+    </Suspense>
   );
 }
 
@@ -1431,12 +1453,14 @@ function PostDetailModal({
   onLike,
   onDelete,
   canDelete,
+  scrollToCommentId,
 }: {
   post: CommunityPost;
   onClose: () => void;
   onLike: () => void;
   onDelete?: () => void;
   canDelete?: boolean;
+  scrollToCommentId?: string | null;
 }) {
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const images = post.images || [];

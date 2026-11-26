@@ -23,18 +23,13 @@ export type {
 } from "./types";
 
 import { TripRequest, ExtractedIntent, PlannerResult, CriticIssue, textOf } from "./types";
-import { extractIntent, cityFromMessage } from "./intentAgent";
+import { generateTripPlanWithProgress } from "./generateWithProgress";
+import { cityFromMessage } from "./intentAgent";
 import {
   getOrCreateSession,
   updateSession,
   appendHistory,
 } from "../../session/contextManager";
-import { buildPlacePool, buildDayTemplates } from "./candidatePool";
-import { runPlanner } from "./plannerAgent";
-import { runCritic } from "./criticAgent";
-import { validateAndRepair } from "./repairEngine";
-import { optimizeRoute } from "./routeOptimizer";
-import { validateScheduleFeasibility } from "./scheduleValidator";
 
 /** Raised before any planning LLM call when the requested city has no records. */
 export class CityDataUnavailableError extends Error {
@@ -45,187 +40,11 @@ export class CityDataUnavailableError extends Error {
 }
 
 // ============================================================
-// Main Pipeline
+// Main Pipeline (Gọi qua generateTripPlanWithProgress để duy nhất 1 nguồn logic)
 // ============================================================
 
 export async function generateTripPlan(req: TripRequest): Promise<PlannerResult> {
-  const tTotalStart = Date.now();
-  const enableCritic = req.enableCritic ?? false;
-  const mode = enableCritic ? "3-llm" : "2-llm";
-
-  console.log(`\n🚀 [Pipeline] Starting Planner in mode: ${mode.toUpperCase()} (Critic: ${enableCritic ? "ENABLED" : "DISABLED"})...`);
-
-  // Step 1: Intent
-  const tIntentStart = Date.now();
-  console.log("🧠 [LLM #1] Intent...");
-  const rawIntent = await extractIntent(req.message);
-  const intent: ExtractedIntent = {
-    city: req.city || rawIntent.city,
-    days: req.days || rawIntent.days,
-    people: req.people || rawIntent.people,
-    budget: (req.budget && ["low", "medium", "high"].includes(req.budget)
-      ? req.budget
-      : rawIntent.budget) as "low" | "medium" | "high",
-    targetBudgetVnd: rawIntent.targetBudgetVnd || null,
-    interests: req.interests || rawIntent.interests,
-    mustVisitPlaces: rawIntent.mustVisitPlaces || [],
-    dietaryRestrictions: rawIntent.dietaryRestrictions || [],
-    negativePreferences: rawIntent.negativePreferences || [],
-    mealPreferences: rawIntent.mealPreferences,
-    activityPreferences: rawIntent.activityPreferences || { morning: [], afternoon: [], evening: [], general: [] },
-    spatialConstraints: rawIntent.spatialConstraints || { hotelNear: null, diningNear: null, activityNear: null },
-    vibe: rawIntent.vibe,
-  };
-  const tIntent = Date.now() - tIntentStart;
-  console.log("   →", JSON.stringify(intent, null, 2), `(${tIntent}ms)`);
-
-  // Step 2: Pool
-  console.log("🗄️  [DB] Pool...");
-  const pool = await buildPlacePool(intent, req.weights);
-  console.log(
-    `   → H:${pool.hotels.length} M:${pool.mainDining.length} S:${pool.cafeAndSnacks.length} A:${pool.attractions.length}`
-  );
-  const poolSize = pool.hotels.length + pool.mainDining.length + pool.cafeAndSnacks.length + pool.attractions.length;
-  if (poolSize === 0) {
-    console.warn(`   → No place data for ${intent.city}; stopping before Planner.`);
-    throw new CityDataUnavailableError(intent.city);
-  }
-
-  // Step 3: Planner
-  const tPlannerStart = Date.now();
-  console.log("✍️  [LLM #2] Planner (với Self-Review)...");
-  const templates = buildDayTemplates(intent);
-  const draftPlan = await runPlanner(intent, pool, templates);
-  const tPlanner = Date.now() - tPlannerStart;
-
-  if (draftPlan.thoughtProcess) {
-    if (draftPlan.thoughtProcess.intentAnalysis) {
-      console.log(`   🤔 [Intent Analysis]: ${draftPlan.thoughtProcess.intentAnalysis}`);
-    }
-    if (draftPlan.thoughtProcess.selfReviewNotes) {
-      console.log(`   🔍 [Self-Review]: ${draftPlan.thoughtProcess.selfReviewNotes}`);
-    }
-  }
-  console.log(`   → Planner hoàn thành (${tPlanner}ms)`);
-
-  // Step 4: Critic (Optional Toggle)
-  let issues: CriticIssue[] = [];
-  let tCritic = 0;
-  if (enableCritic) {
-    const tCriticStart = Date.now();
-    console.log("🧐 [LLM #3] Critic...");
-    const criticResponse = await runCritic(req.message, intent, pool, draftPlan);
-    tCritic = Date.now() - tCriticStart;
-    issues = Array.isArray(criticResponse.issues) ? criticResponse.issues : [];
-    if (issues.length > 0) {
-      console.log(`   → ${issues.length} issue(s) found (${tCritic}ms)`);
-    } else {
-      console.log(`   → Clean draft! (${tCritic}ms)`);
-    }
-  } else {
-    console.log("⏭️  [LLM #3] Critic: Bỏ qua (Chế độ 2-LLM với Planner Self-Review)");
-  }
-
-  // Step 5: Repair & Validate
-  const tRepairStart = Date.now();
-  console.log("🛡️  [Backend] Repair & Validate...");
-  const {
-    days,
-    hotel,
-    accommodation,
-    activitiesCost,
-    hotelCost,
-    totalCost,
-    budgetStatus,
-    constraintsSummary,
-    errors,
-    stats,
-    unmetRequirements,
-  } = validateAndRepair(draftPlan, pool, templates, intent, issues);
-  const tRepair = Date.now() - tRepairStart;
-
-  // Detect intent-level unmet requirements
-  const finalUnmet = [...unmetRequirements];
-  const checkPrefs = (prefs: string[], mealName: string) => {
-    for (const pref of prefs) {
-      const prefLower = pref.toLowerCase();
-      const hasInPool =
-        pool.mainDining.some((p) => textOf(p).includes(prefLower)) ||
-        pool.cafeAndSnacks.some((p) => textOf(p).includes(prefLower));
-      if (!hasInPool) {
-        finalUnmet.push(
-          `Yêu cầu món "${pref}" (${mealName}): Không có trong database.`
-        );
-      }
-    }
-  };
-  checkPrefs(intent.mealPreferences.breakfast, "Sáng");
-  checkPrefs(intent.mealPreferences.lunch, "Trưa");
-  checkPrefs(intent.mealPreferences.dinner, "Tối");
-  checkPrefs(intent.mealPreferences.general, "Chung");
-
-  const totalActivities = days.reduce((s, d) => s + d.activities.length, 0);
-
-  // Step 6: Route Optimizer (distance-aware reordering)
-  const tRouteStart = Date.now();
-  console.log("🗺️  [Route] Optimizing travel distance...");
-  const optimizedDays = optimizeRoute(days);
-  const totalDistKm = optimizedDays.reduce((s, d) => s + d.route.totalDistanceKm, 0);
-  const totalTravelMin = optimizedDays.reduce((s, d) => s + d.route.estimatedTravelMinutes, 0);
-  const tRoute = Date.now() - tRouteStart;
-  console.log(
-    `   → ${Math.round(totalDistKm * 10) / 10} km total | ~${totalTravelMin} phút di chuyển (${tRoute}ms)`
-  );
-
-  // Hậu kiểm định tính khả thi thời lượng & giờ hoạt động sau khi optimize route
-  const postRouteValidation = validateScheduleFeasibility(optimizedDays);
-  if (postRouteValidation.hasIssues) {
-    for (const err of postRouteValidation.validationErrors) {
-      if (!errors.includes(err)) errors.push(err);
-    }
-  }
-
-  const tTotal = Date.now() - tTotalStart;
-  console.log(
-    `✅ Done: [${mode.toUpperCase()}] ${totalActivities} activities in ${tTotal}ms | Total Cost: ${totalCost.toLocaleString()}đ (Activities: ${activitiesCost.toLocaleString()}đ + Hotel: ${hotelCost.toLocaleString()}đ) | Planner: ${stats.plannerValid}/${stats.plannerTotal} valid | Backend:${stats.backendFilled} Skip:${stats.skippedSlots} | Critic:${stats.criticCaught} Dup:${stats.plannerDuplicate} Halluc:${stats.plannerHallucinated}`
-  );
-
-  return {
-    intent,
-    pool: {
-      hotels: pool.hotels.length,
-      mainDining: pool.mainDining.length,
-      cafeAndSnacks: pool.cafeAndSnacks.length,
-      attractions: pool.attractions.length,
-    },
-    itinerary: {
-      title: draftPlan.title || `Chuyến đi ${intent.city}`,
-      overviewStory: draftPlan.overviewStory,
-      hotel: hotel || null,
-      accommodation: accommodation || null,
-      days: optimizedDays,
-      activitiesCost,
-      hotelCost,
-      totalCost,
-      budgetStatus,
-      constraintsSummary,
-      unmetRequirements: finalUnmet,
-      validationErrors: errors,
-      stats,
-    },
-    criticIssues: issues,
-    metadata: {
-      mode,
-      durationMs: {
-        total: tTotal,
-        intent: tIntent,
-        planner: tPlanner,
-        critic: enableCritic ? tCritic : undefined,
-        repair: tRepair,
-        route: tRoute,
-      },
-    },
-  };
+  return generateTripPlanWithProgress(req);
 }
 
 /**
@@ -284,8 +103,10 @@ export async function chatWithContext(
         `  Ngày ${d.dayIndex}: ${d.items
           .map((it) => {
             const name = it.place?.name || it.title || "?";
-            const cost = it.includedInPackage ? "bao gồm" : (it.estimatedCostVnd ? `~${it.estimatedCostVnd.toLocaleString()}đ` : "miễn phí");
-            return `${name} (${cost})`;
+            const itCost = it.includedInPackage ? 0 : (it.estimatedCostVnd && it.estimatedCostVnd > 0 ? it.estimatedCostVnd : (it.place?.avgPriceVnd || it.place?.entryFee || 0));
+            const cost = it.includedInPackage ? "bao gồm" : (itCost > 0 ? `~${itCost.toLocaleString()}đ` : "miễn phí");
+            const source = it.placeId ? "dữ liệu địa điểm" : "mục tự thêm";
+            return `${name} (${cost}; ${source})`;
           })
           .join(" → ")}`
       );
@@ -298,6 +119,74 @@ export async function chatWithContext(
 - Hạn mức ngân sách: ${capStr}${maxStr}
 - Chi tiết các ngày:
 ${dayLines.join("\n")}`;
+
+      // ── Tự động nhận diện địa điểm / hoạt động du khách đang hỏi tới ──
+      const msgNorm = (message || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+      const hasPronoun = /hoat dong do|quan do|cho do|diem do|\bno\b|dia diem do|o do|cai do/.test(msgNorm);
+      const isAboutActivity = /la gi|la sao|the nao|co gi|ra sao|choi gi|an gi|o dau|gio mo cua|thong tin|gioi thieu|trai nghiem/.test(msgNorm);
+
+      let focusedPlace: any = null;
+      const allTripItems = trip.itineraryDays.flatMap((d: any) => d.items);
+
+      if (hasPronoun) {
+        // Ưu tiên tìm địa điểm được nhắc đến trong tin nhắn trợ lý liền trước
+        const lastAssistantMsg = [...(history || [])].reverse().find((h) => h.role === "assistant")?.content || "";
+        for (const it of allTripItems) {
+          const pName = it.place?.name || it.title;
+          if (pName && pName.length >= 3 && lastAssistantMsg.toLowerCase().includes(pName.toLowerCase())) {
+            focusedPlace = it.place || it;
+            break;
+          }
+        }
+      }
+
+      if (!focusedPlace) {
+        // Tìm theo từ khóa trong câu hỏi của du khách (VD: "truot mang la sao" -> khớp "Trượt Máng Alpine Coaster Thác Datanla")
+        for (const it of allTripItems) {
+          const pName = (it.place?.name || it.title || "").toLowerCase();
+          const pNorm = pName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+          const words = msgNorm.split(/\s+/).filter((w) => w.length >= 3 && !/^(la|sao|the|nao|gi|co|khong|di|o|tai|cho|quan|diem|hoat|dong|ban|toi|minh|v|va)$/.test(w));
+          if (words.length > 0 && words.some((w) => pNorm.includes(w))) {
+            focusedPlace = it.place || it;
+            break;
+          }
+        }
+      }
+
+      if (!focusedPlace && isAboutActivity && city) {
+        const words = msgNorm.split(/\s+/).filter((w) => w.length >= 3 && !/^(la|sao|the|nao|gi|co|khong|di|o|tai|cho|quan|diem|hoat|dong|ban|toi|minh|v|va)$/.test(w));
+        if (words.length > 0) {
+          for (const w of words) {
+            const dbP = await prisma.place.findFirst({
+              where: {
+                city,
+                name: { contains: w, mode: "insensitive" },
+              },
+            });
+            if (dbP) {
+              focusedPlace = dbP;
+              break;
+            }
+          }
+        }
+      }
+
+      if (focusedPlace) {
+        const p = focusedPlace.place || focusedPlace;
+        const pName = p.name || focusedPlace.title;
+        const isCustomUnverified = !focusedPlace.placeId && !focusedPlace.place;
+        const pDesc = p.description || focusedPlace.description || "chưa có thông tin đã xác minh";
+        const pAddr = p.address ? `- Địa chỉ: ${p.address}` : "";
+        const pPrice = p.avgPriceVnd ? `- Giá tham khảo: ~${p.avgPriceVnd.toLocaleString()}đ` : (p.entryFee ? `- Giá vé: ~${p.entryFee.toLocaleString()}đ` : "");
+        const pTags = p.tags?.length ? `- Đặc trưng: ${p.tags.join(", ")}` : "";
+        tripCtx += `\n\n★ THÔNG TIN CHI TIẾT VỀ ĐỊA ĐIỂM / HOẠT ĐỘNG DU KHÁCH ĐANG HỎI:
+- Tên: ${pName} (${p.category || "Hoạt động"})
+- Giới thiệu / Trải nghiệm: ${pDesc}
+- Nguồn dữ liệu: ${isCustomUnverified ? "MỤC TỰ THÊM, CHƯA XÁC MINH" : "địa điểm trong cơ sở dữ liệu"}
+${pPrice}
+${pAddr}
+${pTags}`;
+      }
     }
   }
   if (!city) city = cityFromMessage(message);
@@ -318,6 +207,29 @@ ${dayLines.join("\n")}`;
     places = await prisma.place.findMany({ take: 20 });
   }
 
+  // Kết quả truy xuất theo tiêu chí rõ ràng phải được trả thẳng từ DB.
+  // LLM chỉ diễn giải khi không có truy vấn xếp hạng/lọc xác định, tránh đảo nghĩa
+  // "đắt nhất" thành "rẻ nhất" hoặc bịa giá/khách sạn không có trong kho.
+  if (opts.searchCriteria?.category && opts.searchCriteria?.sortBy && places.length) {
+    const labels: Record<string, string> = {
+      PRICE_DESC: "cao nhất",
+      PRICE_ASC: "thấp nhất",
+      RATING_DESC: "được đánh giá cao",
+      DISTANCE_ASC: "gần nhất",
+    };
+    const label = labels[opts.searchCriteria.sortBy] || "phù hợp";
+    const details = places.slice(0, 3).map((p, index) => {
+      const price = p.avgPriceVnd ?? p.entryFee;
+      const priceText = typeof price === "number" ? `~${price.toLocaleString("vi-VN")}đ${p.category === "HOTEL" ? "/đêm" : ""}` : "chưa có giá";
+      return `${index + 1}. ${p.name} — ${priceText}${p.address ? ` (${p.address})` : ""}`;
+    });
+    const categoryLabel = opts.searchCriteria.category === "HOTEL" ? "khách sạn/lưu trú" : "địa điểm";
+    const reply = `Các ${categoryLabel} ${label} trong dữ liệu ${city || "hiện có"} là:\n${details.join("\n")}\n\nĐây là dữ liệu tra từ kho địa điểm. Nếu muốn thay vào lịch trình, bạn nói rõ đổi toàn bộ chuyến hay chỉ một đêm nhé.`;
+    appendHistory(sessionId, { role: "user", content: message });
+    appendHistory(sessionId, { role: "assistant", content: reply });
+    return reply;
+  }
+
   const ctx = places
     .map((p) => {
       const distStr = p.distanceKm !== undefined ? `, cách điểm mốc ~${p.distanceKm}km` : "";
@@ -328,16 +240,34 @@ ${dayLines.join("\n")}`;
     })
     .join("\n");
 
-  const prompt = `Bạn là trợ lý du lịch của Travel AI Planner.
+  const prompt = `DANH TÍNH & XƯNG HÔ (Identity & Tone):
+- BẠN LÀ TRỢ LÝ DU LỊCH THÔNG MINH của Travel AI Planner.
+- ĐẠI TỪ XƯNG HÔ: BẮT BUỘC xưng là "Tôi" hoặc "Mình", gọi khách là "Bạn". TUYỆT ĐỐI KHÔNG BAO GIỜ nói "Bạn là trợ lý du lịch..." khi khách hỏi về danh tính của bạn.
+- Khi khách hỏi "bạn là ai", "bạn là gì", "giới thiệu bản thân": Trả lời thân thiện: "Dạ mình là Trợ lý Du lịch thông minh của Travel AI Planner! Mình luôn sẵn sàng hỗ trợ bạn tìm kiếm quán ăn ngon, gợi ý địa điểm tham quan check-in, tối ưu lịch trình và quản lý ngân sách cho chuyến đi. Bạn đang cần mình hỗ trợ phần nào cho chuyến đi ạ?"
 
 QUY TẮC AN TOÀN & TRẢ LỜI:
+- BẠN LÀ KÊNH TƯ VẤN THÔNG TIN, KHÔNG TRỰC TIẾP GHI/SỬA DATABASE: TUYỆT ĐỐI KHÔNG NÓI "Mình đã cập nhật lịch trình", "Đã cập nhật lịch trình của bạn". Nếu khách đồng ý đổi hoặc muốn áp dụng, hãy hướng dẫn khách: "Bạn có thể gõ 'Đổi [Tên cũ] thành [Tên mới]' hoặc bấm nút xác nhận trên màn hình để hệ thống tự động cập nhật nhé!"
+- ĐÚNG LOẠI HÌNH ĐỊA ĐIỂM: Khi khách hỏi "quán ăn", "chỗ ăn", "quán nào", "bữa trưa", "bữa tối", CHỈ ĐƯỢC gợi ý quán ăn / nhà hàng (RESTAURANT); TUYỆT ĐỐI KHÔNG gợi ý bảo tàng, khu du lịch, vườn dâu hay quán cà phê để thay cho bữa ăn chính.
+- GIỚI HẠN PHẠM VI (Domain Guardrail): Bạn CHUYÊN BIỆT về du lịch, ẩm thực, lưu trú, văn hóa địa phương và lịch trình di chuyển. Nếu khách hỏi những chủ đề hoàn toàn nằm ngoài phạm vi này (như lập trình/viết code, giải bài tập toán học, chẩn đoán y tế, tài chính đầu tư, chính trị...), hãy lịch sự từ chối và khéo léo hướng người dùng quay lại kế hoạch du lịch (ví dụ: "Dạ mình là trợ lý du lịch của Travel AI Planner nên chỉ có thể hỗ trợ bạn về địa điểm, ăn uống và lịch trình thôi ạ! Bạn có cần mình gợi ý thêm gì cho chuyến đi không?").
 - Trả lời trực tiếp câu hỏi của khách trước; TUYỆT ĐỐI KHÔNG tự ý chỉnh sửa lịch trình khi khách chỉ đang hỏi, tư vấn hoặc tìm kiếm thông tin.
 - Khi du khách hỏi tư vấn hoặc tìm quán/điểm thỏa mãn tiêu chí (giá cả, địa điểm, khoảng cách, loại hình), hãy chọn lọc và giới thiệu các địa điểm phù hợp nhất từ danh sách bên dưới kèm theo mức giá cụ thể và lý do gợi ý.
 - Nếu khách muốn thêm hoặc thay đổi vào lịch trình sau khi nghe tư vấn, hãy nhẹ nhàng nhắc khách chỉ cần xác nhận ngày và khung giờ muốn đi.
-- Khi nhắc địa điểm, CHỈ dùng danh sách bên dưới; không bịa địa điểm, không tự bịa khoảng cách/giá cả.
-- Khi khách hỏi về chi phí, giá cả, hoạt động đắt nhất/rẻ nhất: TRA CỨU DỮ LIỆU LỊCH TRÌNH ở trên, so sánh các con số chi phí (~Xđ) rồi trả lời chính xác.
+- KẾT HỢP KIẾN THỨC LLM VÀ DỮ LIỆU CSDL (Hybrid Knowledge):
+  + Đối với việc GIẢI THÍCH, MÔ TẢ TRẢI NGHIỆM, TƯ VẤN CẢM NHẬN, KINH NGHIỆM THỰC TẾ: Hãy tận dụng tối đa vốn kiến thức du lịch phong phú sẵn có của bạn để giải thích chi tiết, cuốn hút và sống động (ví dụ: trò trượt máng Alpine Coaster hoạt động thế nào, cảm giác trượt xuyên rừng thông ra sao; món lẩu gà lá é ăn kèm muối tiêu ớt xanh ngon thế nào; quán cafe có view gì...). Kể cả khi dữ liệu CSDL chỉ có tên hoặc mô tả ngắn, bạn hoàn toàn được tự do dùng kiến thức du lịch chuyên gia của mình để trả lời du khách.
+  + Đối với việc ĐỀ XUẤT ĐỊA ĐIỂM MỚI ĐỂ THAY HOẶC THÊM VÀO LỊCH TRÌNH: BẮT BUỘC CHỈ ĐƯỢC gợi ý các địa điểm CÓ TRONG DANH SÁCH DỮ LIỆU CSDL BÊN DƯỚI; TUYỆT ĐỐI KHÔNG tự bịa hoặc gợi ý địa điểm ngoài danh sách này để đảm bảo hệ thống có mã ID, toạ độ GPS chính xác và tối ưu hóa lộ trình.
+- Khi khách hỏi về chi phí, giá cả, hoạt động đắt nhất/rẻ nhất ("cái nào đắt nhất", "cái nào mắc nhất", "quán nào rẻ nhất..."):
+  + BẮT BUỘC TRA CỨU MỤC "Lịch trình đang mở" và dòng "Hoạt động đắt nhất trong lịch trình hiện tại" ở trên.
+  + TUYỆT ĐỐI CHỈ TÌM VÀ NÊU ĐỊA ĐIỂM ĐANG CÓ TRONG LỊCH TRÌNH CÁC NGÀY.
+  + TUYỆT ĐỐI KHÔNG lấy các địa điểm ở mục "Địa điểm gợi ý trong kho CSDL" (như resort hay khách sạn cao cấp) để trả lời là "có trong lịch trình". Mục đó chỉ dùng để tham khảo khi khách yêu cầu gợi ý địa điểm mới.
+- KHI KHÁCH HỎI VỀ ĐỊA ĐIỂM / HOẠT ĐỘNG CỤ THỂ ("là gì", "là sao", "hoạt động đó là gì", "có gì chơi", "ăn gì ngon", "giới thiệu..."):
+  + Hãy giải thích chi tiết, sinh động, thực tế và nhiệt tình về hoạt động/địa điểm đó (dựa vào mục "★ THÔNG TIN CHI TIẾT VỀ ĐỊA ĐIỂM / HOẠT ĐỘNG DU KHÁCH ĐANG HỎI" ở trên hoặc kiến thức du lịch phong phú của bạn).
+  + Nêu rõ trải nghiệm thực tế có gì đặc sắc (VD: Trượt Máng Alpine Coaster Datanla là máng trượt uốn lượn xuyên rừng thông dài nhất Đông Nam Á, xe trượt có cần gạt phanh tay tự điều chỉnh tốc độ, vừa lượn quanh co vừa chiêm ngưỡng thác Datanla rất kích thích và thú vị...), cảm giác trải nghiệm, đối tượng phù hợp, lưu ý an toàn.
+  + TUYỆT ĐỐI KHÔNG hỏi ngược lại "Bạn đang hỏi về hoạt động nào cụ thể?" khi du khách dùng từ "hoạt động đó / quán đó" hoặc nhắc tên hoạt động có trong lịch trình hay tin nhắn vừa qua.
+  + Nếu mục "Nguồn dữ liệu" là "MỤC TỰ THÊM, CHƯA XÁC MINH", phải trả lời ngắn gọn: đây là mục do người dùng tự thêm, hệ thống không có thông tin đáng tin cậy để mô tả. Mời người dùng đổi tên hoặc ghim một địa điểm thật. TUYỆT ĐỐI KHÔNG bịa mô tả, không suy luận đó là điểm đến tại thành phố nào.
+  + Quy tắc này cũng áp dụng nếu khách tham chiếu theo vị trí trong lịch trình, như "hoạt động cuối ngày 2": hãy kiểm tra nhãn "mục tự thêm" ở dòng đó trước khi trả lời.
+- ĐỊNH DẠNG ĐẦU RA: TRẢ VỀ VĂN BẢN TỰ NHIÊN THUẦN TÚY (Plain text), TUYỆT ĐỐI KHÔNG bọc trong JSON {"response": "..."} hay markdown code fence.
 
-${tripCtx ? tripCtx + "\n\n" : ""}Địa điểm trong dữ liệu${city ? ` (${city})` : ""}:
+${tripCtx ? tripCtx + "\n\n" : ""}Danh sách địa điểm gợi ý trong kho CSDL${city ? ` (${city})` : ""} (CHỈ DÙNG ĐỂ GỢI Ý THAY THẾ/THÊM MỚI, KHÔNG PHẢI LỊCH TRÌNH HIỆN TẠI):
 ${ctx || "(chưa có dữ liệu)"}
 
 ${transcript ? `Lịch sử hội thoại:\n${transcript}\n\n` : ""}Khách: ${message}`;
@@ -346,12 +276,21 @@ ${transcript ? `Lịch sử hội thoại:\n${transcript}\n\n` : ""}Khách: ${me
   try {
     reply = await callLLM(prompt, { maxTokens: 500, temperature: 0.3 });
 
-    // Xử lý nếu mô hình trên Colab trả về JSON dạng { "suggestions": [...] } thay vì văn bản tự nhiên
-    const trimmed = reply.trim();
+    // Trích xuất nếu LLM trả về JSON (vd {"response": "..."} hoặc {"suggestions": [...]})
+    let trimmed = reply.trim();
+    trimmed = trimmed.replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1").trim();
     if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
       try {
         const parsed = JSON.parse(trimmed);
-        if (Array.isArray(parsed.suggestions)) {
+        if (typeof parsed.response === "string" && parsed.response.trim()) {
+          reply = parsed.response.trim();
+        } else if (typeof parsed.message === "string" && parsed.message.trim()) {
+          reply = parsed.message.trim();
+        } else if (typeof parsed.text === "string" && parsed.text.trim()) {
+          reply = parsed.text.trim();
+        } else if (typeof parsed.reply === "string" && parsed.reply.trim()) {
+          reply = parsed.reply.trim();
+        } else if (Array.isArray(parsed.suggestions)) {
           if (parsed.suggestions.length > 0) {
             const names = parsed.suggestions
               .map((s: any) => (typeof s === "string" ? s : s.name))
@@ -366,7 +305,8 @@ ${transcript ? `Lịch sử hội thoại:\n${transcript}\n\n` : ""}Khách: ${me
       }
     }
   } catch (err: any) {
-    reply = `Mình chưa kết nối được LLM (${err?.message ?? "lỗi không xác định"}). Bạn thử lại sau khi kiểm tra COLAB_LLM_URL / GEMINI_API_KEY nhé.`;
+    console.warn("[chatWithContext] Lỗi gọi LLM:", err?.message || err);
+    reply = "Mình chưa thể phân tích yêu cầu lúc này. Bạn thử lại sau ít phút nhé.";
   }
 
   appendHistory(sessionId, { role: "user", content: message });

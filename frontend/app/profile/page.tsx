@@ -92,7 +92,6 @@ export default function ProfilePage() {
   const [otpSent, setOtpSent] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
-  const [devOtp, setDevOtp] = useState<string | null>(null);
   const [otpNotice, setOtpNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Form trọng số AI & sở thích
@@ -106,6 +105,13 @@ export default function ProfilePage() {
   const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [prefsNotice, setPrefsNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  // Form đổi mật khẩu
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [changingPw, setChangingPw] = useState(false);
+  const [pwNotice, setPwNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Tải dữ liệu hồ sơ
   useEffect(() => {
@@ -159,22 +165,47 @@ export default function ProfilePage() {
     }
   }
 
+  // Đổi mật khẩu
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setPwNotice(null);
+    if (newPassword.length < 8) {
+      setPwNotice({ type: "error", text: "Mật khẩu mới cần ít nhất 8 ký tự." });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPwNotice({ type: "error", text: "Mật khẩu xác nhận không khớp." });
+      return;
+    }
+    setChangingPw(true);
+    try {
+      const res = await apiFetch<{ message: string }>("/auth/change-password", {
+        method: "POST",
+        json: { currentPassword, newPassword },
+      });
+      setPwNotice({ type: "success", text: res.message || "Đổi mật khẩu thành công!" });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+    } catch (err) {
+      setPwNotice({ type: "error", text: err instanceof Error ? err.message : "Đổi mật khẩu thất bại" });
+    } finally {
+      setChangingPw(false);
+    }
+  }
+
   // Gửi mã OTP xác thực
   async function handleSendOtp() {
     setSendingOtp(true);
     setOtpNotice(null);
     try {
-      const res = await apiFetch<{ message: string; devOtp?: string }>("/auth/send-verify-otp", {
+      const res = await apiFetch<{ message: string }>("/auth/send-verify-otp", {
         method: "POST",
       });
       setOtpSent(true);
-      if (res.devOtp) {
-        setDevOtp(res.devOtp);
-        setOtp(res.devOtp); // tự điền sẵn mã dev để tiện demo ngay
-      }
       setOtpNotice({
         type: "success",
-        text: res.message || "Mã xác thực 6 số đã được gửi!",
+        text: res.message || "Mã xác thực 6 số đã được gửi tới email của bạn!",
       });
     } catch (err) {
       setOtpNotice({ type: "error", text: err instanceof Error ? err.message : "Gửi mã xác thực thất bại" });
@@ -201,7 +232,6 @@ export default function ProfilePage() {
         text: "🎉 Chúc mừng! Email đã được xác thực thành công. Bạn đã có quyền bình luận và gửi đánh giá.",
       });
       setOtpSent(false);
-      setDevOtp(null);
     } catch (err) {
       setOtpNotice({ type: "error", text: err instanceof Error ? err.message : "Xác thực thất bại" });
     } finally {
@@ -396,15 +426,6 @@ export default function ProfilePage() {
                     </form>
                   )}
                 </div>
-
-                {devOtp && (
-                  <p className="mt-2 text-xs text-slate-500 font-mono">
-                    💡 Chế độ phát triển (Demo): Mã xác thực hệ thống vừa tạo là:{" "}
-                    <span className="font-bold text-brand-600 bg-brand-50 px-1.5 py-0.5 rounded border border-brand-200">
-                      {devOtp}
-                    </span>
-                  </p>
-                )}
               </div>
             </div>
           </section>
@@ -668,6 +689,77 @@ export default function ProfilePage() {
                 className="btn btn-secondary !py-2 !px-4 text-xs font-semibold"
               >
                 {updatingName ? "Đang lưu…" : "Cập nhật họ tên"}
+              </button>
+            </form>
+          </section>
+
+          {/* Đổi mật khẩu */}
+          <section className="card p-6 bg-white shadow-sm border border-slate-200 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Đổi mật khẩu</h3>
+            <form onSubmit={handleChangePassword} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Mật khẩu hiện tại
+                </label>
+                <input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  required
+                  placeholder="Nhập mật khẩu hiện tại"
+                  className="field !text-xs sm:!text-sm"
+                  autoComplete="current-password"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Mật khẩu mới
+                </label>
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                  placeholder="Ít nhất 8 ký tự"
+                  className="field !text-xs sm:!text-sm"
+                  autoComplete="new-password"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Xác nhận mật khẩu mới
+                </label>
+                <input
+                  type="password"
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  required
+                  placeholder="Nhập lại mật khẩu mới"
+                  className="field !text-xs sm:!text-sm"
+                  autoComplete="new-password"
+                />
+              </div>
+
+              {pwNotice && (
+                <p
+                  role="status"
+                  className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs leading-relaxed ${
+                    pwNotice.type === "error"
+                      ? "border-red-200 bg-red-50 text-red-700"
+                      : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  }`}
+                >
+                  <IconCheck size={14} className="mt-0.5 shrink-0" />
+                  {pwNotice.text}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={changingPw || !currentPassword || !newPassword || !confirmNewPassword}
+                className="btn btn-secondary !py-2 !px-4 text-xs font-semibold w-full"
+              >
+                {changingPw ? "Đang đổi mật khẩu…" : "Đổi mật khẩu"}
               </button>
             </form>
           </section>

@@ -210,6 +210,10 @@ Trả về JSON (KHÔNG markdown wrapper):
 - Chi phí và ngân sách du lịch
 - Thời tiết và thời điểm du lịch tốt nhất
 
+QUY TẮC PHẠM VI (Domain Guardrail):
+- Bạn CHỈ trả lời các câu hỏi liên quan đến du lịch, ẩm thực, văn hóa và lịch trình tại Việt Nam.
+- Nếu người dùng hỏi các chủ đề ngoài chuyên môn (như viết code, giải toán, y tế, tài chính, chính trị...), hãy từ chối lịch sự và hướng người dùng quay lại kế hoạch du lịch.
+
 Hãy trả lời bằng tiếng Việt, thân thiện và chi tiết. Đưa ra gợi ý cụ thể với giá cả ước tính (VND).`;
 
     try {

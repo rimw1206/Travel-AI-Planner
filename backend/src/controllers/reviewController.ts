@@ -102,20 +102,40 @@ export const createReview = async (req: Request, res: Response, next: NextFuncti
     const place = await findPlace(req.params.placeId);
     if (!place) return res.status(404).json({ error: "Không tìm thấy địa điểm" });
 
+    // Kiểm tra trạng thái xác thực email của người dùng:
+    // Nếu tài khoản đã xác thực email (hoặc là Admin) -> tự động duyệt (APPROVED) và hiển thị ngay
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { isEmailVerified: true, role: true },
+    });
+    const isAutoApproved = Boolean(
+      user?.isEmailVerified ||
+      user?.role === "ADMIN" ||
+      req.user?.isEmailVerified ||
+      req.user?.role === "ADMIN"
+    );
+    const targetStatus = isAutoApproved ? "APPROVED" : "PENDING";
+
     const review = await prisma.review.create({
       data: {
         placeId: place.id,
         userId: req.user!.id,
         rating: parsed.data.rating,
         comment: parsed.data.comment || null,
-        status: "PENDING", // Mặc định ở trạng thái PENDING chờ quản trị viên duyệt
+        status: targetStatus,
       },
       include: buildReviewInclude(req.user!.id),
     });
 
+    if (targetStatus === "APPROVED") {
+      await syncPlaceRating(place.id);
+    }
+
     res.status(201).json({
       data: toReviewDto(review),
-      message: "Đã gửi đánh giá thành công! Đánh giá của bạn đang ở trạng thái chờ duyệt và sẽ hiển thị công khai sau khi được quản trị viên phê duyệt.",
+      message: isAutoApproved
+        ? "Đã gửi đánh giá thành công! Đánh giá của bạn đã được hiển thị công khai."
+        : "Đã gửi đánh giá thành công! Đánh giá của bạn đang ở trạng thái chờ duyệt và sẽ hiển thị công khai sau khi được quản trị viên phê duyệt.",
     });
   } catch (error: any) {
     next(error);

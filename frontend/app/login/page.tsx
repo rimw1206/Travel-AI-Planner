@@ -15,6 +15,9 @@ import {
   IconSparkles,
 } from "../../components/Icons";
 
+const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api";
+
 export default function AuthPage() {
   const router = useRouter();
   const { login, register } = useAuth();
@@ -27,6 +30,38 @@ export default function AuthPage() {
     type: "success" | "error";
     text: string;
   } | null>(null);
+
+  // ── Trạng thái Quên mật khẩu ──
+  const [showForgot, setShowForgot] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotNotice, setForgotNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  async function handleForgotPassword(e: React.FormEvent) {
+    e.preventDefault();
+    setForgotLoading(true);
+    setForgotNotice(null);
+    try {
+      const res = await fetch(`${API_BASE}/auth/forgot-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: forgotEmail }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? `Lỗi ${res.status}`);
+      setForgotNotice({ type: "success", text: data.message });
+    } catch (err: any) {
+      setForgotNotice({
+        type: "error",
+        text: err.message ?? "Không thể gửi yêu cầu, vui lòng thử lại.",
+      });
+    } finally {
+      setForgotLoading(false);
+    }
+  }
 
   async function performLogin(email: string, pass: string) {
     setLoading(true);
@@ -54,9 +89,14 @@ export default function AuthPage() {
       setNotice(null);
       try {
         await register({ email: emailInput, password: passwordInput, name: nameInput || undefined });
-        setNotice({ type: "success", text: "Tạo tài khoản thành công!" });
+        setNotice({
+          type: "success",
+          text: "Tạo tài khoản thành công! Vào Hồ sơ cá nhân để xác thực email khi bạn muốn đăng bài cộng đồng, đánh giá địa điểm hoặc bình luận.",
+        });
         const next = new URLSearchParams(window.location.search).get("next");
-        router.push(next && next.startsWith("/") && !next.startsWith("//") ? next : "/my-trips");
+        setTimeout(() => {
+          router.push(next && next.startsWith("/") && !next.startsWith("//") ? next : "/my-trips");
+        }, 1200);
       } catch (err) {
         setNotice({
           type: "error",
@@ -190,6 +230,72 @@ export default function AuthPage() {
           </div>
 
           <div className="p-6 sm:p-8">
+            {/* ── Form Quên mật khẩu ── */}
+            {showForgot ? (
+              <form onSubmit={handleForgotPassword} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="forgot-email"
+                    className="mb-1 block text-xs font-semibold text-slate-700"
+                  >
+                    Email tài khoản
+                  </label>
+                  <input
+                    id="forgot-email"
+                    type="email"
+                    value={forgotEmail}
+                    onChange={(e) => setForgotEmail(e.target.value)}
+                    required
+                    placeholder="name@example.com"
+                    autoComplete="email"
+                    className="field !text-xs sm:!text-sm"
+                  />
+                </div>
+
+                {forgotNotice && (
+                  <p
+                    role="status"
+                    className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs leading-relaxed ${
+                      forgotNotice.type === "error"
+                        ? "border-red-200 bg-red-50 text-red-700"
+                        : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                    }`}
+                  >
+                    <span className="mt-0.5 shrink-0">
+                      <IconCheck size={14} />
+                    </span>
+                    {forgotNotice.text}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={forgotLoading}
+                  className="btn btn-primary w-full !py-2.5 text-xs sm:text-sm font-bold mt-2"
+                >
+                  {forgotLoading ? (
+                    <>
+                      <Spinner />
+                      Đang gửi…
+                    </>
+                  ) : (
+                    "Gửi hướng dẫn đặt lại mật khẩu"
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowForgot(false);
+                    setForgotNotice(null);
+                    setForgotEmail("");
+                  }}
+                  className="w-full text-center text-xs text-slate-500 hover:text-slate-700 transition-colors mt-1"
+                >
+                  ← Quay lại đăng nhập
+                </button>
+              </form>
+            ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               {!isLogin && (
                 <div>
@@ -233,12 +339,27 @@ export default function AuthPage() {
               </div>
 
               <div>
-                <label
-                  htmlFor="password"
-                  className="mb-1 block text-xs font-semibold text-slate-700"
-                >
-                  Mật khẩu
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label
+                    htmlFor="password"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Mật khẩu
+                  </label>
+                  {isLogin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowForgot(true);
+                        setForgotEmail(emailInput);
+                        setForgotNotice(null);
+                      }}
+                      className="text-[11px] text-brand-600 hover:text-brand-700 hover:underline font-medium transition-colors"
+                    >
+                      Quên mật khẩu?
+                    </button>
+                  )}
+                </div>
                 <input
                   id="password"
                   name="password"
@@ -251,6 +372,14 @@ export default function AuthPage() {
                   className="field !text-xs sm:!text-sm"
                 />
               </div>
+
+              {!isLogin && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2.5 text-[11px] leading-relaxed text-sky-900">
+                  <strong>Lưu ý xác thực email:</strong> Sau khi tạo tài khoản, bạn có thể vào mục{" "}
+                  <strong>Hồ sơ cá nhân</strong> để gửi mã xác thực email nhằm mở khóa quyền{" "}
+                  <strong>đăng bài cộng đồng, đánh giá địa điểm và bình luận</strong>.
+                </div>
+              )}
 
               <button
                 type="submit"
@@ -269,6 +398,7 @@ export default function AuthPage() {
                 )}
               </button>
             </form>
+            )}
 
             {/* Thông báo lỗi / thành công */}
             {notice && (

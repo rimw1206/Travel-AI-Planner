@@ -157,6 +157,9 @@ model ItineraryItem {
   title             String?
   description       String?
   category          String?       // ActivityType UI: HOTEL|RESTAURANT|ATTRACTION|ACTIVITY|TRANSPORT|FOOD
+  // Tọa độ riêng của hoạt động thêm/chỉnh tay. Không lấy lại từ Place khi người dùng đã ghim bản đồ.
+  latitude          Float?
+  longitude         Float?
   includedInPackage Boolean       @default(false)
   weightedScore     Float?        // dùng cho valueForMoney = weightedScore / estimatedCostVnd
   createdAt         DateTime      @default(now())
