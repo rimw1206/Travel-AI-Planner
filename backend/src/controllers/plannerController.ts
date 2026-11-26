@@ -15,10 +15,9 @@ import {
   previewItineraryEdit,
   tripInclude,
   formatItinerarySnapshot,
-  isPureQuestionOrInquiry,
 } from "../services/itineraryEditor";
 import { AuthUser, signGuestTripToken, verifyGuestTripToken } from "../middleware/auth";
-import { cityFromMessage, detectAnyCityCandidate } from "../services/planner/intentAgent";
+import { cityFromMessage, detectAnyCityCandidate, extractBasicIntentWithLLM } from "../services/planner/intentAgent";
 import { resolveInputIntent, generateConsultativeAdvice } from "../services/planner/intentResolver";
 import { getSystemSettings } from "../services/settingsService";
 
@@ -114,9 +113,28 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
       });
     }
 
-    const hasDaysInMessage = explicitDays > 0 || DAY_COUNT_RE.test(message);
-    const detectedCity = explicitCity || cityFromMessage(message);
-    const candidateCity = detectedCity || detectAnyCityCandidate(message);
+    // ── Ưu tiên trích xuất bằng LLM (LLM First) ──────────────────
+    // LLM tự đọc hiểu câu tự nhiên để lấy thành phố, số ngày, ngân sách, sở thích.
+    // Chỉ fallback sang regex/thủ công khi LLM chưa kết nối hoặc gặp lỗi mạng.
+    const llmIntent = await extractBasicIntentWithLLM(message);
+
+    const detectedCity =
+      explicitCity ||
+      llmIntent?.city ||
+      cityFromMessage(message);
+
+    const candidateCity =
+      detectedCity ||
+      detectAnyCityCandidate(message);
+
+    const extractedDays =
+      explicitDays > 0
+        ? explicitDays
+        : (llmIntent?.days && llmIntent.days > 0
+            ? llmIntent.days
+            : parseDaysFromMessage(message));
+
+    const hasDaysInMessage = Boolean(extractedDays && extractedDays > 0);
 
     // 3. Chốt chặn Clarification: hỏi lại ngay nếu thiếu thông tin cốt lõi
     const missing_fields: Array<"city" | "days"> = [];
@@ -177,7 +195,7 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
 
     // 4. Kiểm tra giới hạn số ngày tối đa (theo cấu hình hệ thống)
     const settings = await getSystemSettings();
-    const finalDays = explicitDays || parseDaysFromMessage(message) || 1;
+    const finalDays = extractedDays || 1;
 
     if (finalDays > settings.maxDays) {
       return res.status(422).json({
@@ -235,7 +253,9 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
         city: result.intent.city,
         days: result.intent.days,
         people: result.intent.people,
+        // Hạn mức và chi phí thực tế là hai số độc lập; không dùng tổng chi phí làm hạn mức.
         totalBudgetVnd: result.intent.targetBudgetVnd || result.itinerary.totalCost || null,
+        budgetCapVnd: result.intent.targetBudgetVnd || null,
         userId: ownerId,
         itineraryDays: {
           create: result.itinerary.days.map((day) => ({
@@ -246,7 +266,7 @@ export const generate = async (req: Request, res: Response, next: NextFunction) 
                 placeId: act.placeId,
                 order: idx,
                 startTime: act.time,
-                estimatedCostVnd: act.costVnd || null,
+                estimatedCostVnd: act.costVnd ?? act.place?.avgPriceVnd ?? ((act.place as any)?.entryFee ?? null),
                 title: act.place?.name || act.note || "Hoạt động",
                 description: act.note || act.place?.address || null,
                 category: act.place?.category || "ACTIVITY",
@@ -356,10 +376,28 @@ export const generateStream = async (req: Request, res: Response) => {
       return res.end();
     }
 
-    const detectedCity = explicitCity || cityFromMessage(message);
-    const candidateCity = detectedCity || detectAnyCityCandidate(message);
+    // ── Ưu tiên trích xuất bằng LLM (LLM First) ──────────────────
+    // LLM đọc hiểu tự nhiên để lấy thành phố, số ngày, ngân sách, sở thích.
+    // Chỉ fallback sang regex/thủ công khi LLM chưa kết nối hoặc gặp lỗi mạng.
+    const llmIntent = await extractBasicIntentWithLLM(message);
 
-    const hasDaysInMessage = explicitDays > 0 || DAY_COUNT_RE.test(message);
+    const detectedCity =
+      explicitCity ||
+      llmIntent?.city ||
+      cityFromMessage(message);
+
+    const candidateCity =
+      detectedCity ||
+      detectAnyCityCandidate(message);
+
+    const extractedDays =
+      explicitDays > 0
+        ? explicitDays
+        : (llmIntent?.days && llmIntent.days > 0
+            ? llmIntent.days
+            : parseDaysFromMessage(message));
+
+    const hasDaysInMessage = Boolean(extractedDays && extractedDays > 0);
 
     const missing_fields: Array<"city" | "days"> = [];
     if (!candidateCity) missing_fields.push("city");
@@ -397,7 +435,7 @@ export const generateStream = async (req: Request, res: Response) => {
     }
 
     const settings = await getSystemSettings();
-    const finalDays = explicitDays || (message.match(DAY_COUNT_RE) ? parseInt(message.match(DAY_COUNT_RE)![1], 10) : 1);
+    const finalDays = extractedDays || 1;
     if (finalDays > settings.maxDays) {
       send("clarification", {
         code: "EXCEEDED_MAX_DAYS",
@@ -456,7 +494,10 @@ export const generateStream = async (req: Request, res: Response) => {
         city: result.intent.city,
         days: result.intent.days,
         people: result.intent.people,
-        totalBudgetVnd: result.itinerary.totalCost || null,
+        // Luồng streaming trước đây lưu nhầm tổng thực tế thành hạn mức, khiến lịch trình
+        // vượt 5tr vẫn hiển thị 5tr sau khi khôi phục.
+        totalBudgetVnd: result.intent.targetBudgetVnd || result.itinerary.totalCost || null,
+        budgetCapVnd: result.intent.targetBudgetVnd || null,
         userId: ownerId,
         itineraryDays: {
           create: result.itinerary.days.map((day) => ({
@@ -467,7 +508,7 @@ export const generateStream = async (req: Request, res: Response) => {
                 placeId: act.placeId,
                 order: idx,
                 startTime: act.time,
-                estimatedCostVnd: act.costVnd || null,
+                estimatedCostVnd: act.costVnd ?? act.place?.avgPriceVnd ?? ((act.place as any)?.entryFee ?? null),
                 title: act.place?.name || act.note || "Hoạt động",
                 description: act.note || act.place?.address || null,
                 category: act.place?.category || "ACTIVITY",
@@ -619,7 +660,7 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
       // A. Nếu có pendingAction đang chờ xác nhận:
       if (pendingAction && typeof pendingAction === "object" && pendingAction.action) {
         if (isAgreement) {
-          const applied = await applyItineraryEdit(itineraryId, pendingAction, message || "Xác nhận");
+          const applied = await applyItineraryEdit(itineraryId, pendingAction, message || "Xác nhận", history);
           const updated = await prisma.itinerary.findUnique({
             where: { id: itineraryId },
             include: {
@@ -671,14 +712,33 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
 
       // B. LLM phân loại với lịch sử và đề xuất đang chờ (nếu có):
       const itinerarySnapshot = formatItinerarySnapshot(trip);
-      const intentHistory = pendingAction?.action
+      const isUserAsking = /cái nào|cai nao|mắc nhất|mac nhat|đắt nhất|dat nhat|rẻ nhất|re nhat|là gì|la gi|là sao|la sao|thế nào|the nao|\?/.test(message || "");
+      const intentHistory = (pendingAction?.action && !isUserAsking)
         ? [...history.slice(-4), { role: "system", content: `ĐỀ XUẤT ĐANG CHỜ: ${pendingAction.action} | hoạt động: ${pendingAction.target || "không rõ"} | ngày: ${pendingAction.dayIndex || "không rõ"}.` }]
         : history;
       let action = await classifyEditIntent(effectiveMessage, intentHistory, itinerarySnapshot);
 
       // LLM quyết định liệu đây có phải lời tiếp nối đề xuất cũ. Backend chỉ
-      // ghép lại ID nội bộ sau khi mô hình đã quyết định như vậy.
-      if (action.usePendingTarget && pendingAction?.targetItemId) {
+      // ghép lại ID nội bộ khi action HIỆN TẠI chưa tự chỉ định target mới cụ thể.
+      if (action.action === "REPLACE" && pendingAction?.target) {
+        // Nếu câu mới người dùng nói "thay nó..." nhưng lượt trước vừa hỏi câu hỏi khác (VD: "cái nào mắc nhất"),
+        // ưu tiên target từ ngữ cảnh tin nhắn trước đó của Assistant thay vì giữ target cũ bị kẹt.
+        const lastAssistantMsg = [...(history || [])].reverse().find((h) => h.role === "assistant")?.content || "";
+        const quotedMatch = lastAssistantMsg.match(/["“]([^"”]+)["”]/);
+        if (quotedMatch && quotedMatch[1] && quotedMatch[1] !== pendingAction.target) {
+          action.target = quotedMatch[1];
+          action.targetItemId = undefined;
+          action.usePendingTarget = false;
+        }
+      }
+
+      const hasSpecificNewTarget = Boolean(
+        action.target &&
+        action.target !== "bất kỳ" &&
+        action.target !== "pending" &&
+        action.target !== pendingAction?.target
+      );
+      if (action.usePendingTarget && pendingAction?.targetItemId && !hasSpecificNewTarget) {
         action.targetItemId = pendingAction.targetItemId;
         action.target = pendingAction.target;
         action.targetCategory = pendingAction.targetCategory;
@@ -687,7 +747,7 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
       }
       if (action.action !== "NONE") {
         // Tạo câu hỏi xác nhận kèm bản xem trước (Preview)
-        const preview = await previewItineraryEdit(itineraryId, action, message);
+        const preview = await previewItineraryEdit(itineraryId, action, message, history);
         if (!preview.canApply) {
           return res.json({
             data: {
@@ -714,9 +774,10 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         });
       }
 
-      // AI chủ động hỏi lại khi không đủ chắc chắn; không rơi sang gợi ý/tự sửa.
-      // NẾU là câu hỏi thuần túy (hỏi giá, cái nào đắt nhất, bao xa...), TUYỆT ĐỐI KHÔNG hỏi ngược mà chuyển sang chatWithContext trả lời trực tiếp.
-      if (action.action === "NONE" && action.clarificationQuestion && !isPureQuestionOrInquiry(message, action.reason)) {
+      // LLM chủ động hỏi lại khi cần làm rõ ý định của người dùng TRONG THAO TÁC SỬA LỊCH
+      // (chỉ hỏi lại khi người dùng có ý định chỉnh sửa lịch trình nhưng thiếu thông tin; TUYỆT ĐỐI KHÔNG chặn khi người dùng hỏi han, thắc mắc thông tin)
+      const isQuestionOrInquiry = /là gì|la gi|là sao|la sao|thế nào|the nao|có gì|co gi|ở đâu|o dau|mấy giờ|may gio|bao nhiêu|bao nhieu|như thế nào|nhu the nao|tại sao|tai sao|sao lại|sao lai|\?/.test(message || "");
+      if (action.action === "NONE" && action.clarificationQuestion && !isQuestionOrInquiry) {
         return res.json({
           data: {
             response: action.clarificationQuestion,

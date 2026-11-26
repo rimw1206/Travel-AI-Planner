@@ -33,6 +33,8 @@ export interface ApiTrip {
       category: string | null;
       includedInPackage: boolean;
       placeId: string | null;
+      latitude: number | null;
+      longitude: number | null;
       place?: {
         id: string;
         name: string;
@@ -62,8 +64,9 @@ export function hydrateFromTrip(trip: ApiTrip): PlannerResult {
           "ACTIVITY") as ActivityType,
       costVnd: it.estimatedCostVnd ?? 0,
       costIncludedInAccommodation: it.includedInPackage,
-      latitude: it.place?.latitude ?? null,
-      longitude: it.place?.longitude ?? null,
+      // Tọa độ ghim tay luôn thắng tọa độ mặc định của Place.
+      latitude: it.latitude ?? it.place?.latitude ?? null,
+      longitude: it.longitude ?? it.place?.longitude ?? null,
     })),
   }));
 
@@ -79,20 +82,21 @@ export function hydrateFromTrip(trip: ApiTrip): PlannerResult {
   );
 
   // hotelCost: tính từ item HOTEL với includedInPackage=true
-  const hotelItems = days.flatMap((d) =>
-    d.items.filter((it) => it.type === "HOTEL" || it.costIncludedInAccommodation)
+  const rawHotelItems = trip.itineraryDays.flatMap((d) =>
+    d.items.filter((it) => it.category === "HOTEL" || it.place?.category === "HOTEL" || it.includedInPackage)
   );
   // Khách sạn tính theo đêm: 1 khách sạn × (days - 1) đêm
   const nights = Math.max(0, trip.days - 1);
   const hotelPricePerNight =
-    hotelItems.length > 0
-      ? (hotelItems[0].costVnd || 0)
+    rawHotelItems.length > 0
+      ? (rawHotelItems[0].estimatedCostVnd || (rawHotelItems[0].place as any)?.avgPriceVnd || 350000)
       : 0;
-  // Nếu hotelPricePerNight = 0 (includedInPackage không có giá), fallback sang totalBudgetVnd hint
-  // Tính tổng thực tế từ DB (estimatedCostVnd các ngày đã gồm hotel nếu backend cộng vào)
+
+  const computedHotelCost = hotelPricePerNight * nights;
   const dbTotal = trip.itineraryDays.reduce((s, d) => s + (d.estimatedCostVnd ?? 0), 0);
-  // hotelCost = dbTotal - activitiesCost (phần còn lại là hotel)
-  const hotelCostDerived = Math.max(0, dbTotal - activitiesCost);
+  const hotelCostDerived = computedHotelCost > 0 ? computedHotelCost : Math.max(0, dbTotal - activitiesCost);
+
+  const selectedHotelPlace = (rawHotelItems[0]?.place as any) || null;
 
   const cap = trip.budgetCapVnd ?? trip.totalBudgetVnd ?? 0;
   const totalCost = activitiesCost + hotelCostDerived;
@@ -112,6 +116,14 @@ export function hydrateFromTrip(trip: ApiTrip): PlannerResult {
     pool: { hotels: 0, mainDining: 0, cafeAndSnacks: 0, attractions: 0 },
     days,
     activitiesCost,
+    hotel: selectedHotelPlace,
+    accommodation: selectedHotelPlace ? {
+      required: true,
+      status: "satisfied",
+      hotel: selectedHotelPlace,
+      nights,
+      estimatedCostVnd: hotelCostDerived,
+    } : null,
     hotelCost: hotelCostDerived || undefined,
     budgetSummary: {
       totalBudgetVnd: cap,
@@ -136,6 +148,8 @@ export function toPlanPayload(r: PlannerResult) {
       startTime: it.time || null,
       estimatedCostVnd: it.costVnd || 0,
       includedInPackage: Boolean(it.costIncludedInAccommodation),
+      latitude: it.latitude ?? null,
+      longitude: it.longitude ?? null,
     })),
   }));
 }

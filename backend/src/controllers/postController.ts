@@ -78,15 +78,26 @@ function buildInclude(userId?: string): Prisma.PostInclude {
 /** GET /api/posts?city= — bảng tin cộng đồng, mới nhất trước */
 export const listPosts = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const city = req.query.city ? String(req.query.city) : undefined;
+    const city   = req.query.city   ? String(req.query.city)   : undefined;
+    const cursor = req.query.cursor ? String(req.query.cursor) : undefined;
+    const limit  = Math.min(Number(req.query.limit ?? 15), 50);
+
     const posts = await prisma.post.findMany({
       where: city ? { city } : {},
       include: buildInclude(req.user?.id),
       orderBy: { createdAt: "desc" },
-      take: 50,
+      take: limit + 1,                        // lấy thêm 1 để biết còn trang sau không
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
 
-    res.json({ data: posts.map(toPostDto) });
+    const hasMore  = posts.length > limit;
+    const items    = hasMore ? posts.slice(0, limit) : posts;
+    const nextCursor = hasMore ? items[items.length - 1]?.id ?? null : null;
+
+    res.json({
+      data: items.map(toPostDto),
+      meta: { hasMore, nextCursor },
+    });
   } catch (error) {
     next(error);
   }

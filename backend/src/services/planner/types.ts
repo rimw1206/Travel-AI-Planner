@@ -64,6 +64,26 @@ export interface ExtractedIntent {
   negativePreferences: string[];   // Những điều user không muốn: VD: ["chay", "hải sản"]
   spatialConstraints: SpatialConstraints;
   vibe: string;
+  evidence?: {
+    city?: string | null;
+    days?: string | null;
+    people?: string | null;
+    budget?: string | null;
+    interests?: string[];
+    dietaryRestrictions?: string[];
+    dietary?: string[];
+    negativePreferences?: string[];
+    negatives?: string[];
+    mustVisitPlaces?: string[];
+    mustVisit?: string[];
+  };
+  ambiguities?: Array<{
+    field: string;
+    issue: string;
+    clarificationQuestion: string;
+    suggestedOptions?: string[];
+  }>;
+  isDegraded?: boolean;
 }
 
 // ============================================================

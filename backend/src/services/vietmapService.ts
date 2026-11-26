@@ -85,11 +85,39 @@ export class VietMapService {
       }
 
       const path = response.data.paths[0];
+      // VietMap API:
+      // - Nếu time > 10,000,000 hoặc là ms -> time / 60000
+      // - Tuy nhiên một số phiên bản trả về time tính bằng giây (seconds) hoặc ms.
+      // Kiểm tra tính hợp lý theo cự ly: Với quãng đường distance (m), tốc độ trung bình ~30-50 km/h:
+      // durationMinutes hợp lý sẽ trong khoảng (distance / 1000) / 60h đến (distance / 1000) / 10h * 60m.
+      let durationMinutes = Math.round(path.time / 60000);
+      if (durationMinutes > 600 && path.distance < 500_000) {
+        // Nếu time tính bằng giây hoặc trả về quá lớn bất thường
+        if (Math.round(path.time / 3600) < 500) {
+          // Khả năng time đang tính bằng giây
+          const minsFromSec = Math.round(path.time / 60);
+          if (minsFromSec > 0 && minsFromSec < 1000) {
+            durationMinutes = minsFromSec;
+          }
+        }
+      }
+
+      // Bảo vệ: Nếu durationMinutes quá phi lý so với quãng đường (ví dụ 270km mà mất 4251 phút ~ 70 tiếng):
+      const distKm = path.distance / 1000;
+      if (distKm > 0) {
+        const avgSpeed = distKm / (durationMinutes / 60);
+        // Vận tốc trung bình ô tô/xe máy ở Việt Nam: 20km/h - 70km/h. Nếu < 10km/h thì chuẩn hóa lại
+        if (avgSpeed < 8) {
+          const normalSpeed = vehicle === 'bike' ? 32 : 36;
+          durationMinutes = Math.max(2, Math.round((distKm / normalSpeed) * 60));
+        }
+      }
+
       return {
         distance: path.distance, // meters
         distanceKm: (path.distance / 1000).toFixed(2),
-        duration: path.time, // milliseconds
-        durationMinutes: Math.round(path.time / 60000),
+        duration: path.time,
+        durationMinutes,
         geometry: path.points,
         instructions: path.instructions || [],
         bbox: path.bbox,

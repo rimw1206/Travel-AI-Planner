@@ -12,6 +12,7 @@ tripRoutes.get('/:id', optionalAuth, tripController.getTrip);
 
 // Ghi: nếu có token thì gắn vào user, guest được phép tạo và cập nhật chuyến đi của guest
 tripRoutes.post('/', optionalAuth, tripController.createTrip);
+tripRoutes.post('/:id/claim', requireAuth, tripController.claimTrip);
 tripRoutes.put('/:id', optionalAuth, tripController.updateTrip);
 tripRoutes.patch('/:id/share', requireAuth, tripController.setShare);
 tripRoutes.patch('/:id/weights', requireAuth, tripController.updateTripWeights);

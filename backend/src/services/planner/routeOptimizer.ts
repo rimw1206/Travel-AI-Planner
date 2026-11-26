@@ -20,6 +20,7 @@ import {
   VehicleMode,
   LegStatus,
 } from "./types";
+import { inferPlaceFeatures } from "./poiEnricher";
 
 export { VehicleMode, LegStatus, RouteSegment, DayRouteInfo };
 
@@ -434,6 +435,20 @@ function totalDistance(activities: FinalActivity[]): number {
   return total;
 }
 
+function isCompatibleWithSlot(place: any, targetSlot: string): boolean {
+  const feat = inferPlaceFeatures(place);
+  if (!feat.best_time || feat.best_time.length === 0) return true;
+  if (targetSlot === "morning_activity") {
+    return feat.best_time.includes("morning");
+  }
+  if (targetSlot === "afternoon_activity") {
+    // Nếu điểm chỉ đi sáng sớm (săn mây, ngắm bình minh), cấm swap sang buổi chiều
+    if (feat.best_time.length === 1 && feat.best_time[0] === "morning") return false;
+    return feat.best_time.includes("afternoon");
+  }
+  return true;
+}
+
 /**
  * Thử hoán đổi các activity trong cùng swappable group để giảm tổng quãng đường.
  * Chỉ swap nếu kết quả tốt hơn (greedy) và cả 2 điểm đều có toạ độ hợp lệ.
@@ -461,12 +476,14 @@ function optimizeDayOrder(activities: FinalActivity[]): FinalActivity[] {
           const idxA = indices[i];
           const idxB = indices[j];
 
-          // Không swap nếu 1 trong 2 điểm thiếu toạ độ
+          // Không swap nếu 1 trong 2 điểm thiếu toạ độ hoặc vi phạm khung thời gian phù hợp (best_time)
           if (
             result[idxA].place.latitude == null ||
             result[idxA].place.longitude == null ||
             result[idxB].place.latitude == null ||
-            result[idxB].place.longitude == null
+            result[idxB].place.longitude == null ||
+            !isCompatibleWithSlot(result[idxA].place, result[idxB].slot) ||
+            !isCompatibleWithSlot(result[idxB].place, result[idxA].slot)
           ) {
             continue;
           }
@@ -475,7 +492,7 @@ function optimizeDayOrder(activities: FinalActivity[]): FinalActivity[] {
 
           // Swap
           [result[idxA], result[idxB]] = [result[idxB], result[idxA]];
-          // Giữ nguyên time/slot metadata
+          // Giữ nguyên time/slot metadata và xoá cảnh báo cũ dính slot cũ
           const tmpTime = result[idxA].time;
           const tmpSlot = result[idxA].slot;
           result[idxA] = {
@@ -483,7 +500,9 @@ function optimizeDayOrder(activities: FinalActivity[]): FinalActivity[] {
             time: result[idxB].time,
             slot: result[idxB].slot,
           };
+          delete result[idxA].scheduleIssue;
           result[idxB] = { ...result[idxB], time: tmpTime, slot: tmpSlot };
+          delete result[idxB].scheduleIssue;
 
           const after = totalDistance(result);
 

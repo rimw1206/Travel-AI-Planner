@@ -3,7 +3,8 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../db/prismaClient";
 import { signToken, signVerificationToken, verifyVerificationToken, AuthUser, userFromRequest } from "../middleware/auth";
-import { sendVerificationEmail, isEmailConfigured } from "../services/emailService";
+import { sendVerificationEmail, sendResetPasswordEmail, isEmailConfigured } from "../services/emailService";
+import crypto from "crypto";
 
 const registerSchema = z.object({
   email: z.string().email("Email không hợp lệ"),
@@ -30,25 +31,14 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
       return res.status(409).json({ error: "Email đã được đăng ký" });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 giờ
-
     const user = await prisma.user.create({
       data: {
         email: email.toLowerCase(),
         name: name ?? email.split("@")[0],
         passwordHash: await bcrypt.hash(password, 10),
         role: "USER",
-        verifyOtp: otp,
-        verifyOtpExpiresAt: expiresAt,
       },
     });
-
-    const verifyToken = signVerificationToken(user.id, user.email);
-    // Gửi email xác thực nền (không chặn đăng ký nếu gửi mail gặp lỗi mạng)
-    sendVerificationEmail(user.email, user.name, otp, verifyToken).catch((err) =>
-      console.error("[AUTH] Lỗi gửi email xác thực khi đăng ký:", err)
-    );
 
     const authUser: AuthUser = {
       id: user.id,
@@ -58,7 +48,8 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
       isEmailVerified: user.isEmailVerified,
     };
     res.status(201).json({
-      message: "Đăng ký thành công! Hệ thống đã gửi email xác thực đến hộp thư của bạn.",
+      message:
+        "Đăng ký thành công! Bạn có thể vào trang Hồ sơ cá nhân để xác thực email bất cứ lúc nào nhằm mở khóa quyền đăng bài cộng đồng, đánh giá địa điểm và bình luận.",
       data: {
         token: signToken(authUser),
         user: {
@@ -178,8 +169,6 @@ export const sendVerifyOtp = async (req: Request, res: Response, next: NextFunct
     res.json({
       message: emailResult.message || `Đã gửi mã xác thực và link kích hoạt đến email ${user.email}.`,
       emailConfigured: isEmailConfigured(),
-      devOtp: emailResult.devLink ? otp : undefined,
-      devLink: emailResult.devLink,
     });
   } catch (error) {
     next(error);
@@ -362,6 +351,160 @@ export const verifyEmail = async (req: Request, res: Response, next: NextFunctio
         user: updated,
       },
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ─── Quên mật khẩu ────────────────────────────────────────────────────────────
+
+/**
+ * POST /api/auth/forgot-password
+ * Nhận email → tạo reset token (1 giờ) lưu hash vào verifyOtp → gửi link qua email
+ * Luôn trả 200 để tránh lộ email tồn tại hay không.
+ */
+export const forgotPassword = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const schema = z.object({ email: z.string().email("Email không hợp lệ") });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Email không hợp lệ" });
+    }
+    const email = parsed.data.email.toLowerCase();
+
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, email: true, name: true, disabled: true },
+    });
+
+    // Luôn trả 200 (không lộ email có tồn tại không)
+    const SUCCESS_MSG = "Nếu email này tồn tại trong hệ thống, chúng tôi đã gửi hướng dẫn đặt lại mật khẩu. Vui lòng kiểm tra hộp thư (kể cả thư rác).";
+
+    if (!user || user.disabled) {
+      return res.json({ message: SUCCESS_MSG });
+    }
+
+    // Tạo token ngẫu nhiên 32 bytes, lưu hash SHA-256 vào verifyOtp (tái dụng cột sẵn có)
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 giờ
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        verifyOtp: `RESET:${tokenHash}`,
+        verifyOtpExpiresAt: expiresAt,
+      },
+    });
+
+    // Gửi email chứa rawToken (không lưu raw vào DB)
+    await sendResetPasswordEmail(user.email, user.name, rawToken);
+
+    return res.json({ message: SUCCESS_MSG });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/auth/reset-password
+ * Nhận { token, email, newPassword } → xác minh token → đặt lại mật khẩu
+ */
+export const resetPassword = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const schema = z.object({
+      token: z.string().min(1),
+      email: z.string().email(),
+      newPassword: z.string().min(8, "Mật khẩu mới cần ít nhất 8 ký tự").max(72),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Dữ liệu không hợp lệ" });
+    }
+    const { token, email, newPassword } = parsed.data;
+
+    const user = await prisma.user.findUnique({
+      where: { email: email.toLowerCase() },
+      select: { id: true, verifyOtp: true, verifyOtpExpiresAt: true, disabled: true },
+    });
+
+    const INVALID_MSG = "Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Vui lòng yêu cầu lại.";
+
+    if (!user || user.disabled) {
+      return res.status(400).json({ error: INVALID_MSG });
+    }
+
+    if (!user.verifyOtp?.startsWith("RESET:") || !user.verifyOtpExpiresAt) {
+      return res.status(400).json({ error: INVALID_MSG });
+    }
+
+    if (new Date() > user.verifyOtpExpiresAt) {
+      return res.status(400).json({ error: "Liên kết đặt lại mật khẩu đã hết hạn (1 giờ). Vui lòng yêu cầu lại." });
+    }
+
+    // Kiểm tra hash token
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    const storedHash = user.verifyOtp.replace("RESET:", "");
+    if (tokenHash !== storedHash) {
+      return res.status(400).json({ error: INVALID_MSG });
+    }
+
+    // Đặt lại mật khẩu và xóa token
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash: await bcrypt.hash(newPassword, 10),
+        verifyOtp: null,
+        verifyOtpExpiresAt: null,
+      },
+    });
+
+    return res.json({ message: "Mật khẩu đã được đặt lại thành công! Bạn có thể đăng nhập bằng mật khẩu mới." });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/auth/change-password  (cần requireAuth)
+ * Nhận { currentPassword, newPassword } → xác minh mật khẩu hiện tại → cập nhật mới
+ */
+export const changePassword = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const schema = z.object({
+      currentPassword: z.string().min(1, "Vui lòng nhập mật khẩu hiện tại"),
+      newPassword: z.string().min(8, "Mật khẩu mới cần ít nhất 8 ký tự").max(72),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Dữ liệu không hợp lệ" });
+    }
+    const { currentPassword, newPassword } = parsed.data;
+
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { id: true, passwordHash: true },
+    });
+
+    if (!user?.passwordHash) {
+      return res.status(400).json({ error: "Tài khoản này chưa có mật khẩu." });
+    }
+
+    const isMatch = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!isMatch) {
+      return res.status(401).json({ error: "Mật khẩu hiện tại không đúng." });
+    }
+
+    if (currentPassword === newPassword) {
+      return res.status(400).json({ error: "Mật khẩu mới phải khác mật khẩu hiện tại." });
+    }
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: await bcrypt.hash(newPassword, 10) },
+    });
+
+    return res.json({ message: "Đổi mật khẩu thành công!" });
   } catch (error) {
     next(error);
   }

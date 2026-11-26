@@ -124,6 +124,11 @@ function checkSemanticSafe(place: Place, slot: SlotType, intent?: ExtractedInten
     if (features.best_time.length === 1 && features.best_time[0] === "morning") {
       if (isEveningSlot) return false;
     }
+
+    // 3. Slot hoạt động tối (evening_activity) BẮT BUỘC điểm đến phải hỗ trợ/mở cửa buổi tối (chặn bảo tàng, chùa, thác ban ngày)
+    if (slot === "evening_activity" && !features.best_time.includes("evening")) {
+      return false;
+    }
   }
 
   // 3. Giờ mở cửa: Không chọn điểm đóng cửa vào thời gian dự kiến của slot
@@ -559,6 +564,38 @@ function normalizeSlotKey(slot: string): string {
                 );
                 plannerSemanticHard++;
                 place = undefined;
+              } else if (
+                slotSpecificPrefs.length > 0 &&
+                (slotDef.slot === "breakfast" || slotDef.slot === "lunch" || slotDef.slot === "dinner") &&
+                !candidateMatchesAnyPreference(place, slotSpecificPrefs)
+              ) {
+                // Kiểm tra nếu trong pool còn món đúng yêu cầu người dùng cho slot này
+                const poolForSlot = slotDef.slot === "breakfast" ? pool.cafeAndSnacks : pool.mainDining;
+                const hasMatchingCandidate = poolForSlot.some(
+                  (p) => !usedIds.has(p.id) && candidateMatchesAnyPreference(p, slotSpecificPrefs)
+                );
+                if (hasMatchingCandidate) {
+                  errors.push(
+                    `Hard Validator loại Ngày ${template.dayIndex}/${slotDef.slot}: Địa điểm (${place.name}) không khớp món yêu cầu (${slotSpecificPrefs.join(", ")}). Hệ thống sẽ thay bằng ứng viên chuẩn.`
+                  );
+                  plannerSemanticHard++;
+                  place = undefined;
+                } else {
+                  // Pool không có món thỏa mãn, chấp nhận địa điểm của Planner
+                  usedIds.add(place.id);
+                  const { sanitizedNote: sn1, hadMismatch: hm1 } = sanitizeActivityNote(
+                    assignment.note,
+                    place,
+                    allPool,
+                    slotDef.slot
+                  );
+                  note = sn1;
+                  if (hm1) canonicalMismatchCount++;
+                  plannerValid++;
+                  if (isGrilled && (slotDef.slot === "lunch" || slotDef.slot === "dinner")) {
+                    hadGrilledMealToday = true;
+                  }
+                }
               } else {
                 // PASS! Grounded and verified
                 usedIds.add(place.id);
@@ -988,6 +1025,27 @@ function normalizeSlotKey(slot: string): string {
   const scheduleFeasibility = validateScheduleFeasibility(finalDays);
   if (scheduleFeasibility.hasIssues) {
     errors.push(...scheduleFeasibility.validationErrors);
+  }
+
+  // 6. Ngân sách (Budget Constraint Verification)
+  if (intent.targetBudgetVnd && intent.targetBudgetVnd > 0) {
+    const actualTotal = isGeoConflict ? activitiesCost : totalCost;
+    const isOverBudget = actualTotal > intent.targetBudgetVnd * 1.15; // vượt quá 15%
+    const isWithinBudget = actualTotal <= intent.targetBudgetVnd;
+    constraintsSummary.push({
+      id: "budget-limit",
+      name: `Ngân sách: ${intent.targetBudgetVnd.toLocaleString("vi-VN")}đ`,
+      status: isWithinBudget ? "satisfied" : isOverBudget ? "conflict" : "unverified",
+      category: "destination",
+      detail: isWithinBudget
+        ? `Tổng chi phí ước tính ${actualTotal.toLocaleString("vi-VN")}đ nằm trong hạn mức (${Math.round((actualTotal / intent.targetBudgetVnd) * 100)}%)`
+        : isOverBudget
+          ? `Tổng chi phí ước tính ${actualTotal.toLocaleString("vi-VN")}đ vượt quá ngân sách (${Math.round((actualTotal / intent.targetBudgetVnd - 1) * 100)}%)`
+          : `Tổng chi phí ước tính ${actualTotal.toLocaleString("vi-VN")}đ xấp xỉ ngân sách (~${Math.round((actualTotal / intent.targetBudgetVnd) * 100)}%)`,
+    });
+    if (isOverBudget) {
+      errors.push(`Tổng chi phí (${actualTotal.toLocaleString("vi-VN")}đ) vượt quá ngân sách đề ra (${intent.targetBudgetVnd.toLocaleString("vi-VN")}đ).`);
+    }
   }
 
   constraintsSummary.push({

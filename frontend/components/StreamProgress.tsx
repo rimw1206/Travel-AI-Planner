@@ -109,10 +109,24 @@ function stepSubLabel(step: StreamStep): string | null {
 // Component chính
 // ──────────────────────────────────────────────────────────────────────────────
 export default function StreamProgress({ steps }: { steps: StreamStep[] }) {
-  // Tìm step hiện tại đang chạy (chưa done) và index
   const stepMap = new Map<string, StreamStep>(steps.map((s) => [s.step, s]));
+
+  // Vị trí lớn nhất của một bước đã hoàn thành
+  const maxDoneIdx = Math.max(
+    -1,
+    ...STEP_ORDER.map((k, i) => {
+      const s = stepMap.get(k);
+      return s?.done || s?.message?.includes("✅") ? i : -1;
+    })
+  );
+
+  // Bước hiện tại đang chạy (chưa done và nằm sau các bước đã hoàn tất)
   const currentActiveIndex = STEP_ORDER.findIndex(
-    (k) => stepMap.has(k) && !stepMap.get(k)!.done
+    (k, idx) =>
+      stepMap.has(k) &&
+      !stepMap.get(k)!.done &&
+      !stepMap.get(k)!.message?.includes("✅") &&
+      idx > maxDoneIdx
   );
 
   return (
@@ -133,7 +147,11 @@ export default function StreamProgress({ steps }: { steps: StreamStep[] }) {
         <ol className="relative space-y-0">
           {STEP_ORDER.map((key, idx) => {
             const stepData = stepMap.get(key);
-            const isDone = stepData?.done === true;
+            // Một bước được tính là hoàn thành nếu có cờ done, thông điệp có checkmark hoàn tất, hoặc bất kỳ bước tiếp theo nào đã hoàn thành
+            const isDone =
+              stepData?.done === true ||
+              Boolean(stepData?.message?.includes("✅")) ||
+              (Boolean(stepData) && idx < maxDoneIdx);
             const isActive = !isDone && idx === currentActiveIndex;
             const isPending = !isDone && !isActive;
             const subLabel = stepData ? stepSubLabel(stepData) : null;

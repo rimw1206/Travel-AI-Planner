@@ -240,15 +240,13 @@ export function inferPlaceFeatures(place: {
   const searchStr = `${norm} ${tags.join(" ")} ${desc}`;
 
   // Địa điểm chỉ hoạt động / phù hợp buổi tối (Nightlife, chợ đêm, pub, bar)
+  // Dùng regex word boundary để tránh khớp nhầm: barista, barbecue, public
   const isNightOnly =
     searchStr.includes("chợ đêm") ||
     searchStr.includes("cho dem") ||
     searchStr.includes("night market") ||
-    searchStr.includes("pub") ||
-    searchStr.includes("bar") ||
-    searchStr.includes("vũ trường") ||
-    searchStr.includes("club") ||
-    searchStr.includes("acoustic");
+    /\b(?:pub|beer pub|vũ trường|vu truong|nightclub|night club)\b/i.test(searchStr) ||
+    /\b(?:bar|quán bar|cocktail bar|wine bar)\b(?!\s*(?:ista|becue|bq))/i.test(searchStr);
 
   if (isNightOnly) {
     return {
@@ -344,7 +342,8 @@ export function inferPlaceFeatures(place: {
 export function formatCandidateWithFeatures(
   place: Place,
   isMustVisit: boolean = false,
-  isMealMatch: boolean = false
+  isMealMatch: boolean = false,
+  alias?: string
 ): string {
   const feat = inferPlaceFeatures(place);
   const stars = isMustVisit ? " ⭐⭐(BẮT BUỘC)" : isMealMatch ? " ⭐" : "";
@@ -369,6 +368,7 @@ export function formatCandidateWithFeatures(
     .join(",");
 
   const tagPart = cleanTags ? ` [${cleanTags}]` : "";
+  const idLabel = alias ? `[${alias}]` : place.id;
 
-  return `    ${place.id} "${place.name}"${tagPart} | Giờ: [${timeLabels}]${stars}`;
+  return `    ${idLabel} "${place.name}"${tagPart} | Giờ: [${timeLabels}]${stars}`;
 }

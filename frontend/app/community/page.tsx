@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, Suspense } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import SiteHeader from "../../components/SiteHeader";
 import CommentThread from "../../components/CommentThread";
 import { apiFetch, useAuth } from "../../lib/auth";
+import { confirmModal, alertModal } from "../../components/AppDialog";
 import {
   IconHeart,
   IconTrend,
@@ -71,8 +72,9 @@ const PRESET_IMAGES = [
  * Trang Cộng đồng — bảng tin kinh nghiệm du lịch thực tế.
  * Hỗ trợ hiển thị và thêm hình ảnh, toolbar lọc/tìm kiếm/sắp xếp thông minh.
  */
-export default function CommunityPage() {
+function CommunityPageInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { user } = useAuth();
   const [tab, setTab] = useState<Tab>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -80,16 +82,31 @@ export default function CommunityPage() {
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement>(null);
   const [topPlaces, setTopPlaces] = useState<Place[]>([]);
   const [selectedPost, setSelectedPost] = useState<CommunityPost | null>(null);
+  const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const composerRef = useRef<HTMLDivElement>(null);
 
+  // Tải trang đầu tiên
   useEffect(() => {
     const ctrl = new AbortController();
     setLoading(true);
-    apiFetch<{ data: CommunityPost[] }>("/posts", { signal: ctrl.signal })
-      .then((res) => setPosts(res.data ?? []))
+    setNextCursor(null);
+    setHasMore(false);
+    apiFetch<{ data: CommunityPost[]; meta?: { hasMore: boolean; nextCursor: string | null } }>(
+      "/posts?limit=15",
+      { signal: ctrl.signal },
+    )
+      .then((res) => {
+        setPosts(res.data ?? []);
+        setHasMore(res.meta?.hasMore ?? false);
+        setNextCursor(res.meta?.nextCursor ?? null);
+      })
       .catch((err) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setLoadError(
@@ -102,18 +119,64 @@ export default function CommunityPage() {
     return () => ctrl.abort();
   }, []);
 
-  // Tự động mở chi tiết bài viết khi có query ?post= (từ thông báo hoặc liên kết trực tiếp)
+  // Load thêm bài khi cuộn xuống cuối (Intersection Observer)
   useEffect(() => {
-    if (typeof window === "undefined" || posts.length === 0) return;
-    const urlParams = new URLSearchParams(window.location.search);
-    const targetPostId = urlParams.get("post");
+    if (!hasMore || loadingMore || !sentinelRef.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          loadMore();
+        }
+      },
+      { threshold: 0.1 },
+    );
+    observer.observe(sentinelRef.current);
+    return () => observer.disconnect();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasMore, loadingMore, nextCursor]);
+
+  const loadMore = async () => {
+    if (loadingMore || !hasMore || !nextCursor) return;
+    setLoadingMore(true);
+    try {
+      const res = await apiFetch<{
+        data: CommunityPost[];
+        meta?: { hasMore: boolean; nextCursor: string | null };
+      }>(`/posts?limit=15&cursor=${encodeURIComponent(nextCursor)}`);
+      setPosts((prev) => {
+        // Tránh trùng lặp
+        const existingIds = new Set(prev.map((p) => p.id));
+        const fresh = (res.data ?? []).filter((p) => !existingIds.has(p.id));
+        return [...prev, ...fresh];
+      });
+      setHasMore(res.meta?.hasMore ?? false);
+      setNextCursor(res.meta?.nextCursor ?? null);
+    } catch {
+      // im lặng nếu load thêm lỗi
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  // Tự động mở chi tiết bài viết khi có query ?post= (từ thông báo hoặc liên kết trực tiếp)
+  // Dùng searchParams để reactive khi URL thay đổi (kể cả cùng trang)
+  useEffect(() => {
+    if (posts.length === 0) return;
+    const targetPostId = searchParams.get("post");
+    const targetCommentId = searchParams.get("comment");
     if (targetPostId) {
       const match = posts.find((p) => p.id === targetPostId);
       if (match) {
-        setSelectedPost(match);
+        setSelectedCommentId(targetCommentId || null);
+        // Reset selectedPost về null trước để React unmount modal → remount
+        // → đảm bảo scroll/highlight comment được trigger lại dù cùng bài
+        setSelectedPost(null);
+        setTimeout(() => {
+          setSelectedPost(match);
+        }, 0);
       }
     }
-  }, [posts]);
+  }, [searchParams, posts]);
 
   // Địa điểm nổi bật cho khối "Địa điểm được nhắc nhiều"
   useEffect(() => {
@@ -250,13 +313,15 @@ export default function CommunityPage() {
 
   /** Xóa bài viết (chỉ tác giả hoặc admin) */
   async function handleDeletePost(id: string) {
-    if (
-      !window.confirm(
-        "Bạn có chắc chắn muốn xóa bài viết này không? Toàn bộ bình luận và lượt thích liên quan sẽ bị xóa vĩnh viễn."
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmModal({
+      title: "Xác nhận xóa bài viết",
+      message: "Bạn có chắc chắn muốn xóa bài viết này không? Toàn bộ bình luận và lượt thích liên quan sẽ bị xóa vĩnh viễn.",
+      type: "danger",
+      confirmText: "Xóa bài viết",
+      cancelText: "Hủy bỏ",
+    });
+    if (!ok) return;
+
     try {
       await apiFetch(`/posts/${id}`, { method: "DELETE" });
       setPosts((prev) => prev.filter((p) => p.id !== id));
@@ -264,7 +329,11 @@ export default function CommunityPage() {
         setSelectedPost(null);
       }
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "Xóa bài viết thất bại");
+      await alertModal({
+        title: "Xóa thất bại",
+        message: err instanceof Error ? err.message : "Xóa bài viết thất bại — vui lòng thử lại sau.",
+        type: "danger",
+      });
     }
   }
 
@@ -604,18 +673,45 @@ export default function CommunityPage() {
             ))}
           </div>
         ) : filtered.length > 0 ? (
-          <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {filtered.map((post) => (
-              <PostCard
-                key={post.id}
-                post={post}
-                canDelete={Boolean(user && (post.userId === user.id || user.role === "ADMIN"))}
-                onDelete={() => handleDeletePost(post.id)}
-                onLike={() => toggleLike(post.id)}
-                onClick={() => setSelectedPost(post)}
-              />
-            ))}
-          </div>
+          <>
+            <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+              {filtered.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  canDelete={Boolean(user && (post.userId === user.id || user.role === "ADMIN"))}
+                  onDelete={() => handleDeletePost(post.id)}
+                  onLike={() => toggleLike(post.id)}
+                  onClick={() => setSelectedPost(post)}
+                />
+              ))}
+            </div>
+
+            {/* Sentinel element — Intersection Observer kích hoạt load more */}
+            <div ref={sentinelRef} className="mt-4 flex justify-center py-4">
+              {loadingMore && (
+                <div className="flex items-center gap-2 text-sm text-slate-500">
+                  <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
+                  </svg>
+                  Đang tải thêm bài viết...
+                </div>
+              )}
+              {!loadingMore && hasMore && (
+                <button
+                  type="button"
+                  onClick={loadMore}
+                  className="btn btn-secondary text-sm"
+                >
+                  Xem thêm bài viết
+                </button>
+              )}
+              {!hasMore && posts.length > 15 && (
+                <p className="text-xs text-slate-400">Đã hiển thị tất cả {posts.length} bài viết</p>
+              )}
+            </div>
+          </>
         ) : (
           <div className="card mt-8 flex flex-col items-center gap-3 border-dashed px-6 py-16 text-center">
             <span className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-500">
@@ -709,13 +805,26 @@ export default function CommunityPage() {
       {selectedPost && (
         <PostDetailModal
           post={selectedPost}
+          scrollToCommentId={selectedCommentId}
           canDelete={Boolean(user && (selectedPost.userId === user.id || user.role === "ADMIN"))}
           onDelete={() => handleDeletePost(selectedPost.id)}
-          onClose={() => setSelectedPost(null)}
+          onClose={() => { setSelectedPost(null); setSelectedCommentId(null); }}
           onLike={() => toggleLike(selectedPost.id)}
         />
       )}
     </div>
+  );
+}
+
+export default function CommunityPage() {
+  return (
+    <Suspense fallback={
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="animate-spin w-8 h-8 border-4 border-brand-500 border-t-transparent rounded-full" />
+      </div>
+    }>
+      <CommunityPageInner />
+    </Suspense>
   );
 }
 
@@ -1424,12 +1533,14 @@ function PostDetailModal({
   onLike,
   onDelete,
   canDelete,
+  scrollToCommentId,
 }: {
   post: CommunityPost;
   onClose: () => void;
   onLike: () => void;
   onDelete?: () => void;
   canDelete?: boolean;
+  scrollToCommentId?: string | null;
 }) {
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const images = post.images || [];

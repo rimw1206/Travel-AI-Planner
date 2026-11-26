@@ -8,10 +8,11 @@
  * - Chuẩn hóa thiết kế theo The Precision Field Guide.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { apiFetch, useAuth } from "../lib/auth";
 import type { PostComment } from "../lib/types";
+import { confirmModal, alertModal } from "./AppDialog";
 import {
   IconComment,
   IconHeart,
@@ -26,11 +27,14 @@ export default function CommentThread({
   postId,
   count,
   compact = false,
+  scrollToCommentId,
 }: {
   postId: string;
   count: number;
   /** true — dùng trong card nhỏ (chỉ đếm + panel tuyệt đối) */
   compact?: boolean;
+  /** ID bình luận cần scroll tới và highlight (từ thông báo) */
+  scrollToCommentId?: string | null;
 }) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
@@ -40,6 +44,7 @@ export default function CommentThread({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [total, setTotal] = useState(count);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
   // Trạng thái đang trả lời bình luận nào
   const [replyTarget, setReplyTarget] = useState<{
@@ -63,6 +68,30 @@ export default function CommentThread({
       setLoading(false);
     }
   }
+
+  // Auto-mở và scroll tới comment được chỉ định (từ thông báo)
+  useEffect(() => {
+    if (!scrollToCommentId) return;
+    // Tự động mở danh sách bình luận
+    setOpen(true);
+    if (items === null) {
+      void loadComments();
+    }
+    setHighlightedId(scrollToCommentId);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollToCommentId]);
+
+  // Scroll tới comment highlight sau khi items đã load
+  useEffect(() => {
+    if (!highlightedId || !items) return;
+    const el = document.getElementById(`comment-${highlightedId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      // Xóa highlight sau 3 giây
+      const timer = setTimeout(() => setHighlightedId(null), 3000);
+      return () => clearTimeout(timer);
+    }
+  }, [highlightedId, items]);
 
   function toggle() {
     const next = !open;
@@ -113,7 +142,12 @@ export default function CommentThread({
 
   async function handleToggleLike(commentId: string) {
     if (!user) {
-      window.alert("Vui lòng đăng nhập để thích bình luận");
+      await alertModal({
+        title: "Yêu cầu đăng nhập",
+        message: "Vui lòng đăng nhập để thích và tương tác với bình luận này.",
+        type: "info",
+        okText: "Đã hiểu",
+      });
       return;
     }
 
@@ -154,7 +188,15 @@ export default function CommentThread({
   }
 
   async function handleDeleteComment(commentId: string) {
-    if (!window.confirm("Bạn có chắc chắn muốn xóa bình luận này?")) return;
+    const ok = await confirmModal({
+      title: "Xác nhận xóa bình luận",
+      message: "Bạn có chắc chắn muốn xóa bình luận này không? Các câu trả lời trực tiếp bên dưới cũng sẽ bị xóa.",
+      type: "danger",
+      confirmText: "Xóa bình luận",
+      cancelText: "Hủy bỏ",
+    });
+    if (!ok) return;
+
     try {
       await apiFetch(`/posts/${postId}/comments/${commentId}`, { method: "DELETE" });
       setItems((prev) => {
@@ -170,7 +212,11 @@ export default function CommentThread({
       });
       if (replyTarget?.id === commentId) setReplyTarget(null);
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "Xóa bình luận thất bại");
+      await alertModal({
+        title: "Xóa thất bại",
+        message: err instanceof Error ? err.message : "Xóa bình luận thất bại — vui lòng thử lại sau.",
+        type: "danger",
+      });
     }
   }
 
@@ -244,7 +290,14 @@ export default function CommentThread({
                 return (
                   <div key={c.id} className="space-y-2">
                     {/* Bình luận gốc */}
-                    <div className="group/cmt flex items-start justify-between gap-2">
+                    <div
+                      id={`comment-${c.id}`}
+                      className={`group/cmt flex items-start justify-between gap-2 rounded-xl px-2 py-1 transition-colors duration-700 ${
+                        highlightedId === c.id
+                          ? "bg-amber-50 ring-1 ring-amber-300"
+                          : ""
+                      }`}
+                    >
                       <div className="flex gap-2 min-w-0 flex-1">
                         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold text-brand-700">
                           {c.authorName.slice(0, 1).toUpperCase()}

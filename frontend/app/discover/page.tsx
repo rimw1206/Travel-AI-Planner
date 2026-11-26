@@ -227,7 +227,7 @@ export default function DiscoverPage() {
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <Link
-                  href={`/planner?destination=${encodeURIComponent(city)}`}
+                  href={`/?city=${encodeURIComponent(city)}`}
                   className="btn bg-brand-500 hover:bg-brand-600 text-white border-none shadow-md inline-flex items-center gap-1.5 text-xs font-semibold py-2 px-3.5"
                 >
                   <IconRoute size={15} />

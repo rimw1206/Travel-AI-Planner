@@ -23,6 +23,7 @@ import {
 import { formatVND, formatDateVN } from "../../lib/format";
 import { getCityImage } from "../../lib/cityImages";
 import CreateTripModal from "../../components/CreateTripModal";
+import { confirmModal, alertModal } from "../../components/AppDialog";
 
 type TripFilter = "all" | "detailed" | "draft" | "public";
 
@@ -62,7 +63,8 @@ function mapTrip(t: ApiTrip): Trip {
     days: t.days,
     nights: Math.max(t.days - 1, 0),
     people: t.people || 1,
-    budget: t.totalBudgetVnd ?? 0,
+    // Hạn mức là ngân sách người dùng đặt; chỉ fallback sang tổng cũ để hiển thị dữ liệu legacy.
+    budget: t.budgetCapVnd ?? t.totalBudgetVnd ?? 0,
     date: t.createdAt ? t.createdAt.slice(0, 10) : "",
     activityCount,
     isPublic: Boolean(t.isPublic),
@@ -133,7 +135,15 @@ export default function MyTripsPage() {
   }, [trips, query, statusFilter]);
 
   async function handleDelete(id: string) {
-    if (!window.confirm("Bạn có chắc chắn muốn xóa lịch trình này?")) return;
+    const ok = await confirmModal({
+      title: "Xác nhận xóa lịch trình",
+      message: "Bạn có chắc chắn muốn xóa lịch trình này? Mọi thông tin và hoạt động đã lên kế hoạch sẽ bị xóa vĩnh viễn.",
+      type: "danger",
+      confirmText: "Xóa lịch trình",
+      cancelText: "Hủy bỏ",
+    });
+    if (!ok) return;
+
     try {
       await apiFetch(`/trips/${id}`, { method: "DELETE" });
       setTrips((prev) => prev.filter((t) => t.id !== id));
@@ -141,7 +151,11 @@ export default function MyTripsPage() {
         setSelectedTrip(null);
       }
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "Xóa thất bại — thử lại sau.");
+      await alertModal({
+        title: "Xóa thất bại",
+        message: err instanceof Error ? err.message : "Xóa thất bại — vui lòng thử lại sau.",
+        type: "danger",
+      });
     }
   }
 
@@ -184,12 +198,24 @@ export default function MyTripsPage() {
         navigator.clipboard
           .writeText(`${window.location.origin}${res.data.shareUrl}`)
           .catch(() => undefined);
-        window.alert("Đã bật chia sẻ — liên kết công khai đã được sao chép vào bộ nhớ tạm.");
+        await alertModal({
+          title: "Đã bật chia sẻ",
+          message: "Lịch trình đã được chuyển sang chế độ công khai. Liên kết chia sẻ đã được sao chép vào bộ nhớ tạm.",
+          type: "success",
+        });
       } else if (!res.data.isPublic) {
-        window.alert("Đã tắt chia sẻ công khai.");
+        await alertModal({
+          title: "Đã tắt chia sẻ",
+          message: "Lịch trình đã được chuyển về chế độ riêng tư.",
+          type: "info",
+        });
       }
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "Không đổi được trạng thái chia sẻ.");
+      await alertModal({
+        title: "Lỗi trạng thái",
+        message: err instanceof Error ? err.message : "Không đổi được trạng thái chia sẻ.",
+        type: "danger",
+      });
     }
   }
 
@@ -325,17 +351,17 @@ export default function MyTripsPage() {
         )}
 
         {/* Thanh công cụ: Bộ lọc trạng thái & Tìm kiếm */}
-        <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200/80 pb-4">
+        <div className="mt-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-200/80 pb-4">
           {/* Bộ lọc tab trạng thái */}
           <div
             role="tablist"
             aria-label="Lọc theo trạng thái"
-            className="flex items-center gap-1 overflow-x-auto rounded-xl bg-slate-200/80 p-1 no-scrollbar shrink-0"
+            className="inline-flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-slate-100/90 p-1.5 no-scrollbar shadow-2xs max-w-full"
           >
             {(
               [
                 ["all", "Tất cả", counts.all],
-                ["detailed", "Có lịch", counts.detailed],
+                ["detailed", "Có lịch trình", counts.detailed],
                 ["draft", "Chờ lên lịch", counts.draft],
                 ["public", "Đã chia sẻ", counts.public],
               ] as Array<[TripFilter, string, number]>
@@ -347,18 +373,24 @@ export default function MyTripsPage() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setStatusFilter(value)}
-                  className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                  className={`flex items-center gap-2 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
                     active
-                      ? "bg-white text-slate-900 shadow-2xs font-bold"
-                      : "text-slate-600 hover:text-slate-900 hover:bg-white/40"
+                      ? "bg-white text-slate-900 shadow-xs ring-1 ring-slate-900/5 font-bold"
+                      : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
                   }`}
                 >
                   <span>{label}</span>
                   <span
-                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums transition-colors ${
                       active
-                        ? "bg-brand-100 text-brand-700"
-                        : "bg-slate-300/80 text-slate-700"
+                        ? value === "detailed"
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200/60"
+                          : value === "draft"
+                          ? "bg-amber-50 text-amber-700 border border-amber-200/60"
+                          : value === "public"
+                          ? "bg-sky-50 text-sky-700 border border-sky-200/60"
+                          : "bg-brand-50 text-brand-700 border border-brand-200/60"
+                        : "bg-slate-200/80 text-slate-600"
                     }`}
                   >
                     {count}
@@ -369,7 +401,7 @@ export default function MyTripsPage() {
           </div>
 
           {/* Ô tìm kiếm */}
-          <div className="relative w-full sm:w-72 shrink-0">
+          <div className="relative w-full md:w-80 shrink-0">
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
               <IconSearch size={15} />
             </span>
@@ -379,7 +411,7 @@ export default function MyTripsPage() {
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Tìm theo tên hoặc điểm đến…"
               aria-label="Tìm chuyến đi"
-              className="field !w-full !pl-9 !py-1.5 text-xs sm:text-sm !bg-white border-slate-200 shadow-2xs"
+              className="field !w-full !pl-9 !py-2 text-xs sm:text-sm !bg-white border-slate-200 shadow-2xs rounded-xl"
             />
             {query && (
               <button
@@ -597,7 +629,11 @@ function TripCard({
               onClick={() => {
                 navigator.clipboard
                   ?.writeText(`${window.location.origin}/shared/${trip.shareSlug}`)
-                  .then(() => window.alert("Đã sao chép liên kết chia sẻ."))
+                  .then(() => alertModal({
+                    title: "Sao chép thành công",
+                    message: "Đã sao chép liên kết chia sẻ công khai vào bộ nhớ tạm.",
+                    type: "success",
+                  }))
                   .catch(() => undefined);
               }}
               className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"

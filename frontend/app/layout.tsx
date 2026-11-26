@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 import "leaflet/dist/leaflet.css";
 import { AuthProvider } from "../lib/auth";
+import { AppDialogRoot } from "../components/AppDialog";
 
 export const metadata = {
   title: {
@@ -37,7 +38,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="vi" suppressHydrationWarning>
       <body className="min-h-screen bg-slate-50 text-slate-900 antialiased selection:bg-brand-100 selection:text-brand-900">
         <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(99,102,241,0.11),_transparent_30%),radial-gradient(circle_at_bottom_right,_rgba(251,191,36,0.10),_transparent_25%)]">
-          <AuthProvider>{children}</AuthProvider>
+          <AuthProvider>
+            {children}
+            <AppDialogRoot />
+          </AuthProvider>
         </div>
       </body>
     </html>

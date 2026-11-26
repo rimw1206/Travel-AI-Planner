@@ -17,7 +17,33 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { clearActiveTripStorage, updateActiveTripOwner, getGuestToken } from "./tripStorage";
+import {
+  clearActiveTripStorage,
+  updateActiveTripOwner,
+  getGuestToken,
+  getActiveTripProgress,
+} from "./tripStorage";
+
+async function claimActiveGuestTrip(authToken: string, userId: string) {
+  if (typeof window === "undefined") return;
+  const active = getActiveTripProgress(userId);
+  const itineraryId = active?.itineraryId;
+  const guestToken = active?.guestToken || getGuestToken();
+  if (!itineraryId || !guestToken) return;
+
+  try {
+    await fetch(`${API_BASE_URL}/trips/${itineraryId}/claim`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+        "X-Guest-Token": guestToken,
+      },
+    });
+  } catch (err) {
+    console.warn("Không thể đồng bộ chuyến đi tạm vào tài khoản:", err);
+  }
+}
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api";
@@ -156,6 +182,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       { method: "POST", json: { email, password } }
     );
     localStorage.setItem(TOKEN_KEY, res.data.token);
+    await claimActiveGuestTrip(res.data.token, res.data.user.id);
     updateActiveTripOwner(res.data.user.id);
     setToken(res.data.token);
     setUser(res.data.user);
@@ -171,6 +198,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         { method: "POST", json: input }
       );
       localStorage.setItem(TOKEN_KEY, res.data.token);
+      await claimActiveGuestTrip(res.data.token, res.data.user.id);
       updateActiveTripOwner(res.data.user.id);
       setToken(res.data.token);
       setUser(res.data.user);
