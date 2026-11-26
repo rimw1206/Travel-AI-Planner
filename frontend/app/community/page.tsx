@@ -82,17 +82,31 @@ function CommunityPageInner() {
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement>(null);
   const [topPlaces, setTopPlaces] = useState<Place[]>([]);
   const [selectedPost, setSelectedPost] = useState<CommunityPost | null>(null);
   const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const composerRef = useRef<HTMLDivElement>(null);
 
+  // Tải trang đầu tiên
   useEffect(() => {
     const ctrl = new AbortController();
     setLoading(true);
-    apiFetch<{ data: CommunityPost[] }>("/posts", { signal: ctrl.signal })
-      .then((res) => setPosts(res.data ?? []))
+    setNextCursor(null);
+    setHasMore(false);
+    apiFetch<{ data: CommunityPost[]; meta?: { hasMore: boolean; nextCursor: string | null } }>(
+      "/posts?limit=15",
+      { signal: ctrl.signal },
+    )
+      .then((res) => {
+        setPosts(res.data ?? []);
+        setHasMore(res.meta?.hasMore ?? false);
+        setNextCursor(res.meta?.nextCursor ?? null);
+      })
       .catch((err) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setLoadError(
@@ -104,6 +118,45 @@ function CommunityPageInner() {
       });
     return () => ctrl.abort();
   }, []);
+
+  // Load thêm bài khi cuộn xuống cuối (Intersection Observer)
+  useEffect(() => {
+    if (!hasMore || loadingMore || !sentinelRef.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          loadMore();
+        }
+      },
+      { threshold: 0.1 },
+    );
+    observer.observe(sentinelRef.current);
+    return () => observer.disconnect();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasMore, loadingMore, nextCursor]);
+
+  const loadMore = async () => {
+    if (loadingMore || !hasMore || !nextCursor) return;
+    setLoadingMore(true);
+    try {
+      const res = await apiFetch<{
+        data: CommunityPost[];
+        meta?: { hasMore: boolean; nextCursor: string | null };
+      }>(`/posts?limit=15&cursor=${encodeURIComponent(nextCursor)}`);
+      setPosts((prev) => {
+        // Tránh trùng lặp
+        const existingIds = new Set(prev.map((p) => p.id));
+        const fresh = (res.data ?? []).filter((p) => !existingIds.has(p.id));
+        return [...prev, ...fresh];
+      });
+      setHasMore(res.meta?.hasMore ?? false);
+      setNextCursor(res.meta?.nextCursor ?? null);
+    } catch {
+      // im lặng nếu load thêm lỗi
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   // Tự động mở chi tiết bài viết khi có query ?post= (từ thông báo hoặc liên kết trực tiếp)
   // Dùng searchParams để reactive khi URL thay đổi (kể cả cùng trang)
@@ -620,18 +673,45 @@ function CommunityPageInner() {
             ))}
           </div>
         ) : filtered.length > 0 ? (
-          <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {filtered.map((post) => (
-              <PostCard
-                key={post.id}
-                post={post}
-                canDelete={Boolean(user && (post.userId === user.id || user.role === "ADMIN"))}
-                onDelete={() => handleDeletePost(post.id)}
-                onLike={() => toggleLike(post.id)}
-                onClick={() => setSelectedPost(post)}
-              />
-            ))}
-          </div>
+          <>
+            <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+              {filtered.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  canDelete={Boolean(user && (post.userId === user.id || user.role === "ADMIN"))}
+                  onDelete={() => handleDeletePost(post.id)}
+                  onLike={() => toggleLike(post.id)}
+                  onClick={() => setSelectedPost(post)}
+                />
+              ))}
+            </div>
+
+            {/* Sentinel element — Intersection Observer kích hoạt load more */}
+            <div ref={sentinelRef} className="mt-4 flex justify-center py-4">
+              {loadingMore && (
+                <div className="flex items-center gap-2 text-sm text-slate-500">
+                  <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
+                  </svg>
+                  Đang tải thêm bài viết...
+                </div>
+              )}
+              {!loadingMore && hasMore && (
+                <button
+                  type="button"
+                  onClick={loadMore}
+                  className="btn btn-secondary text-sm"
+                >
+                  Xem thêm bài viết
+                </button>
+              )}
+              {!hasMore && posts.length > 15 && (
+                <p className="text-xs text-slate-400">Đã hiển thị tất cả {posts.length} bài viết</p>
+              )}
+            </div>
+          </>
         ) : (
           <div className="card mt-8 flex flex-col items-center gap-3 border-dashed px-6 py-16 text-center">
             <span className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-500">
