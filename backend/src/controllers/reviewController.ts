@@ -27,6 +27,7 @@ function toReviewDto(r: {
     rating: r.rating,
     comment: r.comment,
     status: r.status.toLowerCase() as "approved" | "pending" | "rejected",
+    rejectionReason: (r as any).rejectionReason ?? null,
     helpful: r.helpful,
     /** user hiện tại đã vote "hữu ích" chưa (cần optionalAuth) */
     votedByMe: (r.helpfulVotes?.length ?? 0) > 0,
@@ -211,6 +212,7 @@ export const adminListReviews = async (req: Request, res: Response, next: NextFu
 
 const statusSchema = z.object({
   status: z.enum(["PENDING", "APPROVED", "REJECTED"]),
+  reason: z.string().trim().max(500).optional(),
 });
 
 /** Tính lại điểm rating trung bình cho địa điểm dựa trên các đánh giá ĐÃ DUYỆT (APPROVED) */
@@ -234,7 +236,7 @@ export async function syncPlaceRating(placeId: string): Promise<number | null> {
   }
 }
 
-/** PATCH /api/admin/reviews/:id/status — duyệt / từ chối đánh giá */
+/** PATCH /api/admin/reviews/:id/status — duyệt / từ chối đánh giá & bắn thông báo */
 export const adminSetReviewStatus = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const parsed = statusSchema.safeParse(req.body);
@@ -242,19 +244,66 @@ export const adminSetReviewStatus = async (req: Request, res: Response, next: Ne
       return res.status(400).json({ error: "Trạng thái không hợp lệ" });
     }
 
-    const review = await prisma.review.findUnique({ where: { id: req.params.id } });
+    const review = await prisma.review.findUnique({
+      where: { id: req.params.id },
+      include: { place: { select: { id: true, name: true } } },
+    });
     if (!review) return res.status(404).json({ error: "Không tìm thấy đánh giá" });
+
+    const newStatus = parsed.data.status;
+    const rejectionReason =
+      newStatus === "REJECTED"
+        ? (parsed.data.reason || "Nội dung chưa phù hợp với tiêu chuẩn cộng đồng")
+        : null;
 
     const updated = await prisma.review.update({
       where: { id: review.id },
-      data: { status: parsed.data.status },
-      include: reviewInclude,
+      data: {
+        status: newStatus,
+        rejectionReason: rejectionReason,
+      },
+      include: {
+        ...reviewInclude,
+        place: { select: { id: true, name: true } },
+      },
     });
 
     // Tự động tính toán lại rating của địa điểm từ các đánh giá đã duyệt
     await syncPlaceRating(review.placeId);
 
-    res.json({ data: toReviewDto(updated) });
+    // Gửi thông báo hệ thống cho tác giả đánh giá (nếu tác giả không phải admin thao tác)
+    try {
+      if (review.userId && req.user && review.userId !== req.user.id) {
+        if (newStatus === "APPROVED") {
+          await prisma.notification.create({
+            data: {
+              userId: review.userId,
+              actorId: req.user.id,
+              type: "REVIEW_APPROVED",
+              content: `Đánh giá của bạn về "${review.place.name}" (${review.rating} sao) đã được phê duyệt và hiển thị công khai!`,
+            },
+          });
+        } else if (newStatus === "REJECTED") {
+          await prisma.notification.create({
+            data: {
+              userId: review.userId,
+              actorId: req.user.id,
+              type: "REVIEW_REJECTED",
+              content: `Đánh giá về "${review.place.name}" không được phê duyệt. Lý do: ${rejectionReason}`,
+            },
+          });
+        }
+      }
+    } catch (notifErr) {
+      console.error("Lỗi tạo thông báo đánh giá:", notifErr);
+    }
+
+    res.json({
+      data: {
+        ...toReviewDto(updated),
+        placeName: review.place.name,
+      },
+    });
   } catch (error) {
     next(error);
   }

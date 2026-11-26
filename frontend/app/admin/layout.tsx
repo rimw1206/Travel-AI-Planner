@@ -7,6 +7,7 @@ import SiteHeader from "../../components/SiteHeader";
 import { useAuth } from "../../lib/auth";
 import {
   IconChart,
+  IconComment,
   IconDatabase,
   IconRoute,
   IconStarFilled,
@@ -23,9 +24,11 @@ import {
  */
 
 const NAV = [
-  { href: "/admin", label: "Tổng quan", icon: IconChart, exact: true },
+  { href: "/admin", label: "Tổng quan", icon: IconChart,
+  IconComment, exact: true },
   { href: "/admin/places", label: "Địa điểm", icon: IconDatabase },
   { href: "/admin/itineraries", label: "Lịch trình", icon: IconRoute },
+  { href: "/admin/posts", label: "Bài viết", icon: IconComment },
   { href: "/admin/reviews", label: "Đánh giá", icon: IconStarFilled },
   { href: "/admin/users", label: "Người dùng", icon: IconUser },
   { href: "/admin/settings", label: "Cấu hình", icon: IconSettings },

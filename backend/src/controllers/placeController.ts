@@ -152,7 +152,10 @@ export const listPlaces = async (req: Request, res: Response, next: NextFunction
       where.tags = { hasSome: tags.split(',') };
     }
     if (search) {
-      where.name = { contains: search, mode: 'insensitive' };
+      where.OR = [
+        { name: { contains: search, mode: 'insensitive' } },
+        { address: { contains: search, mode: 'insensitive' } },
+      ];
     }
 
     const orderBy: Prisma.PlaceOrderByWithRelationInput = {};

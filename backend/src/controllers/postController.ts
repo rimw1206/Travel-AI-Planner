@@ -449,9 +449,22 @@ export const deleteComment = async (req: Request, res: Response, next: NextFunct
       return res.status(403).json({ error: "Bạn không có quyền xóa bình luận này" });
     }
 
+    const replies = await prisma.comment.findMany({
+      where: { parentId: comment.id },
+      select: { id: true },
+    });
+    const deletedIds = [comment.id, ...replies.map((r) => r.id)];
+
     await prisma.comment.delete({ where: { id: comment.id } });
 
-    res.json({ message: "Đã xóa bình luận thành công" });
+    res.json({
+      message:
+        replies.length > 0
+          ? `Đã xóa bình luận và ${replies.length} phản hồi liên quan`
+          : "Đã xóa bình luận thành công",
+      deletedIds,
+      deletedCount: deletedIds.length,
+    });
   } catch (error) {
     next(error);
   }

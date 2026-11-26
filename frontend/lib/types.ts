@@ -302,6 +302,7 @@ export interface PlaceReview {
   helpful: number;
   /** Trạng thái moderation — đã có trong backend (PENDING/APPROVED/REJECTED) */
   status: "approved" | "pending" | "rejected";
+  rejectionReason?: string | null;
   /** user hiện tại đã vote "hữu ích" chưa (cần đăng nhập) */
   votedByMe?: boolean;
 }
@@ -342,7 +343,7 @@ export interface PostComment {
   replies?: PostComment[];
 }
 
-export type NotificationType = "POST_LIKE" | "POST_COMMENT" | "COMMENT_REPLY" | "COMMENT_LIKE";
+export type NotificationType = "POST_LIKE" | "POST_COMMENT" | "COMMENT_REPLY" | "COMMENT_LIKE" | "REVIEW_APPROVED" | "REVIEW_REJECTED";
 
 export interface AppNotification {
   id: string;

@@ -2,10 +2,20 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import AdminTable, { type Column } from "../../../components/AdminTable";
+
+const MapLocationPickerModal = dynamic(
+  () => import("../../../components/MapLocationPickerModal"),
+  { ssr: false }
+);
 import {
   IconPlus,
+  IconCheck,
+  IconPin,
+  IconMap,
   IconUpload,
+  IconDownload,
   IconShield,
 } from "../../../components/Icons";
 import { CITIES } from "../../../lib/mockPlaces";
@@ -66,9 +76,31 @@ export default function AdminPlacesPage() {
   const [editing, setEditing] = useState<Place | null>(null);
   const [creating, setCreating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const [selectedCity, setSelectedCity] = useState<string>("");
   const [selectedCategory, setSelectedCategory] = useState<string>("");
+
+  // Phân trang & Tìm kiếm Server-side
+  const [search, setSearch] = useState<string>("");
+  const [debouncedSearch, setDebouncedSearch] = useState<string>("");
+  const [page, setPage] = useState<number>(1);
+  const [limit, setLimit] = useState<number>(20);
+  const [pagination, setPagination] = useState<{ page: number; limit: number; total: number; pages: number }>({
+    page: 1,
+    limit: 20,
+    total: 0,
+    pages: 1,
+  });
+
+  // Debounce tìm kiếm 350ms
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   // Đọc query param khởi tạo khi người dùng click từ Dashboard (/admin/places?city=Phú Quốc)
   useEffect(() => {
@@ -84,16 +116,21 @@ export default function AdminPlacesPage() {
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      params.set("limit", "500");
+      params.set("page", String(page));
+      params.set("limit", String(limit));
       params.set("sort", "-createdAt");
+      if (debouncedSearch) params.set("search", debouncedSearch);
       if (selectedCity) params.set("city", selectedCity);
       if (selectedCategory) params.set("category", selectedCategory);
 
-      const res = await apiFetch<{ data: Place[] }>(
+      const res = await apiFetch<{ data: Place[]; pagination?: { page: number; limit: number; total: number; pages: number } }>(
         `/destinations?${params.toString()}`,
         { signal },
       );
       setPlaces(res.data ?? []);
+      if (res.pagination) {
+        setPagination(res.pagination);
+      }
       setLoadError(null);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
@@ -103,7 +140,7 @@ export default function AdminPlacesPage() {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [selectedCity, selectedCategory]);
+  }, [page, limit, debouncedSearch, selectedCity, selectedCategory]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -113,6 +150,7 @@ export default function AdminPlacesPage() {
 
   const handleCityFilter = (cityVal: string) => {
     setSelectedCity(cityVal);
+    setPage(1);
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       if (cityVal) url.searchParams.set("city", cityVal);
@@ -123,11 +161,84 @@ export default function AdminPlacesPage() {
 
   const handleCategoryFilter = (catVal: string) => {
     setSelectedCategory(catVal);
+    setPage(1);
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       if (catVal) url.searchParams.set("category", catVal);
       else url.searchParams.delete("category");
       window.history.replaceState({}, "", url.toString());
+    }
+  };
+
+  // Xuất file CSV toàn bộ dữ liệu theo bộ lọc (hỗ trợ tiếng Việt UTF-8 BOM cho Excel)
+  const handleExportCSV = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const params = new URLSearchParams();
+      params.set("page", "1");
+      params.set("limit", "10000"); // Lấy toàn bộ theo bộ lọc hiện tại thay vì chỉ 1 trang hiển thị
+      params.set("sort", "-createdAt");
+      if (debouncedSearch) params.set("search", debouncedSearch);
+      if (selectedCity) params.set("city", selectedCity);
+      if (selectedCategory) params.set("category", selectedCategory);
+
+      const res = await apiFetch<{ data: Place[]; pagination?: { total: number } }>(
+        `/destinations?${params.toString()}`
+      );
+      const allPlaces = res.data ?? [];
+
+      if (allPlaces.length === 0) {
+        flash("Không có dữ liệu phù hợp với bộ lọc để xuất file");
+        return;
+      }
+
+      const headers = [
+        "ID",
+        "Tên địa điểm",
+        "Slug",
+        "Danh mục",
+        "Thành phố",
+        "Địa chỉ",
+        "Giá trung bình (VND)",
+        "Mức giá (1-4)",
+        "Đánh giá",
+        "Vĩ độ",
+        "Kinh độ",
+        "Thẻ",
+      ];
+      const rows = allPlaces.map((p) => [
+        `"${p.id || ""}"`,
+        `"${(p.name || "").replace(/"/g, '""')}"`,
+        `"${(p.slug || "").replace(/"/g, '""')}"`,
+        `"${p.category || ""}"`,
+        `"${(p.city || "").replace(/"/g, '""')}"`,
+        `"${(p.address || "").replace(/"/g, '""')}"`,
+        p.avgPriceVnd ?? 0,
+        p.priceLevel ?? "",
+        p.rating ?? 0,
+        p.latitude ?? "",
+        p.longitude ?? "",
+        `"${((p.tags || []).join("; ")).replace(/"/g, '""')}"`,
+      ]);
+
+      const csvContent = "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      const filterPart = selectedCity ? `-${selectedCity.toLowerCase().replace(/\s+/g, "-")}` : "";
+      const catPart = selectedCategory ? `-${selectedCategory.toLowerCase()}` : "";
+      link.setAttribute("download", `danh-sach-dia-diem${filterPart}${catPart}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      flash(`Đã xuất thành công ${allPlaces.length} địa điểm ra file CSV!`);
+    } catch (err) {
+      flash(err instanceof Error ? err.message : "Xuất file CSV thất bại");
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -264,24 +375,34 @@ export default function AdminPlacesPage() {
             Địa điểm
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            {loading ? "Đang tải…" : `${places.length} bản ghi`}
+            {loading ? "Đang tải…" : `${pagination.total ?? places.length} bản ghi`}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <button
+            type="button"
+            onClick={handleExportCSV}
+            disabled={exporting}
+            className="btn btn-secondary text-xs disabled:opacity-50"
+            title="Xuất toàn bộ danh sách địa điểm theo bộ lọc ra file CSV Excel"
+          >
+            <IconDownload size={14} className={exporting ? "animate-spin" : ""} />
+            {exporting ? "Đang xuất CSV..." : "Xuất CSV"}
+          </button>
+          <button
             onClick={() =>
               flash(
-                "Nhập CSV được thực hiện ở phía máy chủ.",
+                "Nhập CSV được thực hiện ở phía máy chủ qua lệnh: npm run import:places",
               )
             }
-            className="btn btn-secondary"
+            className="btn btn-secondary text-xs"
           >
-            <IconUpload size={15} />
+            <IconUpload size={14} />
             Import CSV
           </button>
-          <button onClick={() => setCreating(true)} className="btn btn-primary">
-            <IconPlus size={16} />
+          <button onClick={() => setCreating(true)} className="btn btn-primary text-xs">
+            <IconPlus size={15} />
             Thêm địa điểm
           </button>
         </div>
@@ -365,31 +486,57 @@ export default function AdminPlacesPage() {
             )}
           </div>
 
-          <div className="text-xs text-slate-500">
-            Hiển thị <span className="font-semibold text-slate-800">{places.length}</span> địa điểm
-            {selectedCity && (
-              <span> tại <strong className="text-brand-600">{selectedCity}</strong></span>
-            )}
-            {selectedCategory && (
-              <span> · <span className="font-medium">{(CATEGORY_STYLE[selectedCategory as keyof typeof CATEGORY_STYLE] ?? FALLBACK_STYLE).label}</span></span>
-            )}
+          <div className="flex items-center gap-3 text-xs text-slate-500">
+            <div>
+              Tổng số: <strong className="font-semibold text-slate-800">{pagination.total}</strong> địa điểm
+              {selectedCity && (
+                <span> tại <strong className="text-brand-600">{selectedCity}</strong></span>
+              )}
+              {selectedCategory && (
+                <span> · <span className="font-medium">{(CATEGORY_STYLE[selectedCategory as keyof typeof CATEGORY_STYLE] ?? FALLBACK_STYLE).label}</span></span>
+              )}
+            </div>
+
+            {/* Chọn số dòng mỗi trang */}
+            <div className="flex items-center gap-1.5 ml-auto">
+              <span>Mỗi trang:</span>
+              <select
+                value={limit}
+                onChange={(e) => {
+                  setLimit(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-700 font-medium"
+              >
+                <option value={15}>15</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+              </select>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Bảng */}
+      {/* Bảng phân trang Server-side */}
       <AdminTable
         rows={places}
         columns={columns}
         rowKey={(p) => p.id}
-        searchPlaceholder="Tìm theo tên, thành phố…"
-        searchFn={(p, q) =>
-          p.name.toLowerCase().includes(q) ||
-          p.city.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q)
-        }
+        searchPlaceholder="Tìm theo tên địa điểm hoặc địa chỉ đường phố…"
+        searchValue={search}
+        onSearchChange={(q) => setSearch(q)}
+        serverSearch={true}
+        loading={loading}
+        pagination={{
+          page: pagination.page,
+          pages: pagination.pages,
+          total: pagination.total,
+          limit: pagination.limit,
+          onPageChange: (newPage) => setPage(newPage),
+        }}
         emptyTitle={loading ? "Đang tải…" : "Không tìm thấy địa điểm"}
-        emptyDesc="Thử từ khóa khác hoặc thêm địa điểm mới."
+        emptyDesc="Thử từ khóa khác hoặc xóa bộ lọc để tìm lại."
         onEdit={(p) => setEditing(p)}
         onDelete={handleDelete}
       />
@@ -425,6 +572,7 @@ function PlaceForm({
 }) {
   const isEdit = Boolean(place);
   const [saving, setSaving] = useState(false);
+  const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
 
   const [form, setForm] = useState<Place>(
     place ?? {
@@ -615,32 +763,70 @@ function PlaceForm({
             />
           </Field>
 
-          {/* Toạ độ GPS */}
-          <div className="grid grid-cols-2 gap-4">
-            <Field label="Vĩ độ (Latitude)">
-              <input
-                type="number"
-                step="any"
-                className="field font-mono"
-                value={form.latitude ?? ""}
-                onChange={(e) =>
-                  set("latitude", e.target.value === "" ? null : Number(e.target.value))
-                }
-                placeholder="16.0544"
-              />
-            </Field>
-            <Field label="Kinh độ (Longitude)">
-              <input
-                type="number"
-                step="any"
-                className="field font-mono"
-                value={form.longitude ?? ""}
-                onChange={(e) =>
-                  set("longitude", e.target.value === "" ? null : Number(e.target.value))
-                }
-                placeholder="108.2022"
-              />
-            </Field>
+          {/* Toạ độ GPS & Bộ chọn bản đồ tương tác */}
+          <div className="space-y-2.5 rounded-xl border border-slate-200/90 bg-slate-50/70 p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                <IconMap size={14} className="text-brand-600" />
+                Tọa độ vị trí (GPS Coordinates)
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsMapPickerOpen(true)}
+                className="btn btn-secondary !py-1 !px-2.5 text-xs font-medium text-brand-700 hover:bg-brand-50 hover:text-brand-800 border-brand-200 flex items-center gap-1.5 shadow-xs"
+              >
+                <IconPin size={13} className="text-brand-600" />
+                Chọn trên bản đồ
+              </button>
+            </div>
+
+            {form.latitude != null && form.longitude != null ? (
+              <div className="flex items-center gap-2 text-xs text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
+                <IconCheck size={13} className="text-emerald-600" />
+                <span>
+                  Đã ghim: <strong>{Number(form.latitude).toFixed(5)}</strong>, <strong>{Number(form.longitude).toFixed(5)}</strong>
+                </span>
+                <a
+                  href={`https://www.google.com/maps?q=${form.latitude},${form.longitude}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ml-auto text-brand-600 hover:underline"
+                >
+                  Xem Google Maps ↗
+                </a>
+              </div>
+            ) : (
+              <p className="text-[11.5px] text-slate-500">
+                Chưa có tọa độ. Bấm <strong>"Chọn trên bản đồ"</strong> để ghim vị trí hoặc tự nhập số vào 2 ô bên dưới.
+              </p>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 pt-0.5">
+              <Field label="Vĩ độ (Latitude)">
+                <input
+                  type="number"
+                  step="any"
+                  className="field font-mono text-xs"
+                  value={form.latitude ?? ""}
+                  onChange={(e) =>
+                    set("latitude", e.target.value === "" ? null : Number(e.target.value))
+                  }
+                  placeholder="16.0544"
+                />
+              </Field>
+              <Field label="Kinh độ (Longitude)">
+                <input
+                  type="number"
+                  step="any"
+                  className="field font-mono text-xs"
+                  value={form.longitude ?? ""}
+                  onChange={(e) =>
+                    set("longitude", e.target.value === "" ? null : Number(e.target.value))
+                  }
+                  placeholder="108.2022"
+                />
+              </Field>
+            </div>
           </div>
 
           {/* Quản lý hình ảnh */}
@@ -760,6 +946,26 @@ function PlaceForm({
           </button>
         </div>
       </form>
+
+      {/* Modal Chọn vị trí trên bản đồ Leaflet */}
+      {isMapPickerOpen && (
+        <MapLocationPickerModal
+          isOpen={isMapPickerOpen}
+          onClose={() => setIsMapPickerOpen(false)}
+          city={form.city}
+          initialLat={form.latitude}
+          initialLng={form.longitude}
+          initialName={form.name}
+          onSelectLocation={(loc) => {
+            set("latitude", loc.latitude);
+            set("longitude", loc.longitude);
+            if (!form.address && loc.address) {
+              set("address", loc.address);
+            }
+            setIsMapPickerOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

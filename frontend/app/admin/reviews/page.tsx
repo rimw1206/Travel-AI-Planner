@@ -8,6 +8,8 @@ import {
   IconShield,
   IconCheck,
   IconAlert,
+  IconX,
+  IconEye,
 } from "../../../components/Icons";
 import { formatDateVN } from "../../../lib/format";
 import { StarRating } from "../../../components/PlaceCard";
@@ -27,12 +29,14 @@ const STATUS_STYLE: Record<
   rejected: { label: "Từ chối", chip: "bg-rose-50 text-rose-700 border-rose-200" },
 };
 
-/**
- * Duyệt đánh giá — /admin/reviews
- *
- * Dữ liệu thật từ `GET /api/admin/reviews`; duyệt/từ chối qua
- * `PATCH /api/admin/reviews/:id/status` (cần role ADMIN).
- */
+const QUICK_REJECTION_REASONS = [
+  "Chứa ngôn từ thô tục, xúc phạm hoặc công kích cá nhân",
+  "Nội dung quảng cáo, spam hoặc chứa liên kết ngoài",
+  "Đánh giá sai lệch, không phản ánh đúng trải nghiệm địa điểm",
+  "Nội dung hoặc hình ảnh không liên quan đến địa điểm này",
+  "Spam nhiều đánh giá giống hệt nhau trong thời gian ngắn",
+];
+
 export default function AdminReviewsPage() {
   const [rows, setRows] = useState<AdminReview[]>([]);
   const [loading, setLoading] = useState(true);
@@ -42,6 +46,11 @@ export default function AdminReviewsPage() {
     type: "success" | "error";
     text: string;
   } | null>(null);
+
+  // Modal từ chối review có lý do
+  const [rejectingReview, setRejectingReview] = useState<AdminReview | null>(null);
+  const [rejectionReason, setRejectionReason] = useState("");
+  const [submittingReject, setSubmittingReject] = useState(false);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -67,24 +76,49 @@ export default function AdminReviewsPage() {
     setTimeout(() => setNotice(null), 4000);
   }
 
-  async function setStatus(id: string, status: PlaceReview["status"]) {
+  async function setStatus(id: string, status: PlaceReview["status"], reason?: string) {
     try {
       await apiFetch(`/admin/reviews/${id}/status`, {
         method: "PATCH",
-        json: { status: status.toUpperCase() },
+        json: {
+          status: status.toUpperCase(),
+          reason: reason?.trim() || undefined,
+        },
       });
       setRows((prev) =>
-        prev.map((r) => (r.id === id ? { ...r, status } : r)),
+        prev.map((r) =>
+          r.id === id ? { ...r, status, rejectionReason: reason?.trim() || null } : r
+        )
       );
-      flash(
-        `Đã ${status === "approved" ? "duyệt" : status === "rejected" ? "từ chối" : "gửi lại"} đánh giá.`,
-      );
+      if (status === "approved") {
+        flash("Đã duyệt đánh giá và gửi thông báo chúc mừng tới du khách.");
+      } else if (status === "rejected") {
+        flash(`Đã từ chối đánh giá. Lý do đã được thông báo tự động tới du khách.`);
+      } else {
+        flash("Đã chuyển đánh giá về trạng thái chờ duyệt.");
+      }
     } catch (err) {
       flash(
         err instanceof Error ? err.message : "Cập nhật trạng thái thất bại",
-        "error",
+        "error"
       );
     }
+  }
+
+  // Mở modal từ chối
+  function handleOpenRejectModal(r: AdminReview) {
+    setRejectingReview(r);
+    setRejectionReason(r.rejectionReason || QUICK_REJECTION_REASONS[0]);
+  }
+
+  // Xác nhận từ chối kèm lý do
+  async function handleConfirmReject() {
+    if (!rejectingReview) return;
+    const reasonText = rejectionReason.trim() || QUICK_REJECTION_REASONS[0];
+    setSubmittingReject(true);
+    await setStatus(rejectingReview.id, "rejected", reasonText);
+    setSubmittingReject(false);
+    setRejectingReview(null);
   }
 
   async function approveAll() {
@@ -98,19 +132,19 @@ export default function AdminReviewsPage() {
           apiFetch(`/admin/reviews/${id}/status`, {
             method: "PATCH",
             json: { status: "APPROVED" },
-          }),
-        ),
+          })
+        )
       );
       setRows((prev) =>
         prev.map((r) =>
-          pendingIds.includes(r.id) ? { ...r, status: "approved" } : r,
-        ),
+          pendingIds.includes(r.id) ? { ...r, status: "approved" } : r
+        )
       );
-      flash(`Đã duyệt ${pendingIds.length} đánh giá.`);
+      flash(`Đã duyệt đồng loạt ${pendingIds.length} đánh giá và gửi thông báo thành công.`);
     } catch (err) {
       flash(
         err instanceof Error ? err.message : "Duyệt tất cả thất bại",
-        "error",
+        "error"
       );
     }
   }
@@ -139,9 +173,13 @@ export default function AdminReviewsPage() {
           </span>
           <div className="min-w-0">
             <p className="truncate font-medium text-slate-900">{r.userName}</p>
-            <p className="truncate text-xs text-slate-500">
-              {placeName(r)}
-            </p>
+            <Link
+              href={`/discover/${r.placeId}`}
+              target="_blank"
+              className="truncate text-xs text-brand-600 hover:underline block"
+            >
+              📍 {placeName(r)}
+            </Link>
           </div>
         </div>
       ),
@@ -154,17 +192,24 @@ export default function AdminReviewsPage() {
       render: (r) => (
         <span className="inline-flex items-center gap-1.5">
           <StarRating value={r.rating} size={11} />
-          <span className="tabular-nums text-slate-700">{r.rating}</span>
+          <span className="tabular-nums font-semibold text-slate-800">{r.rating}</span>
         </span>
       ),
     },
     {
       key: "comment",
-      header: "Nội dung",
+      header: "Nội dung & Phản hồi",
       render: (r) => (
-        <p className="line-clamp-2 max-w-md text-[13px] leading-relaxed text-slate-600">
-          {r.comment || <span className="italic text-slate-400">trống</span>}
-        </p>
+        <div className="max-w-md space-y-1">
+          <p className="line-clamp-2 text-[13px] leading-relaxed text-slate-700">
+            {r.comment || <span className="italic text-slate-400">Không có bình luận chữ</span>}
+          </p>
+          {r.status === "rejected" && r.rejectionReason && (
+            <p className="text-[11.5px] text-rose-600 bg-rose-50 px-2 py-0.5 rounded border border-rose-200 inline-block">
+              ⚠️ Lý do từ chối: <span className="font-medium">{r.rejectionReason}</span>
+            </p>
+          )}
+        </div>
       ),
     },
     {
@@ -190,6 +235,45 @@ export default function AdminReviewsPage() {
         </span>
       ),
     },
+    {
+      key: "actions",
+      header: "Thao tác",
+      align: "right",
+      render: (r) => (
+        <div className="flex items-center justify-end gap-1.5">
+          {r.status !== "approved" && (
+            <button
+              type="button"
+              onClick={() => setStatus(r.id, "approved")}
+              className="rounded-lg p-1.5 text-emerald-600 hover:bg-emerald-50 transition-colors"
+              title="Phê duyệt đánh giá này"
+            >
+              <IconCheck size={16} />
+            </button>
+          )}
+
+          {r.status !== "rejected" && (
+            <button
+              type="button"
+              onClick={() => handleOpenRejectModal(r)}
+              className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 transition-colors"
+              title="Từ chối đánh giá kèm lý do"
+            >
+              <IconX size={16} />
+            </button>
+          )}
+
+          <Link
+            href={`/discover/${r.placeId}`}
+            target="_blank"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-brand-600 transition-colors"
+            title="Xem địa điểm trên bản đồ"
+          >
+            <IconEye size={15} />
+          </Link>
+        </div>
+      ),
+    },
   ];
 
   return (
@@ -197,14 +281,14 @@ export default function AdminReviewsPage() {
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow text-brand-600">Kiểm duyệt</p>
+          <p className="eyebrow text-brand-600">Kiểm duyệt nội dung</p>
           <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900">
-            Đánh giá
+            Đánh giá địa điểm
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             {loading
               ? "Đang tải danh sách…"
-              : `${counts.pending} chờ duyệt · ${counts.approved} đã duyệt`}
+              : `${counts.pending} chờ duyệt · ${counts.approved} đã duyệt · ${counts.rejected} bị từ chối`}
           </p>
         </div>
 
@@ -237,7 +321,7 @@ export default function AdminReviewsPage() {
             onClick={() => setFilter(key)}
             className={`rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
               filter === key
-                ? "border-brand-600 bg-brand-600 text-white"
+                ? "border-brand-600 bg-brand-600 text-white shadow-sm"
                 : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
             }`}
           >
@@ -261,40 +345,50 @@ export default function AdminReviewsPage() {
           className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
         >
           <IconAlert size={15} />
-          {loadError} — hãy kiểm tra backend và đăng nhập bằng tài khoản admin.
+          {loadError}
         </p>
       )}
 
       {notice && (
-        <p
+        <div
           role="status"
-          className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm ${
+          className={`flex items-center justify-between rounded-lg border px-4 py-2.5 text-sm shadow-sm ${
             notice.type === "error"
               ? "border-red-200 bg-red-50 text-red-700"
-              : "border-brand-200 bg-brand-50 text-brand-800"
+              : "border-emerald-200 bg-emerald-50 text-emerald-800"
           }`}
         >
-          <IconShield size={15} />
-          {notice.text}
-        </p>
+          <div className="flex items-center gap-2">
+            <IconShield size={15} />
+            {notice.text}
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="text-slate-400 hover:text-slate-600"
+          >
+            <IconX size={14} />
+          </button>
+        </div>
       )}
 
-      {/* Bảng */}
+      {/* Bảng đánh giá */}
       <AdminTable
         rows={filtered}
         columns={columns}
         rowKey={(r) => r.id}
-        searchPlaceholder="Tìm theo người đánh giá, địa điểm…"
+        searchPlaceholder="Tìm theo người đánh giá, địa điểm hoặc nội dung…"
         searchFn={(r, q) =>
           r.userName.toLowerCase().includes(q) ||
           (r.comment ?? "").toLowerCase().includes(q) ||
-          placeName(r).toLowerCase().includes(q)
+          placeName(r).toLowerCase().includes(q) ||
+          (r.rejectionReason ?? "").toLowerCase().includes(q)
         }
         emptyTitle="Không có đánh giá nào"
         emptyDesc="Thử đổi bộ lọc trạng thái."
         toolbar={
           filtered.some((r) => r.status === "pending") ? (
-            <span className="flex items-center gap-1.5 text-xs font-medium text-amber-600">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-600 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
               <IconAlert size={13} />
               {filtered.filter((r) => r.status === "pending").length} cần duyệt
             </span>
@@ -302,69 +396,102 @@ export default function AdminReviewsPage() {
         }
       />
 
-      {/* Hành động hàng loạt cho hàng chờ duyệt */}
-      {counts.pending > 0 && filter !== "approved" && (
-        <section className="card p-5" aria-labelledby="batch-h">
-          <h2
-            id="batch-h"
-            className="text-[15px] font-semibold text-slate-900"
-          >
-            Duyệt từng mục
-          </h2>
-          <p className="mt-1 text-sm text-slate-600">
-            Các đánh giá đang chờ kiểm duyệt.
-          </p>
+      {/* Modal Nhập lý do từ chối đánh giá */}
+      {rejectingReview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm animate-fade-in">
+          <div className="card w-full max-w-lg overflow-hidden shadow-2xl">
+            {/* Header Modal */}
+            <div className="flex items-center justify-between border-b border-slate-100 bg-rose-50/70 px-5 py-4">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-100 text-rose-600">
+                  <IconAlert size={18} />
+                </span>
+                <div>
+                  <h3 className="font-semibold text-slate-900">
+                    Từ chối đánh giá của {rejectingReview.userName}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Địa điểm: {placeName(rejectingReview)} ({rejectingReview.rating} sao)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRejectingReview(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-600"
+              >
+                <IconX size={18} />
+              </button>
+            </div>
 
-          <ul className="mt-4 space-y-3">
-            {rows
-              .filter((r) => r.status === "pending")
-              .map((r) => (
-                <li
-                  key={r.id}
-                  className="rounded-xl border border-slate-200 p-4"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-900">
-                          {r.userName}
-                        </span>
-                        <StarRating value={r.rating} size={11} />
-                        <span className="text-xs text-slate-400">
-                          {placeName(r)}
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-[13px] leading-relaxed text-slate-600">
-                        {r.comment}
-                      </p>
-                    </div>
+            {/* Nội dung đánh giá */}
+            <div className="p-5 space-y-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-600">
+                <p className="font-semibold text-slate-700 mb-1">Nội dung đánh giá:</p>
+                <p className="italic text-slate-800">
+                  "{rejectingReview.comment || "(Đánh giá không có bình luận chữ)"}"
+                </p>
+              </div>
 
-                    <div className="flex shrink-0 gap-2">
-                      <button
-                        onClick={() => setStatus(r.id, "approved")}
-                        className="btn btn-primary !py-1.5 !px-3 !text-[12.5px]"
-                      >
-                        <IconCheck size={14} />
-                        Duyệt
-                      </button>
-                      <button
-                        onClick={() => setStatus(r.id, "rejected")}
-                        className="btn btn-secondary !py-1.5 !px-3 !text-[12.5px] hover:!border-rose-300 hover:!text-rose-600"
-                      >
-                        Từ chối
-                      </button>
-                      <Link
-                        href="/discover"
-                        className="btn btn-ghost !py-1.5 !px-3 !text-[12.5px]"
-                      >
-                        Xem
-                      </Link>
-                    </div>
-                  </div>
-                </li>
-              ))}
-          </ul>
-        </section>
+              {/* Lý do chọn nhanh */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1.5">
+                  Chọn lý do từ chối mẫu:
+                </label>
+                <div className="space-y-1.5">
+                  {QUICK_REJECTION_REASONS.map((reason) => (
+                    <button
+                      key={reason}
+                      type="button"
+                      onClick={() => setRejectionReason(reason)}
+                      className={`w-full text-left rounded-lg border px-3 py-2 text-xs transition-colors ${
+                        rejectionReason === reason
+                          ? "border-rose-300 bg-rose-50 text-rose-800 font-medium ring-1 ring-rose-200"
+                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      {reason}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Ô tự gõ lý do */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
+                  Hoặc chỉnh sửa chi tiết lý do (du khách sẽ nhận được thông báo này):
+                </label>
+                <textarea
+                  rows={3}
+                  value={rejectionReason}
+                  onChange={(e) => setRejectionReason(e.target.value)}
+                  placeholder="Nhập lý do giải thích cho du khách tại sao đánh giá bị từ chối..."
+                  className="w-full rounded-xl border border-slate-200 p-2.5 text-xs text-slate-800 focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-200"
+                />
+              </div>
+            </div>
+
+            {/* Footer Modal */}
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/50 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setRejectingReview(null)}
+                className="btn btn-secondary text-xs"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={submittingReject}
+                onClick={handleConfirmReject}
+                className="btn bg-rose-600 hover:bg-rose-700 text-white text-xs flex items-center gap-1.5"
+              >
+                <IconCheck size={14} />
+                {submittingReject ? "Đang gửi..." : "Xác nhận & Bắn thông báo"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

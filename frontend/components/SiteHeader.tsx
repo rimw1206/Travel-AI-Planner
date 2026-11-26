@@ -21,6 +21,7 @@ import {
   IconComment,
   IconReply,
   IconCheck,
+  IconAlert,
 } from "./Icons";
 
 function formatTimeAgo(isoString: string): string {
@@ -305,6 +306,10 @@ export default function SiteHeader({
                                     className={`absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full border border-white text-white ${
                                       n.type === "POST_LIKE" || n.type === "COMMENT_LIKE"
                                         ? "bg-rose-500"
+                                        : n.type === "REVIEW_APPROVED"
+                                        ? "bg-emerald-600"
+                                        : n.type === "REVIEW_REJECTED"
+                                        ? "bg-rose-600"
                                         : "bg-brand-600"
                                     }`}
                                   >
@@ -312,6 +317,10 @@ export default function SiteHeader({
                                       <IconHeartFilled size={9} />
                                     ) : n.type === "COMMENT_REPLY" ? (
                                       <IconReply size={9} />
+                                    ) : n.type === "REVIEW_APPROVED" ? (
+                                      <IconCheck size={9} />
+                                    ) : n.type === "REVIEW_REJECTED" ? (
+                                      <IconAlert size={9} />
                                     ) : (
                                       <IconComment size={9} />
                                     )}
@@ -348,6 +357,16 @@ export default function SiteHeader({
                                         đã thích bình luận của bạn:
                                         <span className="italic text-slate-600"> "{n.content}"</span>
                                       </>
+                                    )}
+                                    {n.type === "REVIEW_APPROVED" && (
+                                      <span className="text-emerald-700">
+                                        (Quản trị viên) {n.content || "đã phê duyệt đánh giá của bạn!"}
+                                      </span>
+                                    )}
+                                    {n.type === "REVIEW_REJECTED" && (
+                                      <span className="text-rose-700">
+                                        (Quản trị viên) {n.content || "từ chối đánh giá của bạn."}
+                                      </span>
                                     )}
                                   </p>
                                   <p className="mt-1 text-[10px] text-slate-400">

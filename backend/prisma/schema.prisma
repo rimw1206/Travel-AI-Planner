@@ -50,6 +50,8 @@ enum NotificationType {
   POST_COMMENT
   COMMENT_REPLY
   COMMENT_LIKE
+  REVIEW_APPROVED
+  REVIEW_REJECTED
 }
 
 // ---------- Models ----------
@@ -174,8 +176,9 @@ model Review {
   rating    Int
   comment   String?
   status    ModerationStatus @default(PENDING) // moderation: PENDING → APPROVED/REJECTED
-  helpful   Int      @default(0)               // tổng số vote (chống trùng bằng ReviewHelpful)
-  createdAt DateTime @default(now())
+  helpful         Int      @default(0)         // tổng số vote (chống trùng bằng ReviewHelpful)
+  rejectionReason String?                      // Lý do từ chối đánh giá từ admin
+  createdAt       DateTime @default(now())
 
   helpfulVotes ReviewHelpful[]
 

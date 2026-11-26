@@ -10,6 +10,7 @@ import {
   IconAlert,
   IconWallet,
   IconChart,
+  IconComment,
 } from "../../components/Icons";
 import { apiFetch } from "../../lib/auth";
 import { formatVND, formatDateVN } from "../../lib/format";
@@ -372,13 +373,19 @@ export default function AdminDashboard() {
         </div>
       </section>
 
-      {/* Shortcuts */}
-      <section aria-label="Truy cập nhanh" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            {/* Shortcuts */}
+      <section aria-label="Truy cập nhanh" className="grid grid-cols-1 gap-4 sm:grid-cols-4">
         <AdminLink
           href="/admin/itineraries"
           icon={<IconRoute size={18} />}
           title="Lịch trình"
           desc="Xem, sửa và xóa hành trình đã tạo"
+        />
+        <AdminLink
+          href="/admin/posts"
+          icon={<IconComment size={18} />}
+          title="Bài viết"
+          desc="Quản lý chia sẻ & ghim nổi bật"
         />
         <AdminLink
           href="/admin/users"
