@@ -745,15 +745,31 @@ export default function HomePage() {
   const handleDeleteDay = (dayIndex: number) => {
     setResult((prev) => {
       if (!prev || prev.days.length <= 1) return prev;
-      const targetDay = prev.days.find((d) => d.dayIndex === dayIndex);
-      const remaining = prev.days
+      const oldNights = Math.max(1, prev.days.length - 1);
+      const remainingRaw = prev.days
         .filter((d) => d.dayIndex !== dayIndex)
         .map((d, idx) => ({ ...d, dayIndex: idx + 1 }));
 
+      // Ngày cuối cùng mới không cần lưu trú đêm 22:00
+      const remaining = remainingRaw.map((d, idx) => {
+        if (idx !== remainingRaw.length - 1) return d;
+        const filteredItems = d.items.filter(
+          (it) => !it.costIncludedInAccommodation && it.type !== "HOTEL",
+        );
+        return filteredItems.length === d.items.length ? d : { ...d, items: filteredItems };
+      });
+
+      const newNights = Math.max(0, remaining.length - 1);
+      const hotelPerNight =
+        prev.hotel?.avgPriceVnd ??
+        prev.accommodation?.hotel?.avgPriceVnd ??
+        (prev.hotelCost ? Math.round(prev.hotelCost / oldNights) : 0);
+      const newHotelCost = hotelPerNight * newNights;
+
       const newActivitiesCost = remaining.reduce((sum, d) => sum + (d.estimatedCostVnd || 0), 0);
-      const newTotalCost = newActivitiesCost + (prev.hotelCost || 0);
+      const newTotalCost = newActivitiesCost + newHotelCost;
       const targetBudget = prev.budgetSummary.totalBudgetVnd;
-      const isOver = newTotalCost > targetBudget;
+      const isOver = targetBudget > 0 && newTotalCost > targetBudget;
 
       const recalcedDays = recalcRoutes(remaining, remaining.map((d) => d.dayIndex));
 
@@ -763,17 +779,26 @@ export default function HomePage() {
           method: "PUT",
           json: {
             days: recalcedDays.length,
-            plan: toPlanPayload({ ...prev, days: recalcedDays }),
+            plan: toPlanPayload({ ...prev, days: recalcedDays, hotelCost: newHotelCost }),
           },
         }).catch((e) => console.warn("Lỗi sync xóa ngày lên server:", e));
       }
 
-      setNotice(`Đã xóa Ngày ${dayIndex} khỏi lịch trình. Lịch trình còn ${recalcedDays.length} ngày.`);
+      setNotice(`Đã xóa Ngày ${dayIndex} khỏi lịch trình. Lịch trình còn ${recalcedDays.length} ngày (${newNights} đêm).`);
       setTimeout(() => setNotice(null), 4000);
 
       return {
         ...prev,
         days: recalcedDays,
+        intent: { ...prev.intent, days: recalcedDays.length },
+        hotelCost: newHotelCost,
+        accommodation: prev.accommodation
+          ? {
+              ...prev.accommodation,
+              nights: newNights,
+              estimatedCostVnd: newHotelCost,
+            }
+          : prev.accommodation,
         activitiesCost: newActivitiesCost,
         budgetSummary: {
           ...prev.budgetSummary,
@@ -1133,7 +1158,7 @@ export default function HomePage() {
           <div className="text-center">
             <span className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50/90 px-3.5 py-1 text-xs font-semibold text-brand-700 shadow-2xs">
               <IconSparkles size={14} className="text-brand-600" />
-              Đồ án tốt nghiệp: Trợ lý AI Lập kế hoạch du lịch
+              Dự án Công nghệ Thông tin: Trợ lý AI Lập kế hoạch du lịch
             </span>
 
             <h1 className="mt-4 text-3xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-4xl md:text-5xl">
@@ -2283,7 +2308,7 @@ function Footer() {
             Travel AI Planner
           </p>
           <p className="mt-0.5 text-xs text-slate-500">
-            Đồ án tốt nghiệp CNTT · Multi-Agent Pipeline &amp; Closed-World Database
+            Dự án Công nghệ Thông tin · Multi-Agent Pipeline &amp; Closed-World Database
           </p>
         </div>
 

@@ -887,7 +887,16 @@ export function findDuplicateActivities({
   return duplicates;
 }
 
-/** Bộ chọn địa điểm có sẵn từ cơ sở dữ liệu theo thành phố đã xác định */
+function normalizeSearchText(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .trim();
+}
+
+/** Bộ chọn địa điểm có sẵn từ cơ sở dữ liệu — hỗ trợ gõ full-text để tìm kiếm nhanh */
 function PlacePickerSelect({
   places,
   selectedPlaceId,
@@ -901,19 +910,82 @@ function PlacePickerSelect({
   onSelect: (place: Place | null) => void;
   usedPlaceIds?: Set<string>;
 }) {
+  const [query, setQuery] = useState("");
+  const [isOpen, setIsOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const selectedPlace = useMemo(
+    () => (selectedPlaceId ? places.find((p) => p.id === selectedPlaceId) || null : null),
+    [places, selectedPlaceId]
+  );
+
+  // Đồng bộ text hiển thị khi selectedPlaceId thay đổi từ bên ngoài
+  useEffect(() => {
+    if (selectedPlace) {
+      setQuery(selectedPlace.name);
+    }
+  }, [selectedPlace?.id]);
+
+  // Đóng dropdown khi click ra ngoài
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const filteredPlaces = useMemo(() => {
+    const qNorm = normalizeSearchText(query);
+    // Nếu query đang trùng chính xác tên địa điểm đang chọn thì vẫn hiện đủ danh sách khi mở dropdown
+    if (!qNorm || (selectedPlace && qNorm === normalizeSearchText(selectedPlace.name))) {
+      return places;
+    }
+    const tokens = qNorm.split(/\s+/).filter(Boolean);
+    return places.filter((p) => {
+      const haystack = normalizeSearchText(
+        [p.name, p.address, p.description, ...(p.tags || [])].filter(Boolean).join(" ")
+      );
+      return tokens.every((tk) => haystack.includes(tk));
+    });
+  }, [places, query, selectedPlace]);
+
   if (!places || places.length === 0) return null;
 
-  const attractions = places.filter((p) => p.category === "ATTRACTION");
-  const restaurants = places.filter((p) => p.category === "RESTAURANT");
-  const activities = places.filter((p) => p.category === "ACTIVITY");
-  const hotels = places.filter((p) => p.category === "HOTEL");
+  const groups = [
+    {
+      key: "ATTRACTION",
+      label: "🏛️ Điểm tham quan & Check-in",
+      items: filteredPlaces.filter((p) => p.category === "ATTRACTION"),
+    },
+    {
+      key: "RESTAURANT",
+      label: "🍜 Quán ăn & Ẩm thực",
+      items: filteredPlaces.filter((p) => p.category === "RESTAURANT"),
+    },
+    {
+      key: "ACTIVITY",
+      label: "🎯 Vui chơi & Trải nghiệm",
+      items: filteredPlaces.filter((p) => p.category === "ACTIVITY"),
+    },
+    {
+      key: "HOTEL",
+      label: "🏨 Khách sạn & Nghỉ dưỡng",
+      items: filteredPlaces.filter((p) => p.category === "HOTEL"),
+    },
+  ].filter((g) => g.items.length > 0);
 
   return (
-    <div className="sm:col-span-2 rounded-xl border border-brand-200 bg-brand-50/70 p-3 shadow-2xs">
+    <div
+      ref={containerRef}
+      className="sm:col-span-2 rounded-xl border border-brand-200 bg-brand-50/70 p-3 shadow-2xs relative"
+    >
       <div className="flex items-center justify-between mb-1.5">
         <label className="text-[11px] font-bold text-brand-900 flex items-center gap-1.5">
           <IconPin size={13} className="text-brand-600" />
-          Chọn địa điểm từ CSDL ({city || "thành phố"}) — {places.length} điểm
+          Chọn hoặc tìm địa điểm từ CSDL ({city || "thành phố"}) — {places.length} điểm
         </label>
         {selectedPlaceId && (
           usedPlaceIds?.has(selectedPlaceId) ? (
@@ -928,73 +1000,111 @@ function PlacePickerSelect({
         )}
       </div>
 
-      <select
-        value={selectedPlaceId || ""}
-        onChange={(e) => {
-          const val = e.target.value;
-          if (!val) {
-            onSelect(null);
-            return;
-          }
-          const found = places.find((p) => p.id === val) || null;
-          onSelect(found);
-        }}
-        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 shadow-2xs focus:border-brand-500 focus:outline-none"
-      >
-        <option value="">
-          -- Bấm chọn địa điểm có sẵn tại {city || "đây"} (tự điền tên, loại, giá, mô tả) --
-        </option>
-        {attractions.length > 0 && (
-          <optgroup label={`🏛️ Điểm tham quan & Check-in (${attractions.length})`}>
-            {attractions.map((p) => {
-              const isUsed = usedPlaceIds?.has(p.id);
-              return (
-                <option key={p.id} value={p.id}>
-                  {isUsed ? "⚠️ [Đã có trong lịch trình] " : ""}
-                  {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}` : "• Miễn phí"}
-                </option>
-              );
-            })}
-          </optgroup>
+      <div className="relative">
+        <input
+          type="text"
+          value={query}
+          onFocus={() => setIsOpen(true)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setIsOpen(true);
+            if (!e.target.value.trim() && selectedPlaceId) {
+              onSelect(null);
+            }
+          }}
+          placeholder={`Gõ tên địa điểm, món ăn hoặc từ khóa tại ${city || "đây"} để tìm...`}
+          className="w-full rounded-lg border border-slate-300 bg-white pl-3 pr-16 py-1.5 text-xs text-slate-800 shadow-2xs focus:border-brand-500 focus:outline-none"
+        />
+        <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                onSelect(null);
+                setIsOpen(true);
+              }}
+              title="Xóa tìm kiếm"
+              className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              ✕
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setIsOpen((v) => !v)}
+            title={isOpen ? "Thu gọn" : "Mở danh sách"}
+            className="rounded px-1 py-0.5 text-[10px] text-slate-500 hover:bg-slate-100"
+          >
+            {isOpen ? "▲" : "▼"}
+          </button>
+        </div>
+
+        {isOpen && (
+          <div className="absolute left-0 right-0 z-30 mt-1 max-h-64 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
+            {groups.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-slate-500">
+                Không tìm thấy địa điểm khớp với &ldquo;{query}&rdquo;. Bạn vẫn có thể tự nhập tên bên dưới.
+              </div>
+            ) : (
+              groups.map((grp) => (
+                <div key={grp.key} className="border-b border-slate-100 last:border-b-0">
+                  <div className="sticky top-0 bg-slate-50 px-3 py-1 text-[11px] font-bold text-slate-600">
+                    {grp.label} ({grp.items.length})
+                  </div>
+                  {grp.items.map((p) => {
+                    const isUsed = usedPlaceIds?.has(p.id);
+                    const isSelected = p.id === selectedPlaceId;
+                    const priceText =
+                      p.category === "HOTEL"
+                        ? p.avgPriceVnd
+                          ? `${formatVND(p.avgPriceVnd)}/đêm`
+                          : ""
+                        : p.avgPriceVnd
+                          ? formatVND(p.avgPriceVnd)
+                          : "Miễn phí";
+
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          onSelect(p);
+                          setQuery(p.name);
+                          setIsOpen(false);
+                        }}
+                        className={`w-full text-left px-3 py-2 text-xs flex items-start justify-between gap-2 transition-colors hover:bg-brand-50 ${
+                          isSelected ? "bg-brand-50/80 font-semibold text-brand-900" : "text-slate-700"
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate">
+                            {isUsed && <span className="mr-1 text-amber-600">⚠️ [Đã có]</span>}
+                            {p.name}
+                          </div>
+                          {p.address && (
+                            <div className="truncate text-[10.5px] text-slate-400">
+                              {p.address}
+                            </div>
+                          )}
+                        </div>
+                        {priceText && (
+                          <span className="shrink-0 text-[11px] font-medium text-slate-500 tabular-nums">
+                            {priceText}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))
+            )}
+          </div>
         )}
-        {restaurants.length > 0 && (
-          <optgroup label={`🍜 Quán ăn & Ẩm thực (${restaurants.length})`}>
-            {restaurants.map((p) => {
-              const isUsed = usedPlaceIds?.has(p.id);
-              return (
-                <option key={p.id} value={p.id}>
-                  {isUsed ? "⚠️ [Đã có trong lịch trình] " : ""}
-                  {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}` : ""}
-                </option>
-              );
-            })}
-          </optgroup>
-        )}
-        {activities.length > 0 && (
-          <optgroup label={`🎯 Vui chơi & Trải nghiệm (${activities.length})`}>
-            {activities.map((p) => {
-              const isUsed = usedPlaceIds?.has(p.id);
-              return (
-                <option key={p.id} value={p.id}>
-                  {isUsed ? "⚠️ [Đã có trong lịch trình] " : ""}
-                  {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}` : "• Miễn phí"}
-                </option>
-              );
-            })}
-          </optgroup>
-        )}
-        {hotels.length > 0 && (
-          <optgroup label={`🏨 Khách sạn & Nghỉ dưỡng (${hotels.length})`}>
-            {hotels.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} {p.avgPriceVnd ? `• ${formatVND(p.avgPriceVnd)}/đêm` : ""}
-              </option>
-            ))}
-          </optgroup>
-        )}
-      </select>
+      </div>
+
       <p className="mt-1 text-[11px] text-slate-600">
-        💡 Bạn có thể chọn địa điểm trên để tự động nạp thông tin, hoặc tự sửa đổi tên, chi phí và ghi chú bên dưới theo ý muốn.
+        💡 Gõ từ khóa để tìm nhanh địa điểm trong CSDL, hoặc tự nhập tên, chi phí và ghi chú bên dưới theo ý muốn.
       </p>
     </div>
   );

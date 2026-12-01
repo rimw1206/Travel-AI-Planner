@@ -27,7 +27,9 @@ import {
   IconSparkles,
   IconAlert,
   IconUser,
+  IconTrash,
 } from "../../../components/Icons";
+import { confirmModal, alertModal } from "../../../components/AppDialog";
 import { formatVND } from "../../../lib/format";
 import { apiFetch, useAuth } from "../../../lib/auth";
 import type { Place } from "../../../lib/types";
@@ -45,6 +47,7 @@ const PlaceDetailMap = dynamic(() => import("../../../components/PlaceDetailMap"
 interface ReviewItem {
   id: string;
   placeId: string;
+  userId?: string;
   userName: string;
   rating: number;
   comment?: string | null;
@@ -151,6 +154,28 @@ export default function PlaceDetailPage({
       .catch(() => setRelated([]));
     return () => ctrl.abort();
   }, [place]);
+
+  async function handleDeleteReview(reviewId: string) {
+    const ok = await confirmModal({
+      title: "Xác nhận xóa đánh giá",
+      message: "Bạn có chắc chắn muốn xóa đánh giá này không?",
+      confirmText: "Xóa đánh giá",
+      type: "danger",
+    });
+    if (!ok) return;
+
+    try {
+      await apiFetch(`/reviews/${reviewId}`, { method: "DELETE" });
+      setReviews((prev) => prev.filter((r) => r.id !== reviewId));
+      setMyReviews((prev) => prev.filter((r) => r.id !== reviewId));
+    } catch (err) {
+      await alertModal({
+        title: "Không thể xóa đánh giá",
+        message: err instanceof Error ? err.message : "Đã xảy ra lỗi khi xóa đánh giá.",
+        type: "danger",
+      });
+    }
+  }
 
   async function handleSubmitReview(e: React.FormEvent) {
     e.preventDefault();
@@ -409,7 +434,13 @@ export default function PlaceDetailPage({
                   </p>
                 ) : approved.length > 0 ? (
                   approved.map((r) => (
-                    <ReviewRow key={r.id} review={r} canVote={!!user} />
+                    <ReviewRow
+                      key={r.id}
+                      review={r}
+                      canVote={!!user}
+                      canDelete={Boolean(user && (r.userId === user.id || user.role === "ADMIN"))}
+                      onDelete={() => handleDeleteReview(r.id)}
+                    />
                   ))
                 ) : (
                   <p className="px-5 py-10 text-center text-sm text-slate-500">
@@ -465,21 +496,31 @@ export default function PlaceDetailPage({
                                     }).format(new Date(rev.createdAt))}
                                   </time>
                                 </div>
-                                <span
-                                  className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                                    rev.status === "pending"
-                                      ? "bg-amber-100 border-amber-300 text-amber-800"
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                      rev.status === "pending"
+                                        ? "bg-amber-100 border-amber-300 text-amber-800"
+                                        : rev.status === "approved"
+                                          ? "bg-emerald-100 border-emerald-300 text-emerald-800"
+                                          : "bg-rose-100 border-rose-300 text-rose-800"
+                                    }`}
+                                  >
+                                    {rev.status === "pending"
+                                      ? "Chờ duyệt"
                                       : rev.status === "approved"
-                                        ? "bg-emerald-100 border-emerald-300 text-emerald-800"
-                                        : "bg-rose-100 border-rose-300 text-rose-800"
-                                  }`}
-                                >
-                                  {rev.status === "pending"
-                                    ? "Chờ duyệt"
-                                    : rev.status === "approved"
-                                      ? "Đã duyệt"
-                                      : "Từ chối"}
-                                </span>
+                                        ? "Đã duyệt"
+                                        : "Từ chối"}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteReview(rev.id)}
+                                    title="Xóa đánh giá của bạn"
+                                    className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600 transition-colors"
+                                  >
+                                    <IconTrash size={13} />
+                                  </button>
+                                </div>
                               </div>
 
                               {rev.comment && (
@@ -747,6 +788,8 @@ function InfoCell({
 function ReviewRow({
   review,
   canVote,
+  canDelete,
+  onDelete,
 }: {
   review: {
     id: string;
@@ -759,6 +802,8 @@ function ReviewRow({
   };
   /** false khi chưa đăng nhập → nút vote bị vô hiệu */
   canVote: boolean;
+  canDelete?: boolean;
+  onDelete?: () => void;
 }) {
   const [voted, setVoted] = useState(review.votedByMe ?? false);
   const initials = review.userName
@@ -837,6 +882,17 @@ function ReviewRow({
               <IconComment size={13} />
               Trả lời
             </span>
+            {canDelete && onDelete && (
+              <button
+                type="button"
+                onClick={onDelete}
+                className="ml-auto flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-rose-600 transition-colors"
+                title="Xóa đánh giá này"
+              >
+                <IconTrash size={13} />
+                Xóa
+              </button>
+            )}
           </div>
         </div>
       </div>

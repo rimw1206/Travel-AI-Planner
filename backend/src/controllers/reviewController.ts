@@ -12,6 +12,7 @@ const reviewCreateSchema = z.object({
 function toReviewDto(r: {
   id: string;
   placeId: string;
+  userId?: string;
   rating: number;
   comment: string | null;
   status: ModerationStatus;
@@ -23,6 +24,7 @@ function toReviewDto(r: {
   return {
     id: r.id,
     placeId: r.placeId,
+    userId: r.userId,
     userName: r.user.name ?? r.user.email.split("@")[0],
     rating: r.rating,
     comment: r.comment,
@@ -304,6 +306,29 @@ export const adminSetReviewStatus = async (req: Request, res: Response, next: Ne
         placeName: review.place.name,
       },
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** DELETE /api/reviews/:id hoặc /api/admin/reviews/:id — tác giả hoặc ADMIN xóa đánh giá */
+export const deleteReview = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const review = await prisma.review.findUnique({ where: { id: req.params.id } });
+    if (!review) return res.status(404).json({ error: "Không tìm thấy đánh giá" });
+
+    if (review.userId !== req.user!.id && req.user!.role !== "ADMIN") {
+      return res.status(403).json({ error: "Bạn không có quyền xóa đánh giá này" });
+    }
+
+    await prisma.review.delete({ where: { id: review.id } });
+
+    // Tính lại rating địa điểm nếu đánh giá vừa xóa từng được duyệt
+    if (review.status === "APPROVED") {
+      await syncPlaceRating(review.placeId);
+    }
+
+    res.json({ data: { deleted: true, id: review.id } });
   } catch (error) {
     next(error);
   }

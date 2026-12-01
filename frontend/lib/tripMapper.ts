@@ -85,14 +85,22 @@ export function hydrateFromTrip(trip: ApiTrip): PlannerResult {
   const rawHotelItems = trip.itineraryDays.flatMap((d) =>
     d.items.filter((it) => it.category === "HOTEL" || it.place?.category === "HOTEL" || it.includedInPackage)
   );
-  // Khách sạn tính theo đêm: 1 khách sạn × (days - 1) đêm
+  // Khách sạn tính theo đêm: ưu tiên cộng đúng giá từng đêm nếu có nhiều đêm khác nhau, ngược lại nhân số đêm
   const nights = Math.max(0, trip.days - 1);
-  const hotelPricePerNight =
-    rawHotelItems.length > 0
-      ? (rawHotelItems[0].estimatedCostVnd || (rawHotelItems[0].place as any)?.avgPriceVnd || 350000)
-      : 0;
+  const perNightPrices = rawHotelItems
+    .slice(0, nights || rawHotelItems.length)
+    .map((h) => {
+      const pAvg = (h.place as any)?.avgPriceVnd;
+      return (h.estimatedCostVnd && h.estimatedCostVnd > 0)
+        ? h.estimatedCostVnd
+        : (pAvg && pAvg > 0 ? pAvg : 350000);
+    });
+  const hotelPricePerNight = perNightPrices[0] ?? 0;
 
-  const computedHotelCost = hotelPricePerNight * nights;
+  const computedHotelCost =
+    nights > 0 && perNightPrices.length >= nights
+      ? perNightPrices.reduce((s, p) => s + p, 0)
+      : hotelPricePerNight * nights;
   const dbTotal = trip.itineraryDays.reduce((s, d) => s + (d.estimatedCostVnd ?? 0), 0);
   const hotelCostDerived = computedHotelCost > 0 ? computedHotelCost : Math.max(0, dbTotal - activitiesCost);
 

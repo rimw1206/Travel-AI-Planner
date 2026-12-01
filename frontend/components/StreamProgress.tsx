@@ -131,7 +131,7 @@ export default function StreamProgress({ steps }: { steps: StreamStep[] }) {
 
   return (
     <section className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
-      <div className="card animate-fade-up p-6 sm:p-8 shadow-sm border border-slate-200">
+      <div className="card p-6 sm:p-8 shadow-sm border border-slate-200">
         {/* Header */}
         <div className="flex items-center gap-3 mb-6">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-600 ring-4 ring-brand-50/50 shrink-0">

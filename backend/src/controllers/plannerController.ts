@@ -702,6 +702,50 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
             },
           });
         }
+
+        // Nếu đang có đề xuất REPLACE (VD đổi khách sạn Ngày 1) và người dùng phản hồi mở rộng phạm vi
+        // ("thay cho toàn lịch trình", "đổi cả chuyến", "tất cả các ngày") → giữ nguyên target/replacement cũ, chỉ nâng scope = "ALL_TRIP"
+        const msgNoTone = (message || "")
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/đ/g, "d")
+          .trim();
+        const isWholeTripScopeFollowUp =
+          pendingAction.action === "REPLACE" &&
+          /(?:toan\s*(?:bo\s*)?(?:lich\s*trinh|chuyen\s*di)|ca\s*(?:lich\s*trinh|chuyen\s*di)|tat\s*ca\s*(?:cac\s*)?(?:ngay|dem)|ca\s*tuan|toan\s*chuyen)/.test(msgNoTone);
+
+        if (isWholeTripScopeFollowUp) {
+          const updatedAction = {
+            ...pendingAction,
+            scope: "ALL_TRIP" as const,
+            usePendingTarget: true,
+          };
+          const preview = await previewItineraryEdit(itineraryId, updatedAction, message, history);
+          if (!preview.canApply) {
+            return res.json({
+              data: {
+                response: preview.message,
+                intent: updatedAction,
+                applied: false,
+                requiresConfirmation: false,
+                pendingAction: null,
+                timestamp: new Date().toISOString(),
+              },
+            });
+          }
+          return res.json({
+            data: {
+              response: preview.message,
+              intent: updatedAction,
+              applied: false,
+              requiresConfirmation: true,
+              pendingAction: preview.action,
+              summary: preview.summary,
+              timestamp: new Date().toISOString(),
+            },
+          });
+        }
         // Nếu người dùng phản hồi đính chính / từ chối đề xuất cũ (VD: "không ý là...", "ý là món khác", "ngán lắm")
         // hoặc hỏi câu khác → hủy bỏ pendingAction cũ và phân tích yêu cầu mới có kế thừa ngữ cảnh.
       }
@@ -713,16 +757,42 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
       // B. LLM phân loại với lịch sử và đề xuất đang chờ (nếu có):
       const itinerarySnapshot = formatItinerarySnapshot(trip);
       const isUserAsking = /cái nào|cai nao|mắc nhất|mac nhat|đắt nhất|dat nhat|rẻ nhất|re nhat|là gì|la gi|là sao|la sao|thế nào|the nao|\?/.test(message || "");
-      const intentHistory = (pendingAction?.action && !isUserAsking)
+      const msgLowerNoTone = (message || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+      const hasNewDayOrHotel = /\b(ngay\s*\d+|ngay cuoi|hom cuoi|ngay ve|dem cuoi|ngay dau|hom dau|khach san|hotel|homestay)\b/.test(msgLowerNoTone);
+      const intentHistory = (pendingAction?.action && !isUserAsking && !hasNewDayOrHotel)
         ? [...history.slice(-4), { role: "system", content: `ĐỀ XUẤT ĐANG CHỜ: ${pendingAction.action} | hoạt động: ${pendingAction.target || "không rõ"} | ngày: ${pendingAction.dayIndex || "không rõ"}.` }]
         : history;
       let action = await classifyEditIntent(effectiveMessage, intentHistory, itinerarySnapshot);
 
       // LLM quyết định liệu đây có phải lời tiếp nối đề xuất cũ. Backend chỉ
       // ghép lại ID nội bộ khi action HIỆN TẠI chưa tự chỉ định target mới cụ thể.
-      if (action.action === "REPLACE" && pendingAction?.target) {
-        // Nếu câu mới người dùng nói "thay nó..." nhưng lượt trước vừa hỏi câu hỏi khác (VD: "cái nào mắc nhất"),
-        // ưu tiên target từ ngữ cảnh tin nhắn trước đó của Assistant thay vì giữ target cũ bị kẹt.
+      const curTargetNorm = (action.target || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .trim();
+      const isGenericOrPronounTarget =
+        !curTargetNorm ||
+        /^(no|cai do|quan do|diem do|cho do|hoat dong do|cai nay|cai khac|bat ky|bat cu|pending)$/.test(curTargetNorm);
+
+      const msgNormCtrl = (message || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d");
+      const isAskingHotelCtrl = /khach san|hotel|homestay|resort|nha nghi|luu tru/.test(msgNormCtrl);
+      const isAskingFoodCtrl = !isAskingHotelCtrl && /\b(quan an|nha hang|bua trua|bua toi|bua sang|an trua|an toi|an sang|cafe|ca phe)\b/.test(msgNormCtrl);
+      const hasExplicitDayInMsg = /\b(ngay\s*\d+|ngay cuoi|hom cuoi|ngay ve|dem cuoi|ngay dau|hom dau|ngay dau tien)\b/.test(msgNormCtrl);
+      const pendingCategoryMismatch = Boolean(
+        hasExplicitDayInMsg ||
+        (isAskingHotelCtrl && pendingAction?.targetCategory && pendingAction.targetCategory !== "HOTEL") ||
+        (isAskingFoodCtrl && pendingAction?.targetCategory === "HOTEL")
+      );
+
+      if (action.action === "REPLACE" && pendingAction?.target && isGenericOrPronounTarget && !pendingCategoryMismatch) {
+        // Chỉ lấy ngữ cảnh từ tin nhắn trước của Assistant khi target hiện tại đang mơ hồ/đại từ,
+        // TUYỆT ĐỐI không ghi đè khi người dùng đã nêu rõ tên địa điểm mới hoặc chuyển sang loại hình khác (VD: từ cafe sang khách sạn).
         const lastAssistantMsg = [...(history || [])].reverse().find((h) => h.role === "assistant")?.content || "";
         const quotedMatch = lastAssistantMsg.match(/["“]([^"”]+)["”]/);
         if (quotedMatch && quotedMatch[1] && quotedMatch[1] !== pendingAction.target) {
@@ -738,7 +808,7 @@ export const chat = async (req: Request, res: Response, next: NextFunction) => {
         action.target !== "pending" &&
         action.target !== pendingAction?.target
       );
-      if (action.usePendingTarget && pendingAction?.targetItemId && !hasSpecificNewTarget) {
+      if (action.usePendingTarget && pendingAction?.targetItemId && !hasSpecificNewTarget && !pendingCategoryMismatch) {
         action.targetItemId = pendingAction.targetItemId;
         action.target = pendingAction.target;
         action.targetCategory = pendingAction.targetCategory;

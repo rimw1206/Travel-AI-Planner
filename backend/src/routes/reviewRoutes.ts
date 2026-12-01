@@ -11,3 +11,6 @@ reviewRoutes.post("/places/:placeId/reviews", requireVerifiedEmail, reviewContro
 
 // Vote "hữu ích" — mỗi user1 lần, cần đăng nhập
 reviewRoutes.post("/reviews/:id/helpful", requireAuth, reviewController.markHelpful);
+
+// Xóa đánh giá — tác giả hoặc ADMIN
+reviewRoutes.delete("/reviews/:id", requireAuth, reviewController.deleteReview);

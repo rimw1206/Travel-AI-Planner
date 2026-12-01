@@ -10,7 +10,9 @@ import {
   IconAlert,
   IconX,
   IconEye,
+  IconTrash,
 } from "../../../components/Icons";
+import { confirmModal } from "../../../components/AppDialog";
 import { formatDateVN } from "../../../lib/format";
 import { StarRating } from "../../../components/PlaceCard";
 import type { PlaceReview } from "../../../lib/types";
@@ -149,6 +151,27 @@ export default function AdminReviewsPage() {
     }
   }
 
+  async function handleDeleteReview(r: AdminReview) {
+    const ok = await confirmModal({
+      title: "Xác nhận xóa đánh giá",
+      message: `Bạn có chắc chắn muốn xóa vĩnh viễn đánh giá của "${r.userName}" về "${placeName(r)}" không?`,
+      confirmText: "Xóa đánh giá",
+      type: "danger",
+    });
+    if (!ok) return;
+
+    try {
+      await apiFetch(`/admin/reviews/${r.id}`, { method: "DELETE" });
+      setRows((prev) => prev.filter((item) => item.id !== r.id));
+      flash("Đã xóa đánh giá thành công.");
+    } catch (err) {
+      flash(
+        err instanceof Error ? err.message : "Xóa đánh giá thất bại",
+        "error"
+      );
+    }
+  }
+
   const filtered =
     filter === "all" ? rows : rows.filter((r) => r.status === filter);
 
@@ -271,6 +294,15 @@ export default function AdminReviewsPage() {
           >
             <IconEye size={15} />
           </Link>
+
+          <button
+            type="button"
+            onClick={() => handleDeleteReview(r)}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors"
+            title="Xóa đánh giá này"
+          >
+            <IconTrash size={15} />
+          </button>
         </div>
       ),
     },

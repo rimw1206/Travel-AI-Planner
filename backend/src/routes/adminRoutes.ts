@@ -16,6 +16,7 @@ adminRoutes.get("/trips", requireAdmin, adminStatsController.listTrips);
 // Moderation đánh giá
 adminRoutes.get("/reviews", requireAdmin, reviewController.adminListReviews);
 adminRoutes.patch("/reviews/:id/status", requireAdmin, reviewController.adminSetReviewStatus);
+adminRoutes.delete("/reviews/:id", requireAdmin, reviewController.deleteReview);
 
 // Quản lý người dùng: danh sách + đổi vai trò / khóa tài khoản
 adminRoutes.get("/users", requireAdmin, adminUserController.listUsers);

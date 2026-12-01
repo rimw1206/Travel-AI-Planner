@@ -72,6 +72,7 @@ export async function chatWithContext(
   // Ngữ cảnh lịch trình đang mở
   let tripCtx = "";
   let city: string | null = null;
+  let currentHotelReply: string | null = null;
   if (opts.itineraryId) {
     const trip = await prisma.itinerary.findUnique({
       where: { id: opts.itineraryId },
@@ -99,24 +100,61 @@ export async function chatWithContext(
         }
       }
 
-      const dayLines = trip.itineraryDays.map((d) =>
-        `  Ngày ${d.dayIndex}: ${d.items
-          .map((it) => {
+      const dayLines = trip.itineraryDays.map((d) => {
+        const itemsText = d.items
+          .map((it, idx) => {
             const name = it.place?.name || it.title || "?";
             const itCost = it.includedInPackage ? 0 : (it.estimatedCostVnd && it.estimatedCostVnd > 0 ? it.estimatedCostVnd : (it.place?.avgPriceVnd || it.place?.entryFee || 0));
-            const cost = it.includedInPackage ? "bao gồm" : (itCost > 0 ? `~${itCost.toLocaleString()}đ` : "miễn phí");
+            const cost = it.includedInPackage ? "đã tính ở lưu trú" : (itCost > 0 ? `~${itCost.toLocaleString()}đ` : "miễn phí");
             const source = it.placeId ? "dữ liệu địa điểm" : "mục tự thêm";
-            return `${name} (${cost}; ${source})`;
+            const cat = it.category || it.place?.category || "ACTIVITY";
+            const time = it.startTime || "--:--";
+            return `    ${idx + 1}. [${time}] [${cat}] ${name} (${cost}; ${source})`;
           })
-          .join(" → ")}`
-      );
+          .join("\n");
+        return `  [NGÀY ${d.dayIndex}]:\n${itemsText || "    (Chưa có hoạt động)"}`;
+      });
 
       const cap = trip.budgetCapVnd || trip.totalBudgetVnd;
       const capStr = cap ? `${cap.toLocaleString()}đ` : "chưa đặt";
       const maxStr = maxCostItem ? `\n- Hoạt động đắt nhất trong lịch trình hiện tại: "${maxCostItem.name}" (~${maxCostItem.cost.toLocaleString()}đ tại Ngày ${maxCostItem.dayIndex})` : "";
 
+      // Tự động tra cứu trực tiếp nếu khách hỏi "hoạt động đầu/cuối ngày X" (hỗ trợ cả "ngày đầu", "ngày cuối", gõ dính "dongcuoi")
+      const msgNormDay = (message || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .replace(/\bnaht\b/g, "nhat");
+      const mDayPos = msgNormDay.match(/(?:hoat\s*dong|diem|cho|quan|cai)\s*(cuoi|sau\s*cung|dau|dau\s*tien)(?:\s*cua)?\s*ngay\s*(\d+|dau|dau\s*tien|cuoi|cuoi\s*cung)/);
+      let directPosHint = "";
+      if (mDayPos) {
+        const posType = mDayPos[1];
+        const rawDayToken = mDayPos[2];
+        const maxDayNum = Math.max(...trip.itineraryDays.map((d) => d.dayIndex), 1);
+        const targetDayNum = /dau/.test(rawDayToken)
+          ? 1
+          : /cuoi/.test(rawDayToken)
+          ? maxDayNum
+          : parseInt(rawDayToken, 10);
+        const dayObj = trip.itineraryDays.find((d) => d.dayIndex === targetDayNum);
+        if (dayObj && dayObj.items.length > 0) {
+          const nonHotels = dayObj.items.filter((it) => (it.category || it.place?.category) !== "HOTEL");
+          const list = nonHotels.length ? nonHotels : dayObj.items;
+          const picked = /cuoi|sau cung/.test(posType) ? list[list.length - 1] : list[0];
+          const pName = picked.place?.name || picked.title || "Hoạt động";
+          const pCost = picked.includedInPackage ? 0 : (picked.estimatedCostVnd || picked.place?.avgPriceVnd || picked.place?.entryFee || 0);
+          const pSource = picked.placeId ? "dữ liệu địa điểm" : "MỤC TỰ THÊM, CHƯA XÁC MINH";
+          const hotelLast = dayObj.items.find((it) => (it.category || it.place?.category) === "HOTEL");
+          const hotelNote = /cuoi|sau cung/.test(posType) && hotelLast
+            ? ` (sau đó về nghỉ đêm tại "${hotelLast.place?.name || hotelLast.title}")`
+            : "";
+          directPosHint = `\n★ TRA CỨU TRỰC TIẾP NGÀY ${targetDayNum}: Hoạt động ${/cuoi|sau cung/.test(posType) ? "cuối" : "đầu"} của Ngày ${targetDayNum} là "${pName}" (${picked.startTime || "--:--"}, ~${pCost.toLocaleString()}đ; ${pSource})${hotelNote}. BẮT BUỘC dùng chính xác thông tin này để trả lời, KHÔNG nhầm sang ngày khác.`;
+        }
+      }
+
       tripCtx = `Lịch trình đang mở "${trip.title}" (${trip.city}, ${trip.days} ngày, ${trip.people} người):
-- Hạn mức ngân sách: ${capStr}${maxStr}
+- Hạn mức ngân sách: ${capStr}${maxStr}${directPosHint}
 - Chi tiết các ngày:
 ${dayLines.join("\n")}`;
 
@@ -126,7 +164,36 @@ ${dayLines.join("\n")}`;
       const isAboutActivity = /la gi|la sao|the nao|co gi|ra sao|choi gi|an gi|o dau|gio mo cua|thong tin|gioi thieu|trai nghiem/.test(msgNorm);
 
       let focusedPlace: any = null;
-      const allTripItems = trip.itineraryDays.flatMap((d: any) => d.items);
+      const allTripItems = trip.itineraryDays.flatMap((d: any) => d.items.map((it: any) => ({ ...it, dayIndex: d.dayIndex })));
+
+      // Trả lời trực tiếp nếu khách hỏi đang ở khách sạn nào / giá bao nhiêu trong lịch trình
+      const isAskingCurrentHotel =
+        /(?:dang o|hien tai.*o|trong lich trinh.*o|o khach san nao|khach san nao|khach san gi|luu tru nao|luu tru gi)/.test(msgNorm) &&
+        !/re nhat|dat nhat|mac nhat|cao nhat|tot nhat|goi y|tim|xem/.test(msgNorm);
+      if (isAskingCurrentHotel) {
+        const hotelItems = allTripItems.filter((it: any) => (it.category || it.place?.category) === "HOTEL");
+        if (hotelItems.length > 0) {
+          const uniqueMap = new Map<string, { name: string; price: number; days: number[]; address?: string | null }>();
+          for (const h of hotelItems) {
+            const name = h.place?.name || h.title || "Khách sạn";
+            const price = (h.place?.avgPriceVnd && h.place.avgPriceVnd > 0)
+              ? h.place.avgPriceVnd
+              : (h.estimatedCostVnd && h.estimatedCostVnd > 0 ? h.estimatedCostVnd : 0);
+            const existing = uniqueMap.get(name);
+            if (existing) {
+              existing.days.push(h.dayIndex);
+            } else {
+              uniqueMap.set(name, { name, price, days: [h.dayIndex], address: h.place?.address });
+            }
+          }
+          const lines = Array.from(uniqueMap.values()).map((h) => {
+            const priceTxt = h.price > 0 ? `~${h.price.toLocaleString("vi-VN")}đ/đêm` : "chưa có dữ liệu giá";
+            const addrTxt = h.address ? ` (${h.address})` : "";
+            return `- **${h.name}** — ${priceTxt}${addrTxt} (Đêm Ngày ${h.days.join(", ")})`;
+          });
+          currentHotelReply = `Hiện tại trong lịch trình, bạn đang lưu trú tại:\n${lines.join("\n")}\n\nNếu muốn đổi sang khách sạn khác rẻ hơn hoặc gần trung tâm hơn, bạn cứ nhắn mình nhé!`;
+        }
+      }
 
       if (hasPronoun) {
         // Ưu tiên tìm địa điểm được nhắc đến trong tin nhắn trợ lý liền trước
@@ -207,6 +274,12 @@ ${pTags}`;
     places = await prisma.place.findMany({ take: 20 });
   }
 
+  if (currentHotelReply) {
+    appendHistory(sessionId, { role: "user", content: message });
+    appendHistory(sessionId, { role: "assistant", content: currentHotelReply });
+    return currentHotelReply;
+  }
+
   // Kết quả truy xuất theo tiêu chí rõ ràng phải được trả thẳng từ DB.
   // LLM chỉ diễn giải khi không có truy vấn xếp hạng/lọc xác định, tránh đảo nghĩa
   // "đắt nhất" thành "rẻ nhất" hoặc bịa giá/khách sạn không có trong kho.
@@ -243,7 +316,7 @@ ${pTags}`;
   const prompt = `DANH TÍNH & XƯNG HÔ (Identity & Tone):
 - BẠN LÀ TRỢ LÝ DU LỊCH THÔNG MINH của Travel AI Planner.
 - ĐẠI TỪ XƯNG HÔ: BẮT BUỘC xưng là "Tôi" hoặc "Mình", gọi khách là "Bạn". TUYỆT ĐỐI KHÔNG BAO GIỜ nói "Bạn là trợ lý du lịch..." khi khách hỏi về danh tính của bạn.
-- Khi khách hỏi "bạn là ai", "bạn là gì", "giới thiệu bản thân": Trả lời thân thiện: "Dạ mình là Trợ lý Du lịch thông minh của Travel AI Planner! Mình luôn sẵn sàng hỗ trợ bạn tìm kiếm quán ăn ngon, gợi ý địa điểm tham quan check-in, tối ưu lịch trình và quản lý ngân sách cho chuyến đi. Bạn đang cần mình hỗ trợ phần nào cho chuyến đi ạ?"
+- CHỈ trả lời câu chào giới thiệu bản thân ("Dạ mình là Trợ lý Du lịch thông minh...") khi khách thực sự hỏi "bạn là ai", "bạn là gì", "giới thiệu bản thân" hoặc chào hỏi đơn thuần. TUYỆT ĐỐI KHÔNG trả lời câu giới thiệu bản thân khi khách đang hỏi về lịch trình, giá cả, "cái nào đắt nhất" hay "hoạt động ngày X là gì".
 
 QUY TẮC AN TOÀN & TRẢ LỜI:
 - BẠN LÀ KÊNH TƯ VẤN THÔNG TIN, KHÔNG TRỰC TIẾP GHI/SỬA DATABASE: TUYỆT ĐỐI KHÔNG NÓI "Mình đã cập nhật lịch trình", "Đã cập nhật lịch trình của bạn". Nếu khách đồng ý đổi hoặc muốn áp dụng, hãy hướng dẫn khách: "Bạn có thể gõ 'Đổi [Tên cũ] thành [Tên mới]' hoặc bấm nút xác nhận trên màn hình để hệ thống tự động cập nhật nhé!"
