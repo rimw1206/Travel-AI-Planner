@@ -2574,6 +2574,10 @@ export async function previewItineraryEdit(
       // "rẻ hơn" hoặc "đắt hơn" hoặc yêu cầu giá trần/sàn
       const wantsCheaper = /re hon|it ton|tiet kiem|gia thap|hoi dat|dat qua|mac qua/.test(origNorm) || action.replacementTags?.includes("cheaper");
       const wantsMoreExpensive = !wantsCheaper && /dat hon|mac hon|cao hon|sang hon|cao cap hon|xin hon/.test(origNorm);
+      // Nếu user không hề yêu cầu rẻ hơn mà LLM tự đặt PRICE_ASC -> đổi sang RATING_DESC để chọn quán ngon
+      if (!wantsCheaper && effectiveCriteria.sortBy === "PRICE_ASC") {
+        effectiveCriteria.sortBy = "RATING_DESC";
+      }
       const directCostPrev = (typeof cand.estimatedCostVnd === "number" && cand.estimatedCostVnd > 0) ? cand.estimatedCostVnd : 0;
       const placeCostPrev = (cand.place?.avgPriceVnd && cand.place.avgPriceVnd > 0) ? cand.place.avgPriceVnd : 0;
       const originalCost = directCostPrev > 0 ? directCostPrev : placeCostPrev;
@@ -3002,10 +3006,42 @@ function pickBestItem(
   timeSlot?: TimeSlot,
   targetItemId?: string
 ) {
-  // 0. Nếu Agent chỉ định chính xác ID của item qua snapshot ([ID: ...]), trả về ngay
+  // 0. Nếu Agent chỉ định chính xác ID của item qua snapshot ([ID: ...]), kiểm tra khớp ngày/loại hình/khung giờ trước khi trả về
   if (targetItemId) {
     const exact = items.find((i) => i.id === targetItemId);
-    if (exact) return exact;
+    if (exact) {
+      const tNormCheck = normalized(target || "");
+      const slotFromTarget: TimeSlot | undefined =
+        timeSlot ||
+        (/sang|breakfast/.test(tNormCheck)
+          ? "MORNING"
+          : /trua|lunch/.test(tNormCheck)
+          ? "NOON"
+          : /chieu|snack|xe/.test(tNormCheck)
+          ? "AFTERNOON"
+          : /toi|dinner|night/.test(tNormCheck)
+          ? "EVENING"
+          : undefined);
+      const slotRangesCheck: Record<string, [number, number]> = {
+        MORNING: [6, 10],
+        NOON: [11, 14],
+        AFTERNOON: [14, 17],
+        EVENING: [17, 22],
+        NIGHT: [19, 23],
+      };
+      const exactCat = exact.category || exact.place?.category;
+      const isWrongHotel = targetCategory === "HOTEL" && exactCat !== "HOTEL" && !exact.includedInPackage;
+      const isWrongSlot = (() => {
+        if (!slotFromTarget || !slotRangesCheck[slotFromTarget]) return false;
+        const h = parseInt((exact.startTime || "").slice(0, 2), 10);
+        if (!Number.isFinite(h)) return false;
+        const [minH, maxH] = slotRangesCheck[slotFromTarget];
+        return h < minH || h > maxH;
+      })();
+      if (!isWrongHotel && !isWrongSlot && (!dayIndex || exact.dayIndex === dayIndex)) {
+        return exact;
+      }
+    }
   }
 
   const scoped = dayIndex ? items.filter((i) => i.dayIndex === dayIndex) : items;
