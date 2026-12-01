@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch } from "../lib/auth";
 import { saveGuestToken } from "../lib/tripStorage";
@@ -47,6 +47,9 @@ export default function CreateTripModal({
 }: CreateTripModalProps) {
   const router = useRouter();
   const [city, setCity] = useState(initialCity || "Đà Nẵng");
+  const [cityQuery, setCityQuery] = useState(initialCity || "Đà Nẵng");
+  const [cityOpen, setCityOpen] = useState(false);
+  const cityBoxRef = useRef<HTMLDivElement>(null);
   const [days, setDays] = useState(2);
   const [people, setPeople] = useState(1);
   const [title, setTitle] = useState("");
@@ -58,9 +61,29 @@ export default function CreateTripModal({
   useEffect(() => {
     if (initialCity) {
       setCity(initialCity);
+      setCityQuery(initialCity);
       setTitle(`Khám phá ${initialCity} (${days} ngày)`);
     }
   }, [initialCity, days]);
+
+  // Đóng dropdown thành phố khi click ra ngoài
+  useEffect(() => {
+    function handleOutside(e: MouseEvent) {
+      if (cityBoxRef.current && !cityBoxRef.current.contains(e.target as Node)) {
+        setCityOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
+
+  const filteredCities = useMemo(() => {
+    const norm = (s: string) =>
+      s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").trim();
+    const q = norm(cityQuery);
+    if (!q || q === norm(city)) return POPULAR_CITIES;
+    return POPULAR_CITIES.filter((c) => norm(c).includes(q));
+  }, [cityQuery, city]);
 
   // Reset form khi mở
   useEffect(() => {
@@ -137,10 +160,10 @@ export default function CreateTripModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative flex w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10"
+        className="relative flex w-full max-w-lg flex-col rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4.5 bg-gradient-to-r from-brand-50/50 via-white to-slate-50">
+        <div className="flex items-center justify-between rounded-t-2xl border-b border-slate-100 px-6 py-4.5 bg-gradient-to-r from-brand-50/50 via-white to-slate-50">
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-white shadow-xs">
               <IconRoute size={18} />
@@ -186,27 +209,81 @@ export default function CreateTripModal({
             />
           </div>
 
-          {/* Điểm đến (Thành phố) */}
-          <div>
+          {/* Điểm đến (Thành phố) — hỗ trợ gõ full-text tìm kiếm hoặc tự nhập */}
+          <div ref={cityBoxRef} className="relative">
             <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center justify-between">
               <span>Điểm đến du lịch</span>
-              <span className="text-[11px] font-normal text-slate-500">14 thành phố hỗ trợ</span>
+              <span className="text-[11px] font-normal text-slate-500">{POPULAR_CITIES.length} thành phố hỗ trợ</span>
             </label>
-            <select
-              value={city}
-              onChange={(e) => {
-                const newCity = e.target.value;
-                setCity(newCity);
-                setTitle(`Khám phá ${newCity} (${days} ngày)`);
-              }}
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-800 focus:border-brand-500 focus:outline-hidden bg-white"
-            >
-              {POPULAR_CITIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+            <div className="relative">
+              <input
+                type="text"
+                value={cityQuery}
+                onFocus={() => setCityOpen(true)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCityQuery(val);
+                  setCityOpen(true);
+                  if (val.trim()) {
+                    setCity(val.trim());
+                    setTitle(`Khám phá ${val.trim()} (${days} ngày)`);
+                  }
+                }}
+                placeholder="Gõ tên thành phố (VD: Đà Lạt, Phú Quốc, Sa Pa...)"
+                className="w-full rounded-xl border border-slate-200 bg-white pl-3.5 pr-14 py-2 text-sm font-medium text-slate-800 placeholder:text-slate-400 focus:border-brand-500 focus:outline-hidden"
+              />
+              <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                {cityQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCityQuery("");
+                      setCityOpen(true);
+                    }}
+                    title="Xóa để tìm thành phố khác"
+                    className="rounded px-1.5 py-0.5 text-xs text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    ✕
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setCityOpen((v) => !v)}
+                  className="rounded px-1 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100"
+                >
+                  {cityOpen ? "▲" : "▼"}
+                </button>
+              </div>
+            </div>
+
+            {cityOpen && (
+              <div className="absolute left-0 right-0 z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+                {filteredCities.length === 0 ? (
+                  <div className="px-3.5 py-2.5 text-xs text-slate-500">
+                    Không có trong danh sách gợi ý — sẽ dùng điểm đến &ldquo;{cityQuery}&rdquo; bạn vừa nhập.
+                  </div>
+                ) : (
+                  filteredCities.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => {
+                        setCity(c);
+                        setCityQuery(c);
+                        setTitle(`Khám phá ${c} (${days} ngày)`);
+                        setCityOpen(false);
+                      }}
+                      className={`w-full px-3.5 py-2 text-left text-sm flex items-center justify-between transition-colors hover:bg-brand-50 ${
+                        city === c ? "bg-brand-50/80 font-semibold text-brand-700" : "text-slate-700"
+                      }`}
+                    >
+                      <span>{c}</span>
+                      {city === c && <span className="text-xs text-brand-600">✓</span>}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
           </div>
 
           {/* Số ngày & Số người */}

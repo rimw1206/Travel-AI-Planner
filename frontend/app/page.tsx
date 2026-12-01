@@ -1175,7 +1175,7 @@ export default function HomePage() {
           <div className="mx-auto mt-7 max-w-3xl">
             <div className="card p-4 sm:p-5 shadow-lift border-slate-200">
               {/* Kịch bản du lịch mẫu */}
-              <div className="mb-3 flex items-center gap-1.5 overflow-x-auto pb-1.5 no-scrollbar text-xs">
+              <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
                 <span className="shrink-0 text-slate-500 font-semibold mr-1 flex items-center gap-1">
                   <IconSparkles size={13} className="text-brand-600" /> Kịch bản mẫu:
                 </span>

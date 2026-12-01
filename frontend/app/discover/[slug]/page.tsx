@@ -398,6 +398,7 @@ export default function PlaceDetailPage({
                 <InfoCell
                   icon={<IconShield size={15} />}
                   label="Nguồn giá"
+                  className={place.openingHours ? "sm:col-span-2" : ""}
                   value={
                     place.priceSource
                       ? PRICE_SOURCE_LABEL[place.priceSource]
@@ -767,13 +768,15 @@ function InfoCell({
   icon,
   label,
   value,
+  className = "",
 }: {
   icon: JSX.Element;
   label: string;
   value: string;
+  className?: string;
 }) {
   return (
-    <div className="flex items-start gap-3 bg-white p-4">
+    <div className={`flex items-start gap-3 bg-white p-4 ${className}`}>
       <span className="mt-0.5 shrink-0 text-brand-500">{icon}</span>
       <div className="min-w-0">
         <dt className="eyebrow text-slate-400">{label}</dt>

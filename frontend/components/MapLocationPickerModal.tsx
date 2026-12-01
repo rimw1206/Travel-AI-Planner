@@ -304,7 +304,7 @@ export default function MapLocationPickerModal({
         </div>
 
         {/* Thanh chọn nhanh thành phố */}
-        <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-100 bg-white px-4 py-2 text-xs no-scrollbar">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 bg-white px-4 py-2 text-xs">
           <span className="text-[11px] font-semibold text-slate-400 shrink-0">Đi tới:</span>
           {Object.entries(CITY_COORDINATES).slice(0, 9).map(([cName, coords]) => (
             <button
