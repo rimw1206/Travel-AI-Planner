@@ -27,17 +27,20 @@ export default function CommentThread({
   postId,
   count,
   compact = false,
+  defaultOpen = false,
   scrollToCommentId,
 }: {
   postId: string;
   count: number;
   /** true — dùng trong card nhỏ (chỉ đếm + panel tuyệt đối) */
   compact?: boolean;
+  /** true — tự động mở sẵn luồng bình luận (dùng trong modal chi tiết bài viết) */
+  defaultOpen?: boolean;
   /** ID bình luận cần scroll tới và highlight (từ thông báo) */
   scrollToCommentId?: string | null;
 }) {
   const { user } = useAuth();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [items, setItems] = useState<PostComment[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +71,14 @@ export default function CommentThread({
       setLoading(false);
     }
   }
+
+  // Tự động tải bình luận khi defaultOpen=true
+  useEffect(() => {
+    if (defaultOpen && items === null) {
+      void loadComments();
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultOpen, postId]);
 
   // Auto-mở và scroll tới comment được chỉ định (từ thông báo)
   useEffect(() => {

@@ -9,6 +9,7 @@ import { apiFetch, useAuth } from "../../lib/auth";
 import { confirmModal, alertModal } from "../../components/AppDialog";
 import {
   IconHeart,
+  IconComment,
   IconTrend,
   IconPin,
   IconCalendar,
@@ -543,10 +544,15 @@ function CommunityPageInner() {
                         {featured.likes}
                       </button>
 
-                      <CommentThread
-                        postId={featured.id}
-                        count={featured.comments}
-                      />
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPost(featured)}
+                        aria-label={`Xem bài viết và bình luận "${featured.title}"`}
+                        className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition-all hover:border-slate-300 hover:bg-slate-50"
+                      >
+                        <IconComment size={14} />
+                        {featured.comments}
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -1000,7 +1006,15 @@ function PostCard({
               {post.likes}
             </button>
 
-            <CommentThread postId={post.id} count={post.comments} />
+            <button
+              type="button"
+              onClick={onClick}
+              aria-label={`Mở bài viết và bình luận "${post.title}"`}
+              className="flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+            >
+              <IconComment size={13} />
+              {post.comments}
+            </button>
           </div>
         </div>
       </div>
@@ -1708,7 +1722,7 @@ function PostDetailModal({
                 Thích ({post.likes})
               </button>
             </div>
-            <CommentThread postId={post.id} count={post.comments} />
+            <CommentThread postId={post.id} count={post.comments} defaultOpen />
           </div>
         </div>
       </div>
