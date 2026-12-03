@@ -7,6 +7,10 @@ const SMTP_SECURE = process.env.SMTP_SECURE === "true" || SMTP_PORT === 465;
 const SMTP_USER = process.env.SMTP_USER || "";
 const SMTP_PASS = process.env.SMTP_PASS || "";
 const SMTP_FROM = process.env.SMTP_FROM || (SMTP_USER ? `"Travel AI Planner" <${SMTP_USER}>` : '"Travel AI Planner" <no-reply@travelai.com>');
+const EMAIL_WEBHOOK_URL = process.env.EMAIL_WEBHOOK_URL || "";
+const EMAIL_WEBHOOK_SECRET = process.env.EMAIL_WEBHOOK_SECRET || "";
+const MAILJET_API_KEY = process.env.MAILJET_API_KEY || "";
+const MAILJET_SECRET_KEY = process.env.MAILJET_SECRET_KEY || "";
 const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
 const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
 const FRONTEND_URL = (process.env.FRONTEND_URL || "http://localhost:3000").replace(/\/+$/, "");
@@ -14,7 +18,13 @@ const FRONTEND_URL = (process.env.FRONTEND_URL || "http://localhost:3000").repla
 let transporter: Transporter | null = null;
 
 export function isEmailConfigured(): boolean {
-  return Boolean(BREVO_API_KEY || RESEND_API_KEY || (SMTP_USER && SMTP_PASS));
+  return Boolean(
+    EMAIL_WEBHOOK_URL ||
+      (MAILJET_API_KEY && MAILJET_SECRET_KEY) ||
+      BREVO_API_KEY ||
+      RESEND_API_KEY ||
+      (SMTP_USER && SMTP_PASS)
+  );
 }
 
 function parseFromAddress(fromRaw: string): { name: string; email: string } {
@@ -41,6 +51,68 @@ async function deliverEmail(params: {
   mockNotice: string;
 }): Promise<{ success: boolean; message: string; devLink?: string }> {
   const { toEmail, subject, textContent, htmlContent, successMessage, devLink, mockNotice } = params;
+
+  if (EMAIL_WEBHOOK_URL) {
+    try {
+      const res = await axios.post<{ ok?: boolean; error?: string }>(
+        EMAIL_WEBHOOK_URL,
+        {
+          secret: EMAIL_WEBHOOK_SECRET || undefined,
+          to: toEmail,
+          subject,
+          text: textContent,
+          html: htmlContent,
+        },
+        {
+          headers: { "Content-Type": "application/json" },
+          timeout: 20000,
+        }
+      );
+      if (res.data && res.data.ok === false) {
+        throw new Error(res.data.error || "Webhook từ chối gửi email");
+      }
+      console.log(`[EMAIL-WEBHOOK] Đã gửi mail tới ${toEmail}`);
+      return { success: true, message: successMessage };
+    } catch (error: any) {
+      const detail = error?.response?.data?.error || error.message;
+      console.error(`[EMAIL-WEBHOOK ERROR] Không thể gửi tới ${toEmail}:`, detail);
+      return { success: false, message: `Lỗi gửi email (Webhook): ${detail}`, devLink };
+    }
+  }
+
+  if (MAILJET_API_KEY && MAILJET_SECRET_KEY) {
+    try {
+      const sender = parseFromAddress(SMTP_FROM);
+      const auth = Buffer.from(`${MAILJET_API_KEY}:${MAILJET_SECRET_KEY}`).toString("base64");
+      await axios.post(
+        "https://api.mailjet.com/v3.1/send",
+        {
+          Messages: [
+            {
+              From: { Email: sender.email, Name: sender.name },
+              To: [{ Email: toEmail }],
+              Subject: subject,
+              TextPart: textContent,
+              HTMLPart: htmlContent,
+            },
+          ],
+        },
+        {
+          headers: {
+            Authorization: `Basic ${auth}`,
+            "Content-Type": "application/json",
+          },
+          timeout: 15000,
+        }
+      );
+      console.log(`[EMAIL-MAILJET] Đã gửi mail tới ${toEmail}`);
+      return { success: true, message: successMessage };
+    } catch (error: any) {
+      const detail = error?.response?.data?.ErrorMessage || error.message;
+      console.error(`[EMAIL-MAILJET ERROR] Không thể gửi tới ${toEmail}:`, detail);
+      return { success: false, message: `Lỗi gửi email (Mailjet): ${detail}`, devLink };
+    }
+  }
 
   if (BREVO_API_KEY) {
     try {
