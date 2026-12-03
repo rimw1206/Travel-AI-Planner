@@ -1,3 +1,4 @@
+import axios from "axios";
 import nodemailer, { type Transporter } from "nodemailer";
 
 const SMTP_HOST = process.env.SMTP_HOST || "smtp.gmail.com";
@@ -6,12 +7,119 @@ const SMTP_SECURE = process.env.SMTP_SECURE === "true" || SMTP_PORT === 465;
 const SMTP_USER = process.env.SMTP_USER || "";
 const SMTP_PASS = process.env.SMTP_PASS || "";
 const SMTP_FROM = process.env.SMTP_FROM || (SMTP_USER ? `"Travel AI Planner" <${SMTP_USER}>` : '"Travel AI Planner" <no-reply@travelai.com>');
+const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
+const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
 const FRONTEND_URL = (process.env.FRONTEND_URL || "http://localhost:3000").replace(/\/+$/, "");
 
 let transporter: Transporter | null = null;
 
 export function isEmailConfigured(): boolean {
-  return Boolean(SMTP_USER && SMTP_PASS);
+  return Boolean(BREVO_API_KEY || RESEND_API_KEY || (SMTP_USER && SMTP_PASS));
+}
+
+function parseFromAddress(fromRaw: string): { name: string; email: string } {
+  const match = fromRaw.match(/^(?:"?([^"<]+)"?\s*)?<([^>]+)>$/);
+  if (match) {
+    return {
+      name: (match[1] || "Travel AI Planner").trim(),
+      email: match[2].trim(),
+    };
+  }
+  return {
+    name: "Travel AI Planner",
+    email: fromRaw.trim() || SMTP_USER || "no-reply@travelai.com",
+  };
+}
+
+async function deliverEmail(params: {
+  toEmail: string;
+  subject: string;
+  textContent: string;
+  htmlContent: string;
+  successMessage: string;
+  devLink: string;
+  mockNotice: string;
+}): Promise<{ success: boolean; message: string; devLink?: string }> {
+  const { toEmail, subject, textContent, htmlContent, successMessage, devLink, mockNotice } = params;
+
+  if (BREVO_API_KEY) {
+    try {
+      const sender = parseFromAddress(SMTP_FROM);
+      const res = await axios.post<{ messageId?: string }>(
+        "https://api.brevo.com/v3/smtp/email",
+        {
+          sender,
+          to: [{ email: toEmail }],
+          subject,
+          textContent,
+          htmlContent,
+        },
+        {
+          headers: {
+            "api-key": BREVO_API_KEY,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          timeout: 15000,
+        }
+      );
+      console.log(`[EMAIL-BREVO] Đã gửi mail tới ${toEmail} (MessageId: ${res.data?.messageId ?? "ok"})`);
+      return { success: true, message: successMessage };
+    } catch (error: any) {
+      const detail = error?.response?.data?.message || error.message;
+      console.error(`[EMAIL-BREVO ERROR] Không thể gửi tới ${toEmail}:`, detail);
+      return { success: false, message: `Lỗi gửi email (Brevo): ${detail}`, devLink };
+    }
+  }
+
+  if (RESEND_API_KEY) {
+    try {
+      const res = await axios.post<{ id?: string }>(
+        "https://api.resend.com/emails",
+        {
+          from: process.env.RESEND_FROM || "Travel AI Planner <onboarding@resend.dev>",
+          to: [toEmail],
+          subject,
+          text: textContent,
+          html: htmlContent,
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${RESEND_API_KEY}`,
+            "Content-Type": "application/json",
+          },
+          timeout: 15000,
+        }
+      );
+      console.log(`[EMAIL-RESEND] Đã gửi mail tới ${toEmail} (Id: ${res.data?.id ?? "ok"})`);
+      return { success: true, message: successMessage };
+    } catch (error: any) {
+      const detail = error?.response?.data?.message || error.message;
+      console.error(`[EMAIL-RESEND ERROR] Không thể gửi tới ${toEmail}:`, detail);
+      return { success: false, message: `Lỗi gửi email (Resend): ${detail}`, devLink };
+    }
+  }
+
+  const mailer = getTransporter();
+  if (!mailer) {
+    console.log(`[EMAIL-MOCK] Email chưa được cấu hình. Link cho ${toEmail}: ${devLink}`);
+    return { success: true, message: mockNotice, devLink };
+  }
+
+  try {
+    const info = await mailer.sendMail({
+      from: SMTP_FROM,
+      to: toEmail,
+      subject,
+      text: textContent,
+      html: htmlContent,
+    });
+    console.log(`[EMAIL] Đã gửi mail tới ${toEmail} (MessageId: ${info.messageId})`);
+    return { success: true, message: successMessage };
+  } catch (error: any) {
+    console.error(`[EMAIL ERROR] Không thể gửi email tới ${toEmail}:`, error);
+    return { success: false, message: `Lỗi gửi email: ${error.message}`, devLink };
+  }
 }
 
 function getTransporter(): Transporter | null {
@@ -118,40 +226,15 @@ Trân trọng,
 Đội ngũ Travel AI Planner
   `.trim();
 
-  const mailer = getTransporter();
-
-  if (!mailer) {
-    console.log(`[EMAIL-MOCK] SMTP chưa được cấu hình. Link xác thực cho ${toEmail}:`);
-    console.log(`[EMAIL-MOCK] 👉 ${verifyLink}`);
-    console.log(`[EMAIL-MOCK] 👉 OTP: ${otp}`);
-    return {
-      success: true,
-      message: "Mã xác thực đã được tạo (SMTP chưa cấu hình, xem link trong console backend).",
-      devLink: verifyLink,
-    };
-  }
-
-  try {
-    const info = await mailer.sendMail({
-      from: SMTP_FROM,
-      to: toEmail,
-      subject: "✈️ [Travel AI Planner] Xác thực tài khoản của bạn",
-      text: textContent,
-      html: htmlContent,
-    });
-    console.log(`[EMAIL] Đã gửi mail xác thực tới ${toEmail} (MessageId: ${info.messageId})`);
-    return {
-      success: true,
-      message: `Email xác thực đã được gửi tới ${toEmail}. Vui lòng kiểm tra hộp thư đến (hoặc thư rác).`,
-    };
-  } catch (error: any) {
-    console.error(`[EMAIL ERROR] Không thể gửi email tới ${toEmail}:`, error);
-    return {
-      success: false,
-      message: `Lỗi gửi email: ${error.message}`,
-      devLink: verifyLink,
-    };
-  }
+  return deliverEmail({
+    toEmail,
+    subject: "✈️ [Travel AI Planner] Xác thực tài khoản của bạn",
+    textContent,
+    htmlContent,
+    successMessage: `Email xác thực đã được gửi tới ${toEmail}. Vui lòng kiểm tra hộp thư đến (hoặc thư rác).`,
+    devLink: verifyLink,
+    mockNotice: "Mã xác thực đã được tạo (Email chưa cấu hình, xem link trong console backend).",
+  });
 }
 
 /** Gửi email đặt lại mật khẩu */
@@ -235,37 +318,13 @@ Trân trọng,
 Đội ngũ Travel AI Planner
   `.trim();
 
-  const mailer = getTransporter();
-
-  if (!mailer) {
-    console.log(`[EMAIL-MOCK] SMTP chưa cấu hình. Reset link cho ${toEmail}:`);
-    console.log(`[EMAIL-MOCK] 👉 ${resetLink}`);
-    return {
-      success: true,
-      message: "Link đặt lại mật khẩu đã được tạo (SMTP chưa cấu hình, xem trong console backend).",
-      devLink: resetLink,
-    };
-  }
-
-  try {
-    const info = await mailer.sendMail({
-      from: SMTP_FROM,
-      to: toEmail,
-      subject: "🔐 [Travel AI Planner] Yêu cầu đặt lại mật khẩu",
-      text: textContent,
-      html: htmlContent,
-    });
-    console.log(`[EMAIL] Đã gửi mail đặt lại mật khẩu tới ${toEmail} (MessageId: ${info.messageId})`);
-    return {
-      success: true,
-      message: `Email hướng dẫn đặt lại mật khẩu đã gửi tới ${toEmail}. Vui lòng kiểm tra hộp thư (kể cả thư rác).`,
-    };
-  } catch (error: any) {
-    console.error(`[EMAIL ERROR] Không thể gửi reset email tới ${toEmail}:`, error);
-    return {
-      success: false,
-      message: `Lỗi gửi email: ${error.message}`,
-      devLink: resetLink,
-    };
-  }
+  return deliverEmail({
+    toEmail,
+    subject: "🔐 [Travel AI Planner] Yêu cầu đặt lại mật khẩu",
+    textContent,
+    htmlContent,
+    successMessage: `Email hướng dẫn đặt lại mật khẩu đã gửi tới ${toEmail}. Vui lòng kiểm tra hộp thư (kể cả thư rác).`,
+    devLink: resetLink,
+    mockNotice: "Link đặt lại mật khẩu đã được tạo (Email chưa cấu hình, xem trong console backend).",
+  });
 }
