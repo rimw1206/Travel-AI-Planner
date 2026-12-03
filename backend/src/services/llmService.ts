@@ -26,7 +26,7 @@ const GEMINI_KEY = process.env.GEMINI_API_KEY || "";
 const ENABLE_GEMINI_LLM_FALLBACK =
   process.env.ENABLE_GEMINI_LLM_FALLBACK !== "false" &&
   process.env.LLM_PROVIDER !== "colab";
-const GEMINI_LLM_MODEL = process.env.GEMINI_LLM_MODEL || "gemini-3.8-flash";
+const GEMINI_LLM_MODEL = process.env.GEMINI_LLM_MODEL || process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 // LLM là dịch vụ bên ngoài: chỉ gửi prompt đã loại thông tin nhận dạng/secret.
 // Có thể đặt LLM_PRIVACY_MODE=off khi chạy một model nội bộ đã được phê duyệt.
 const LLM_PRIVACY_MODE = process.env.LLM_PRIVACY_MODE || "strict";
@@ -130,13 +130,15 @@ async function callVLLM(prompt: string, options: LLMCallOptions = {}): Promise<s
 
   const data: any = await response.json();
   const choice = data?.choices?.[0];
-  if (choice?.finish_reason === "length") {
-    console.error(`⚠️ [vLLM Truncation] Output bị cắt do chạm giới hạn max_tokens (${options.maxTokens ?? 900})!`);
-    throw new Error(`vLLM output bị cắt ngắn do chạm giới hạn max_tokens (${options.maxTokens ?? 900}). Cần tăng maxTokens hoặc rút gọn prompt.`);
-  }
   let text = choice?.message?.content;
   if (!text && choice?.message?.reasoning_content) {
     text = choice.message.reasoning_content;
+  }
+  if (choice?.finish_reason === "length") {
+    console.warn(`⚠️ [vLLM Truncation] Output chạm giới hạn max_tokens (${options.maxTokens ?? 900}).`);
+    if (!text || typeof text !== "string" || !text.trim()) {
+      throw new Error(`vLLM output rỗng do chạm giới hạn max_tokens (${options.maxTokens ?? 900}).`);
+    }
   }
   if (typeof text !== "string") {
     throw new Error("vLLM không trả về content hợp lệ trong choices[0].message");

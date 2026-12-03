@@ -347,7 +347,7 @@ ${transcript ? `Lịch sử hội thoại:\n${transcript}\n\n` : ""}Khách: ${me
 
   let reply: string;
   try {
-    reply = await callLLM(prompt, { maxTokens: 500, temperature: 0.3 });
+    reply = await callLLM(prompt, { maxTokens: 900, temperature: 0.3 });
 
     // Trích xuất nếu LLM trả về JSON (vd {"response": "..."} hoặc {"suggestions": [...]})
     let trimmed = reply.trim();

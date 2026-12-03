@@ -32,7 +32,7 @@ export const env = {
   })(),
   gemini: {
     apiKey: process.env.GEMINI_API_KEY ?? "",
-    model: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
+    model: process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
   },
   googlePlacesApiKey: process.env.GOOGLE_PLACES_API_KEY ?? "",
   vietmapApiKey: process.env.VIETMAP_API_KEY ?? "",

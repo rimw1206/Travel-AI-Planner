@@ -801,7 +801,8 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
         usePendingTarget: raw.usePendingTarget === true,
       };
     }
-  } catch {
+  } catch (err: any) {
+    console.warn("[parseEditCommand] Lỗi phân tích yêu cầu:", err?.message || err);
     return { action: "NONE", clarificationQuestion: "Mình chưa thể phân tích yêu cầu lúc này. Bạn thử lại sau ít phút nhé." };
   }
   return { action: "NONE" };
