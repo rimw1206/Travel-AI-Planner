@@ -1049,6 +1049,18 @@ export interface ApplyResult {
  * Thực thi 1 EditAction trên trip (đã verify quyền ở controller).
  * Mọi thay đổi ghi DB ngay — không gọi LLM.
  */
+/** Chuẩn hóa số ngày mới khi người dùng chỉ định xóa một ngày cụ thể (VD: xóa ngày 3 -> currentDays - 1). */
+function resolveAdjustedDaysCount(
+  actionNewDays: number | undefined,
+  targetDay: number | undefined,
+  currentDays: number
+): number | undefined {
+  if (targetDay && currentDays > 1 && (!actionNewDays || actionNewDays >= currentDays)) {
+    return currentDays - 1;
+  }
+  return actionNewDays;
+}
+
 export async function applyItineraryEdit(
   tripId: string,
   action: EditAction,
@@ -1097,11 +1109,11 @@ export async function applyItineraryEdit(
     }
 
     case "ADJUST_DAYS": {
-      const newDays = action.newDays;
+      const currentDays = trip.itineraryDays.length;
+      const newDays = resolveAdjustedDaysCount(action.newDays, action.targetDay, currentDays);
       if (!newDays || newDays < 1) return { ok: false, message: "Mình chưa đọc được số ngày mới. Ví dụ: \"đổi thành 3 ngày 2 đêm\".", applied: null };
       if (newDays > 14) return { ok: false, message: "Hệ thống hỗ trợ tối đa 14 ngày cho mỗi chuyến đi.", applied: null };
 
-      const currentDays = trip.itineraryDays.length;
       const maxExistingIdx = Math.max(...trip.itineraryDays.map((d) => d.dayIndex), 0);
 
       if (newDays > currentDays) {
@@ -2176,8 +2188,11 @@ export async function previewItineraryEdit(
     }
 
     case "ADJUST_DAYS": {
-      const newDays = action.newDays;
       const currentDays = trip.itineraryDays.length;
+      if (action.targetDay && currentDays <= 1) {
+        return { canApply: false, message: "Lịch trình chỉ còn 1 ngày, không thể xóa thêm ngày nữa.", summary: "Không thể xóa", action };
+      }
+      const newDays = resolveAdjustedDaysCount(action.newDays, action.targetDay, currentDays);
       if (!newDays || newDays < 1) return { canApply: false, message: "Mình chưa đọc được số ngày mới. Ví dụ: \"đổi thành 3 ngày 2 đêm\" hoặc \"thêm 1 ngày nữa\".", summary: "Số ngày không hợp lệ", action };
       if (newDays > 14) return { canApply: false, message: "Hệ thống hỗ trợ tối đa 14 ngày cho mỗi chuyến đi.", summary: "Vượt giới hạn", action };
       if (newDays === currentDays && !action.targetDay) return { canApply: false, message: `Lịch trình hiện tại đã có ${currentDays} ngày rồi.`, summary: "Không thay đổi", action };
