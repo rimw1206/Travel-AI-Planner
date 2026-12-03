@@ -24,3 +24,5 @@ generated_diagrams/
 *.dotx
 ~$*.docx
 *.pdf
+*.zip
+scratch/

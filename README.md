@@ -1,192 +1,115 @@
-# Travel AI Planner
+# Travel AI Planner — Trợ lý Lập Kế Hoạch Du Lịch Thông Minh
 
-Nền tảng du lịch thông minh: lập kế hoạch, chỉnh sửa và quản lý hành trình cá nhân hóa
-qua ngôn ngữ tự nhiên (Gemini) kết hợp chỉnh sửa trực tiếp trên UI. Lõi là **pipeline
-Multi-Agent v10 gồm 6 bước cố định** (`backend/src/services/planner/`): LLM chỉ xuất
-hiện ở 3 bước — hiểu yêu cầu (Intent), sinh lịch trình (Planner), rà soát ngữ nghĩa
-(Critic, tuỳ chọn) — còn retrieval, kiểm tra/repair ràng buộc và tối ưu cung đường đều
-là code tất định, kiểm chứng được. Không dùng agent tự chọn tool.
+> **Đề tài Dự án Công nghệ Thông tin** · Trường Đại học Tôn Đức Thắng — Khoa Công nghệ Thông tin  
+> **Nhóm thực hiện:** Dương Chí Chung (`52300011`) · Võ Đạt Hải (`52300021`)  
+> **Giảng viên hướng dẫn:** ThS. Doãn Xuân Thanh
 
-Chi tiết pipeline: xem mục "Kiến trúc — Pipeline v10" bên dưới. Các quyết định thiết
-kế (nguồn giá, ngân sách, RAG...): `docs/architecture.md`.
+---
 
-## Kiến trúc — Pipeline v10 (Multi-Agent, 6 bước cố định)
+## 1. Giới thiệu
 
-Mọi request `POST /api/planner/generate` đi qua đúng một pipeline cố định, điều phối
-tại `backend/src/services/planner/index.ts` (`generateTripPlan`). Các bước LLM trong
-repo được đặt tên `*Agent` nhưng **không tự chọn tool, không tự quyết định luồng chạy**
-— thứ tự và đầu vào/đầu ra của từng bước xác định sẵn, nên dễ kiểm soát, dễ đo lường
-từng bước.
+**Travel AI Planner** là nền tảng web lập kế hoạch và quản lý lịch trình du lịch cá nhân hóa bằng **tiếng Việt tự nhiên**. Hệ thống áp dụng kiến trúc **Neuro-Symbolic** kết hợp **Nguyên lý Thế giới đóng (Closed-World Assumption)** nhằm loại bỏ hiện tượng ảo giác địa điểm của LLM, đảm bảo mọi lịch trình đều gắn với địa điểm thật, giá cả minh bạch và cung đường di chuyển khả thi.
 
-```
-[NL request]
-   ↓
-① Intent Agent (LLM #1)           intentAgent.ts      → JSON intent có cấu trúc
-   ↓
-② Candidate Pool (PostgreSQL)     candidatePool.ts    → closed-world retrieval theo thành phố
-   ↓                                 (pool rỗng → HTTP 422 CityDataUnavailableError)
-③ Planner Agent (LLM #2)          plannerAgent.ts     → draft itinerary + Self-Review
-   ↓
-④ Critic Agent (LLM #3, tuỳ chọn) criticAgent.ts      → list issues ngữ nghĩa (không sửa)
-   ↓
-⑤ Repair + Hard Validator         repairEngine.ts     → sửa lỗi tất định, chốt chi phí,
-   ↓                                                 constraints 4 trạng thái
-⑥ Route Optimizer                 routeOptimizer.ts   → tối ưu thứ tự bằng Haversine
-   ↓
-Lưu Itinerary / ItineraryDay / ItineraryItem → trả `{ data, meta }`
-```
+### Điểm nổi bật
+- **NLU tiếng Việt tự nhiên:** Bóc tách điểm đến, thời lượng, số người, ngân sách (kể cả theo đầu người), sở thích, món ăn kiêng/dị ứng và tự động hỏi làm rõ khi thông tin mơ hồ.
+- **Pipeline AI đa tầng (6 bước):**
+  1. `Pre-Planner Intent Resolution` — phát hiện xung đột đa điểm đến/số ngày.
+  2. `Intent Extraction Agent` — chuẩn hóa thông số có cấu trúc.
+  3. `Candidate Pool & pgvector` — co giãn ứng viên theo ngày + tìm kiếm ngữ nghĩa Cosine Distance (768 chiều).
+  4. `Parallel Day Planner` — phân vùng ứng viên tránh trùng lặp và lập lịch song song (chuyến đi ≥ 3 ngày).
+  5. `Deterministic Repair Engine` — đối soát ID CSDL (0% ảo giác), lọc dị ứng, lấp đầy slot.
+  6. `Route Optimizer & Schedule Validator` — tối ưu lộ trình Haversine + VietMap Routing API + kiểm tra giờ mở cửa.
+- **Chỉnh sửa hội thoại 2 chiều (`AIChatSidebar`):** Hỗ trợ 10 hành động chỉnh sửa (đổi quán, đổi khách sạn toàn chuyến, thêm/xóa ngày, tối ưu lại lộ trình, điều chỉnh ngân sách...) kèm **Thẻ Đề Xuất (Proposal Card)** xác nhận an toàn.
+- **Hệ sinh thái đầy đủ:** Bản đồ số tương tác Leaflet + VietMap, Khám phá địa điểm (tìm kiếm full-text có dấu/không dấu), Cộng đồng chia sẻ (Infinite Scroll / Load More, bình luận lồng nhau, thông báo), Quản lý tài khoản (OTP email, Quên/Đặt lại/Đổi mật khẩu, Claim Guest Trip) và Admin Dashboard.
 
-| # | Bước | File | Dùng LLM? | Vai trò |
-|---|---|---|---|---|
-| 1 | Intent Extraction | `services/planner/intentAgent.ts` | ✅ `LLM #1` | Trích xuất intent có cấu trúc: thành phố, số ngày, số người, ngân sách, sở thích, must-visit, meal/spatial constraints. Giá trị user nhập trực tiếp luôn thắng LLM; tên thành phố chuẩn hoá theo alias. |
-| 2 | Candidate Pool | `services/planner/candidatePool.ts` | ❌ | Query `Place` theo thành phố → pool hotels / mainDining / cafeAndSnacks / attractions kèm day template. Không có dữ liệu thành phố → dừng pipeline, trả HTTP 422. |
-| 3 | Planner + Self-Review | `services/planner/plannerAgent.ts` | ✅ `LLM #2` | Sinh lịch trình draft **chỉ được dùng `placeId` có trong pool** (Closed-World RAG), mỗi placeId tối đa 1 lần, gán meal đúng slot, kèm thought process / self-review notes. |
-| 4 | Critic (tuỳ chọn) | `services/planner/criticAgent.ts` | ✅ `LLM #3` | Rà soát ngữ nghĩa độc lập (bám đúng yêu cầu người dùng chưa), chỉ báo cáo issues — KHÔNG tự sửa, KHÔNG kiểm tra duplicate/hallucination (bước 5 lo). |
-| 5 | Repair + Hard Validator | `services/planner/repairEngine.ts` | ❌ | Loại assignment bị Critic flag; bắt duplicate/hallucination/rule ngữ nghĩa; fallback thay thế hoặc ghi `UNMET`; tính `activitiesCost` / `hotelCost` / `totalCost` + `budgetStatus`; tổng hợp `constraintsSummary` với **4 trạng thái** `satisfied / unavailable / conflict / unverified`. |
-| 6 | Route Optimizer | `services/planner/routeOptimizer.ts` | ❌ | Dùng lat/lng trong DB tính khoảng cách Haversine, sắp lại thứ tự hoạt động hoán đổi được trong ngày để giảm quãng đường, tính tổng km + thời gian di chuyển. Không đổi place assignment. |
+---
 
-**Hai chế độ chạy:**
+## 2. Công nghệ sử dụng
 
-- **2-LLM (mặc định)** — Intent + Planner; Planner tự kiểm duyệt qua Self-Review, bỏ qua Critic.
-- **3-LLM** — gửi `enableCritic: true` trong body `POST /api/planner/generate` để bật thêm bước ④.
-
-**Kết quả & quan sát được:** response gồm `data` (intent, pool, itinerary kèm
-`budgetStatus`, `constraintsSummary`, `unmetRequirements`, `stats`) và `meta`
-(`validationErrors`, `hallucinationsDetected`, `metadata.durationMs` đo thời gian từng
-bước). Chạy test pipeline: `cd backend && npx tsx src/scripts/test-planner.ts`.
-
-## Stack
-
-| Thành phần | Công nghệ |
+| Tầng | Công nghệ |
 |---|---|
-| Backend | Node.js + TypeScript + Express |
-| ORM / DB | Prisma + PostgreSQL (+ pgvector dự phòng RAG giai đoạn 2) |
-| Frontend | Next.js (React + TypeScript) |
-| LLM | Gemini API (`gemini-2.5-flash`) qua `@google/genai` |
-| Metadata địa điểm | Google Places API (Legacy Text Search) |
+| **Frontend** | Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS 4, Leaflet |
+| **Backend** | Node.js (>= 20 LTS), Express, TypeScript, Prisma ORM, Zod, Nodemailer, JWT |
+| **Cơ sở dữ liệu** | PostgreSQL 16 + extension `pgvector` (13 models Prisma, 14 thành phố, 400+ POIs) |
+| **AI & Bản đồ** | Qwen3-8B-AWQ qua vLLM + Cloudflare Tunnel, Gemini Embedding API, VietMap Routing API |
 
-## Yêu cầu
+---
 
-- Node.js >= 20
-- Docker (chạy PostgreSQL local)
-- Gemini API key: https://aistudio.google.com/app/apikey
-- (Tùy chọn) Google Places API key nếu dùng `import:google`
-- `JWT_SECRET`: **bắt buộc khi `NODE_ENV=production`** — server sẽ thoát ngay lúc khởi
-  động nếu thiếu (xem `backend/src/config/env.ts`). Ở môi trường dev có giá trị dự
-  phòng, nhưng **không dùng giá trị đó cho production**.
+## 3. Cấu trúc thư mục
 
-## Setup nhanh
-
-```bash
-# 1. Khởi động Postgres (+ pgvector)
-docker compose up -d
-
-# 2. Backend
-cd backend
-cp .env.example .env       # điền GEMINI_API_KEY, DATABASE_URL, ...
-npm install
-npx prisma migrate dev --name init
-npm run dev                # http://localhost:4000
-
-# 3. Nạp dữ liệu mẫu (Place/User/Review/Post/Comment) — hoặc import CSV
-npm run seed                         # reset dữ liệu demo về đúng state seed
-npm run import:places -- ../database/places-template.csv   # chỉ nạp địa điểm từ CSV
-
-# 4. Frontend (terminal khác)
-cd ../frontend
-npm install
-npm run dev                # http://localhost:3000
-```
-
-## Scripts backend đáng chú ý
-
-| Script | Việc gì |
-|---|---|
-| `npm run dev` | Chạy Express server với hot reload |
-| `npm run build` / `npm start` | Build & chạy production |
-| `npm run seed` | Seed dữ liệu demo (user, địa điểm, review, post, comment) |
-| `npm run prisma:migrate` / `npm run prisma:generate` | Chạy migration / sinh Prisma client |
-| `npm run import:places -- <file.csv>` | Nạp địa điểm từ CSV thủ công |
-| `npm run import:google -- "<từ khóa>" "<thành phố>" <CATEGORY>` | Nạp địa điểm từ Google Places (Legacy Text Search, không lấy `priceRange`) |
-| `npm run estimate:prices` | Ước lượng giá offline bằng Gemini, KHÔNG grounding — chỉ baseline (`priceSource=ESTIMATED_LLM`) |
-| `npx prisma studio` | Xem/sửa dữ liệu qua GUI |
-
-## Xác thực & bảo vệ
-
-- JWT (HS256), hạn 7 ngày, ký bằng `JWT_SECRET`. Middleware ở
-  `backend/src/middleware/auth.ts`: `requireAuth` (401 nếu thiếu/sai token),
-  `requireAdmin` (thêm 403 nếu không phải `ADMIN`), `optionalAuth` (gắn user nếu có).
-- Rate limit cho `POST /api/auth/login` và `POST /api/auth/register`
-  (`backend/src/middleware/rateLimit.ts`, in-memory theo IP). Vượt hạn mức → HTTP 429.
-- Tương tác tính theo user, không đếm trùng: mỗi user chỉ like một Post một lần
-  (`PostLike`), vote "hữu ích" một Review một lần (`ReviewHelpful`), và chỉ gửi
-  **một review cho mỗi địa điểm** (`Review` unique `[placeId, userId]`). Vi phạm → HTTP 409.
-- Ghi dữ liệu địa điểm (`POST/PUT/DELETE /api/destinations`) và toàn bộ `/api/admin/*`
-  đều yêu cầu `requireAdmin`.
-
-## Endpoint chính
-
-| Nhóm | Endpoint | Ghi chú |
-|---|---|---|
-| Auth | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me` | trả `{ data: { token, user } }` |
-| Planner | `POST /api/planner/generate` (nhận `enableCritic` trong body), `GET /api/planner/status`, `POST /api/planner/chat`, `POST /api/planner/recommend`, `GET /api/planner/presets`, `POST /api/planner/compare-weights` | pipeline v10 6 bước — xem mục "Kiến trúc — Pipeline v10" |
-| Địa điểm | `GET /api/destinations` (`?category&city&minRating&maxPrice&tags&search&sort&page&limit`), `GET /api/destinations/:idOrSlug`, `POST/PUT/DELETE` (admin) | `{ data, pagination }` |
-| Chuyến đi | `GET /api/trips`, `GET /api/trips/:id`, `POST/PUT/PATCH/DELETE /api/trips/:id` | chủ sở hữu hoặc admin |
-| Review | `GET/POST /api/places/:placeId/reviews`, `POST /api/reviews/:id/helpful` | review mới ở trạng thái `PENDING` |
-| Cộng đồng | `GET/POST /api/posts`, `POST /api/posts/:id/like`, `GET/POST /api/posts/:id/comments` | like/comment cần đăng nhập |
-| Admin | `GET /api/admin/stats`, `GET /api/admin/trips`, `GET /api/admin/reviews`, `PATCH /api/admin/reviews/:id/status`, `GET /api/admin/users`, `PATCH /api/admin/users/:id`, `GET/PUT /api/admin/settings` | tất cả `requireAdmin` |
-
-## Cấu hình hệ thống (Admin Settings)
-
-- `/admin/settings`: Đã kết nối model `SystemSetting` trong Prisma và endpoint `GET/PUT /api/admin/settings`. Cấu hình phân bổ ngân sách (`budgetSplit`), trọng số xếp hạng (`weights`), các tham số mặc định và thời hạn xác minh giá được lưu vĩnh viễn trong PostgreSQL.
-
-## Git workflow
-
-- `main` — ổn định, dùng để demo
-- `dev` — nhánh tích hợp chung
-- `feature/<tên>` — mỗi module một nhánh, merge vào `dev` qua PR
-
-Commit message: `feat:`, `fix:`, `docs:`, `chore:`.
-
-### Nhánh thử nghiệm (không ảnh hưởng pipeline chính)
-
-- `feature/maps-grounding-poc` — thử nghiệm Gemini "Grounding with Google Maps" (tool
-  mới, tách biệt với `googleSearch` grounding đang dùng cho Price Verification) cho
-  việc tính khoảng cách/thời gian di chuyển thực tế trong Planning Engine. Chỉ merge
-  vào `dev` nếu chứng minh được lợi ích rõ ràng so với heuristic tọa độ hiện tại — xem
-  ghi chú trong `docs/architecture.md` mục "Hướng mở rộng".
-
-## Cấu trúc project
-
-```
+```text
 travel-ai-planner/
 ├── backend/
-│   ├── prisma/schema.prisma
+│   ├── prisma/              # Schema Prisma (13 models) & Migrations
 │   └── src/
-│       ├── config/              # đọc biến môi trường
-│       ├── db/                  # Prisma client dùng chung
-│       ├── llm/                 # geminiClient — wrapper gọi Gemini API
+│       ├── controllers/     # Auth, Planner, Trip, Place, Post, Review, Admin, Notification
+│       ├── middleware/      # JWT Auth, Guest Token, Admin Guard, Rate Limiter
+│       ├── routes/          # Express REST & SSE routes
 │       ├── services/
-│       │   ├── planner/         # ★ Pipeline v10 (xem mục "Kiến trúc — Pipeline v10")
-│       │   │   ├── index.ts           # orchestrator — điều phối 6 bước
-│       │   │   ├── types.ts           # shared types, PipelineStats, ConstraintStatus
-│       │   │   ├── intentAgent.ts     # ① Intent Extraction (LLM #1)
-│       │   │   ├── candidatePool.ts   # ② Candidate Pool (PostgreSQL, closed-world)
-│       │   │   ├── plannerAgent.ts    # ③ Planner + Self-Review (LLM #2)
-│       │   │   ├── criticAgent.ts     # ④ Critic (LLM #3, tuỳ chọn)
-│       │   │   ├── repairEngine.ts    # ⑤ Repair + Hard Validator
-│       │   │   └── routeOptimizer.ts  # ⑥ Route Optimizer (Haversine)
-│       │   ├── plannerService.ts      # re-export tương thích ngược cho controllers
-│       │   ├── llmService.ts          # callLLM / callLLMForJSON (JSON mode)
-│       │   ├── recommendationEngine.ts # chấm điểm có trọng số (POST /planner/recommend)
-│       │   ├── geminiService.ts
-│       │   └── vietmapService.ts
-│       ├── session/              # contextManager
-│       ├── controllers/ + routes/
-│       └── scripts/              # seed, importPlacesFromCsv/Google, test-planner, ...
-├── frontend/                  # Next.js App Router, gọi API qua lib/api.ts
-├── database/                  # seed.ts, places-template.csv
-├── docs/architecture.md
-├── docker-compose.yml
-└── README.md
+│       │   ├── planner/     # Pipeline 6 bước (intentResolver, intentAgent, candidatePool, plannerAgent, repairEngine, routeOptimizer, scheduleValidator)
+│       │   ├── itineraryEditor.ts
+│       │   ├── llmService.ts
+│       │   ├── embeddingService.ts
+│       │   ├── vietmapService.ts
+│       │   └── emailService.ts
+│       └── scripts/         # Seed dữ liệu & embeddings
+├── frontend/
+│   ├── app/                 # Next.js App Router (/, /discover, /community, /my-trips, /profile, /login, /reset-password, /shared, /admin/*)
+│   ├── components/          # ItineraryTimeline, MapView, AIChatSidebar, BudgetSummary, StreamProgress, CreateTripModal...
+│   └── lib/                 # API client, Trip mapper, Route utils, Types
+├── database/                # Tài nguyên/khởi tạo CSDL PostgreSQL + pgvector
+├── docs/                    # Tài liệu kỹ thuật hệ thống
+├── docker-compose.yml       # Khởi chạy PostgreSQL 16 + pgvector
+├── README.md
+└── README.txt
 ```
+
+---
+
+## 4. Hướng dẫn cài đặt & chạy dự án
+
+### Yêu cầu môi trường
+- **Node.js** `>= 20.x` và `npm`
+- **Docker Desktop** (hoặc PostgreSQL 16 đã bật extension `pgvector`)
+
+### Bước 1: Khởi chạy Cơ sở dữ liệu (PostgreSQL + pgvector)
+```bash
+docker-compose up -d
+```
+
+### Bước 2: Cài đặt & chạy Backend
+```bash
+cd backend
+npm install
+cp .env.example .env
+```
+Mở `backend/.env` và cấu hình các biến cần thiết:
+- `DATABASE_URL` — chuỗi kết nối PostgreSQL
+- `JWT_SECRET` — khóa bí mật JWT
+- `COLAB_LLM_URL` — endpoint vLLM (hoặc dùng `GEMINI_API_KEY`)
+- `GEMINI_API_KEY` — dùng cho Embedding `pgvector` (và fallback)
+- `VIETMAP_API_KEY` — định tuyến đường bộ
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` — gửi email OTP / đặt lại mật khẩu
+
+Sau đó tạo Prisma Client, đẩy schema, seed dữ liệu và khởi chạy backend:
+```bash
+npm run prisma:generate
+npx prisma migrate deploy
+npm run seed
+npm run dev
+```
+Backend mặc định chạy tại `http://localhost:4000`.
+
+### Bước 3: Cài đặt & chạy Frontend
+```bash
+cd frontend
+npm install
+npm run dev
+```
+Truy cập ứng dụng tại `http://localhost:3000`.
+
+---
+
+## 5. Tài khoản mẫu & Lưu ý bảo mật
+- Tài khoản quản trị được khởi tạo qua `npm run seed` (chi tiết trong `backend/src/scripts/seed.ts`).
+- Không đưa file `.env` chứa khóa API thật lên Git hoặc vào gói nén chia sẻ.

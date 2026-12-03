@@ -1126,7 +1126,8 @@ function Composer({
       const formData = new FormData();
       validFiles.forEach((f) => formData.append("images", f));
 
-      const res = await fetch("http://localhost:4000/api/upload/images", {
+      const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "/api";
+      const res = await fetch(`${apiBase}/upload/images`, {
         method: "POST",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: formData,

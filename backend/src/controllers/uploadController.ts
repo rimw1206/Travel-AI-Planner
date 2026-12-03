@@ -64,10 +64,8 @@ export const uploadImage = async (
       return res.status(400).json({ error: "Không có file nào được gửi lên" });
     }
 
-    // Tạo URL công khai trỏ vào /uploads/<filename>
-    const protocol = req.protocol;
-    const host = req.get("host") ?? "localhost:4000";
-    const url = `${protocol}://${host}/uploads/${req.file.filename}`;
+    // Tạo URL tương đối trỏ vào /uploads/<filename> để hoạt động qua cả localhost và reverse proxy/tunnel
+    const url = `/uploads/${req.file.filename}`;
 
     return res.status(201).json({ data: { url, filename: req.file.filename } });
   } catch (err) {
@@ -87,11 +85,8 @@ export const uploadImages = async (
       return res.status(400).json({ error: "Không có file nào được gửi lên" });
     }
 
-    const protocol = req.protocol;
-    const host = req.get("host") ?? "localhost:4000";
-
     const urls = files.map((f: any) => ({
-      url: `${protocol}://${host}/uploads/${f.filename}`,
+      url: `/uploads/${f.filename}`,
       filename: f.filename,
     }));
 
