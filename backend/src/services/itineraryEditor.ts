@@ -478,7 +478,7 @@ QUY TẮC AN TOÀN TỐI THƯỢNG:
 - "Đặt ngân sách thành 9 triệu" -> propose_adjust_budget với newBudgetVnd=9000000.
 - "Thêm 1tr vào ngân sách" -> propose_adjust_budget với newBudgetVnd = HẠN MỨC HIỆN TẠI + 1000000.
 - "Thêm 1 ngày nữa" -> propose_change_duration với newDays = THỜI LƯỢNG HIỆN TẠI + 1.
-- "Bỏ ngày 3" -> propose_change_duration với targetDay=3, newDays = THỜI LƯỢNG HIỆN TẠI - 1.
+- "Bỏ ngày 3", "Xóa ngày 3", "xoa ngay 3" -> propose_change_duration với targetDay=3, newDays = THỜI LƯỢNG HIỆN TẠI - 1 (TUYỆT ĐỐI KHÔNG dùng propose_remove).
 - "Vẫn muốn thêm" hoặc "cứ thêm đi" -> propose_add với allowDuplicate=true.
 
 ═══ BỘ CÔNG CỤ (TOOLS) BẠN CÓ QUYỀN GỌI ═══
@@ -510,7 +510,7 @@ QUY TẮC AN TOÀN TỐI THƯỢNG:
    - reason: Giải thích.
 
 5. propose_remove:
-   Dùng khi người dùng muốn bỏ bớt/xóa một hoạt động khỏi lịch trình.
+   Dùng khi người dùng muốn bỏ bớt/xóa một hoạt động/địa điểm cụ thể khỏi lịch trình (KHÔNG dùng để xóa cả một ngày; nếu xóa cả ngày hãy dùng propose_change_duration).
    - targetName: Tên hoạt động.
    - dayIndex: Ngày chứa hoạt động.
    - reason: Lý do.
@@ -692,10 +692,19 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
         };
       }
       if (raw.tool === "propose_remove") {
+        const rawTarget = String(raw.targetName || raw.target || "").trim();
+        const dayOnlyMatch = normalized(rawTarget).match(/^ngay\s*(\d{1,2})$/);
+        if (dayOnlyMatch) {
+          return {
+            action: "ADJUST_DAYS",
+            targetDay: parseInt(dayOnlyMatch[1], 10),
+            reason: typeof raw.reason === "string" ? raw.reason : undefined,
+          };
+        }
         return {
           action: "REMOVE",
           targetItemId: typeof raw.targetItemId === "string" ? raw.targetItemId : undefined,
-          target: raw.targetName || raw.target || stripActionWords(message),
+          target: rawTarget || stripActionWords(message),
           dayIndex: typeof raw.dayIndex === "number" ? raw.dayIndex : undefined,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
           usePendingTarget: raw.usePendingTarget === true,
