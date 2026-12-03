@@ -1058,13 +1058,13 @@ export interface ApplyResult {
  * Thực thi 1 EditAction trên trip (đã verify quyền ở controller).
  * Mọi thay đổi ghi DB ngay — không gọi LLM.
  */
-/** Chuẩn hóa số ngày mới khi người dùng chỉ định xóa một ngày cụ thể (VD: xóa ngày 3 -> currentDays - 1). */
+/** Chuẩn hóa số ngày mới khi người dùng chỉ định xóa một ngày cụ thể (VD: xóa ngày 3 -> luôn là currentDays - 1). */
 function resolveAdjustedDaysCount(
   actionNewDays: number | undefined,
   targetDay: number | undefined,
   currentDays: number
 ): number | undefined {
-  if (targetDay && currentDays > 1 && (!actionNewDays || actionNewDays >= currentDays)) {
+  if (targetDay && currentDays > 1) {
     return currentDays - 1;
   }
   return actionNewDays;
