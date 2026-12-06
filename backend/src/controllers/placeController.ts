@@ -140,7 +140,11 @@ export const listPlaces = async (req: Request, res: Response, next: NextFunction
       where.category = category.toUpperCase() as PlaceCategory;
     }
     if (city) {
-      where.city = { contains: city, mode: 'insensitive' };
+      const trimmedCity = city.trim();
+      where.city =
+        trimmedCity.length < 3
+          ? { equals: trimmedCity, mode: 'insensitive' }
+          : { contains: trimmedCity, mode: 'insensitive' };
     }
     if (minRating) {
       where.rating = { gte: parseFloat(minRating) };

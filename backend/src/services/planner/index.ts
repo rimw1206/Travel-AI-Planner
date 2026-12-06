@@ -256,6 +256,19 @@ ${pTags}`;
       }
     }
   }
+  // Trả lời trực tiếp nếu lịch trình đang trống mà khách hỏi mục đắt nhất/rẻ nhất trong lịch trình
+  if (opts.itineraryId && tripCtx) {
+    const msgNormEmpty = (message || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/\bnaht\b/g, "nhat");
+    const isAskingTripCostItem = /dat nhat|mac nhat|cao nhat|re nhat|thap nhat|nhieu tien nhat|ton nhat/.test(msgNormEmpty) && !/goi y|tim|trong kho|csdl|du lieu/.test(msgNormEmpty);
+    const hasAnyActivity = !tripCtx.includes("(Chưa có hoạt động)") || /\[(?:MORNING|NOON|AFTERNOON|EVENING|NIGHT|RESTAURANT|ATTRACTION|ACTIVITY|HOTEL)\]/.test(tripCtx);
+    if (isAskingTripCostItem && !hasAnyActivity) {
+      const emptyReply = "Lịch trình hiện tại của bạn đang trống (chưa có hoạt động hay lưu trú nào), nên chưa có mục đắt nhất. Bạn hãy thêm hoạt động vào các ngày trước nhé!";
+      appendHistory(sessionId, { role: "user", content: message });
+      appendHistory(sessionId, { role: "assistant", content: emptyReply });
+      return emptyReply;
+    }
+  }
+
   if (!city) city = cityFromMessage(message);
 
   // Candidate cùng thành phố theo tiêu chí retrieval do Agent quyết định
@@ -266,11 +279,11 @@ ${pTags}`;
   }
   if (!places.length && city) {
     places = await prisma.place.findMany({
-      where: { city },
+      where: { city: { equals: city, mode: "insensitive" } },
       orderBy: { avgPriceVnd: { sort: "asc", nulls: "last" } },
       take: 20,
     });
-  } else if (!places.length) {
+  } else if (!places.length && !city) {
     places = await prisma.place.findMany({ take: 20 });
   }
 
