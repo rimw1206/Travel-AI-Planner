@@ -656,10 +656,17 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
       if (raw.tool === "propose_replace") {
         const criteria = parseSearchCriteria(raw.searchCriteria, message);
         const cat = allowedCats.includes(criteria.category as any) ? criteria.category : undefined;
+        const targetText = String(raw.targetName || raw.target || "").trim();
+        const targetNormForMode = normalized(targetText);
+        const isGenericTarget =
+          !targetText ||
+          /^(bat ky|bat cu|cai nao|cho nao|dai|mon khac|quan khac|quan an|nha hang|bua sang|bua trua|bua toi|an sang|an trua|an toi|khach san|diem tham quan|hoat dong)$/.test(
+            targetNormForMode
+          );
         return {
           action: "REPLACE",
           targetItemId: typeof raw.targetItemId === "string" ? raw.targetItemId : undefined,
-          target: raw.targetName || raw.target || "bất kỳ",
+          target: targetText || "bất kỳ",
           targetCategory: cat,
           replacement: criteria.query || raw.replacement || "món khác",
           replacementCategory: cat,
@@ -670,7 +677,7 @@ CHỈ trả về JSON biểu diễn lệnh Tool Call:
           scope: ["ALL_TRIP", "SINGLE_DAY", "SINGLE_SLOT"].includes(raw.scope) ? raw.scope : undefined,
           reason: typeof raw.reason === "string" ? raw.reason : undefined,
           usePendingTarget: raw.usePendingTarget === true,
-          targetSelectionMode: raw.targetItemId ? "specific" : "any_compatible",
+          targetSelectionMode: raw.targetItemId || !isGenericTarget ? "specific" : "any_compatible",
           searchCriteria: criteria,
         };
       }
@@ -3196,6 +3203,7 @@ function pickBestItem(
     }
   }
   if (bestScore >= 0.34) return best;
+  if (targetSelectionMode === "specific") return null;
 
   // Fallback theo category và khung giờ (sáng / trưa / chiều / tối)
   const effectiveCat = targetCategory || hintCategory || (/an|quan|mon/.test(targetNorm) ? "RESTAURANT" : undefined);
